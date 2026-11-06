@@ -1,0 +1,14 @@
+# Sidecar for local Nest/Electron: jellyfin-ffmpeg with chromaprint + blackframe.
+# The Windows app keeps using host ffmpeg for playback/transcode.
+# Start with: powershell -File scripts/start-ffmpeg-docker.ps1
+services:
+  ffmpeg:
+    build:
+      context: .
+      dockerfile: Dockerfile.ffmpeg
+    image: media-ninja-ffmpeg
+    container_name: media-ninja-ffmpeg
+    restart: unless-stopped
+    network_mode: none
+    # Drive mounts are generated into docker-compose.ffmpeg.override.yml
+    # so Z:\show\ep.mkv is visible as /host/z/show/ep.mkv.

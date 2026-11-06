@@ -1,0 +1,14 @@
+import { ReactNode } from 'react';
+
+export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => (
+  <main className={`mx-auto max-w-[1440px] px-10 pb-24 pt-10 ${className}`}>{children}</main>
+);
+
+export const PageTitle = ({ title, meta }: { title: string; meta?: string }) => (
+  <div className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4">
+    <div className="mr-auto flex items-baseline gap-3.5">
+      <h1 className="font-display text-[44px] font-bold leading-none tracking-[-0.025em]">{title}</h1>
+      {meta ? <span className="font-mono text-[13px] text-text-3">{meta}</span> : null}
+    </div>
+  </div>
+);

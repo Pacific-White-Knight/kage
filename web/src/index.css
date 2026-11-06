@@ -1,0 +1,174 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  min-height: 100%;
+  background: #0B0B0D;
+}
+
+.boot-screen {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  background: #0B0B0D;
+}
+
+.boot-logo {
+  height: 36px;
+  width: auto;
+}
+
+.boot-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #2E2E36;
+  border-top-color: #E8BC5A;
+  animation: boot-spin 0.8s linear infinite;
+}
+
+@keyframes boot-spin {
+  to { transform: rotate(360deg); }
+}
+
+.skeleton-bone {
+  background: linear-gradient(100deg, #141417 30%, #22222A 50%, #141417 70%);
+  background-size: 300% 100%;
+  background-attachment: fixed;
+  animation: mn-shim 1.8s linear infinite;
+}
+
+.skeleton-quiet {
+  background: #141417;
+}
+
+.skeleton-fade {
+  animation: mn-fade 0.4s ease-out both;
+}
+
+/* Poster 450 + progress 4 + column gap 14 + hero pt-14/pb-12. Keeps Cast from jumping. */
+.title-hero {
+  min-height: 572px;
+}
+
+.header-load-bar {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+body:has([aria-label="Loading"][aria-busy="true"]) .header-load-bar {
+  display: block;
+}
+
+.header-load-bar-run {
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, #E8BC5A00, #E8BC5A, #E8BC5A00);
+  animation: mn-bar 1.4s ease-in-out infinite;
+}
+
+@keyframes mn-shim {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+
+@keyframes mn-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+@keyframes mn-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mn-eq {
+  0%, 100% { transform: scaleY(0.25); }
+  50% { transform: scaleY(1); }
+}
+
+.mn-eq-bar {
+  transform-origin: bottom;
+  animation: mn-eq 0.9s ease-in-out infinite;
+}
+
+body {
+  background: #0B0B0D;
+  color: #F2F0EB;
+  font-family: Geist, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+input, select, button, textarea {
+  font-family: inherit;
+}
+
+a {
+  color: #E8BC5A;
+  text-decoration: none;
+}
+
+a:hover {
+  color: #F2D07F;
+}
+
+.art-edge {
+  outline: 1px solid rgba(255, 255, 255, 0.14);
+  outline-offset: -1px;
+}
+
+.cast img {
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: 50% 15%;
+}
+
+input::placeholder {
+  color: #85837D;
+}
+
+/* Match the design HTML, which never sets line-height (CSS `normal` ~1.2).
+   Tailwind Preflight uses 1.5, and text-base/text-sm bake in even taller line boxes. */
+.settings-page {
+  line-height: normal;
+}
+.settings-page :is(.text-base, .text-sm, .text-xs) {
+  line-height: inherit;
+}
+
+.activity-log {
+  scrollbar-width: thin;
+  scrollbar-color: #2E2E36 transparent;
+}
+.activity-log::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.activity-log::-webkit-scrollbar-thumb {
+  background: #2E2E36;
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

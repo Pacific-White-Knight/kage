@@ -1,0 +1,20 @@
+# Full app image for production. For local Nest/Electron, keep the server on
+# the host and start only jellyfin-ffmpeg via scripts/start-ffmpeg-docker.ps1.
+services:
+  media-ninja:
+    build: .
+    ports:
+      - "3840:3840"
+    environment:
+      MEDIA_NINJA_DATA: /data
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      OMDB_API_KEY: ${OMDB_API_KEY:-}
+    volumes:
+      - media-ninja-data:/data
+      # Mount each library folder read-only at the same path stored in Settings.
+      # Examples:
+      # - /mnt/movies:/mnt/movies:ro
+      # - /mnt/series:/mnt/series:ro
+
+volumes:
+  media-ninja-data:

@@ -1,0 +1,54 @@
+import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import fs from 'fs';
+import path from 'path';
+import { ActivityLogger } from './activity/activity.logger';
+import { AppModule } from './app.module';
+import { appConfigResolved } from './config/app-config';
+import { dataDirEnsure } from './config/data-dir';
+
+async function bootstrap() {
+  dataDirEnsure();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
+  app.useLogger(app.get(ActivityLogger));
+  const config = appConfigResolved();
+
+  app.use(cookieParser());
+  app.use(compression({
+    filter: (req, res) => {
+      if (req.headers.accept === 'text/event-stream') return false;
+      return compression.filter(req, res);
+    },
+  }));
+  app.enableCors({
+    origin: true,
+    credentials: true,
+  });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: false, transform: true }));
+
+  const brandAssets = path.resolve(__dirname, '../assets');
+  if (fs.existsSync(brandAssets)) {
+    app.useStaticAssets(brandAssets, { prefix: '/assets' });
+  }
+
+  const webDist = path.resolve(__dirname, '../../web/dist');
+  if (fs.existsSync(webDist)) {
+    app.useStaticAssets(webDist);
+    const expressApp = app.getHttpAdapter().getInstance();
+    expressApp.get(/^(?!\/api).*/, (req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDist, 'index.html'));
+    });
+  }
+
+  await app.listen(config.port, '0.0.0.0');
+  Logger.log(`\x1b[38;5;208mMedia Ninja listening on http://0.0.0.0:${config.port}\x1b[0m`, 'Bootstrap');
+}
+
+bootstrap();

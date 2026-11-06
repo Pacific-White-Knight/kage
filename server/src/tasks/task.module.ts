@@ -1,0 +1,26 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module';
+import {
+  Episode, MediaFile, MediaSegment, PlaybackState, ScheduledTask, SchedulerSettings,
+  Season, SegmentAnalysis, TranscodeSession,
+} from '../entities';
+import { ScanModule } from '../scan/scan.module';
+import { SegmentDetectService } from './segment-detect.service';
+import { TaskController } from './task.controller';
+import { TaskSchedulerService } from './task-scheduler.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      ScheduledTask, SchedulerSettings, MediaSegment, SegmentAnalysis,
+      Season, Episode, MediaFile, PlaybackState, TranscodeSession,
+    ]),
+    AuthModule,
+    ScanModule,
+  ],
+  controllers: [TaskController],
+  providers: [TaskSchedulerService, SegmentDetectService],
+  exports: [TaskSchedulerService, SegmentDetectService],
+})
+export class TaskModule {}

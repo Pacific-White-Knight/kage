@@ -1,0 +1,34 @@
+import { randomUUID } from 'crypto';
+import { BeforeInsert, Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn, Unique } from 'typeorm';
+import { Series } from './series.entity';
+import { Season } from './season.entity';
+import { MediaFile } from './media-file.entity';
+
+@Entity('episodes')
+@Unique(['seasonId', 'episodeNumber'])
+export class Episode {
+  @PrimaryColumn('text') id: string;
+  @Column('text') seriesId: string;
+  @Column('text') seasonId: string;
+  @Column('integer') episodeNumber: number;
+  @Column('integer', { nullable: true }) tmdbId: number | null;
+  @Column('text') title: string;
+  @Column('text', { nullable: true }) overview: string | null;
+  @Column('text', { nullable: true }) stillPath: string | null;
+  @Column('text', { nullable: true }) airDate: string | null;
+
+  @ManyToOne(() => Series, (series) => series.episodes, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'seriesId' })
+  series: Series;
+
+  @ManyToOne(() => Season, (season) => season.episodes, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'seasonId' })
+  season: Season;
+
+  @OneToMany(() => MediaFile, (file) => file.episode) files: MediaFile[];
+
+  @BeforeInsert()
+  assignId() {
+    if (!this.id) this.id = randomUUID();
+  }
+}

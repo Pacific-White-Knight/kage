@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { getJson, postJson, putJson } from '../api';
+import { EditMetadataModal } from '../components/EditMetadataModal';
+import { MatchModal } from '../components/MatchModal';
+import { CastRow } from '../components/CastRow';
+import { Menu } from '../components/Menu';
+import { PosterCard } from '../components/PosterCard';
+import { Row } from '../components/Row';
+import { TitleDetailSkeleton } from '../components/Skeleton';
+import { TitleHero } from '../components/TitleHero';
+import { audioLabel, qualityMeta, runtimeLabel, similarByGenre, titleScoreChips } from '../lib/format';
+import { useAuth } from '../store/auth';
+import { IMediaFile, IMovieCard } from '../types';
+
+export const MovieDetailPage = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const admin = useAuth((s) => s.user?.role === 'admin');
+  const [movie, setMovie] = useState<IMovieCard | null>(null);
+  const [library, setLibrary] = useState<IMovieCard[]>([]);
+  const [fileId, setFileId] = useState('');
+  const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const closeMore = useCallback(() => setMoreOpen(false), []);
+  const idRef = useRef(id);
+  idRef.current = id;
+
+  const load = useCallback(() => {
+    if (!id) return;
+    const requested = id;
+    void getJson<IMovieCard>(`/api/movies/${requested}`).then((data) => {
+      if (idRef.current !== requested) return;
+      setMovie(data);
+      setFileId(data.files?.[0]?.id || '');
+    });
+  }, [id]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void getJson<IMovieCard[]>('/api/movies').then(setLibrary); }, []);
+  useEffect(() => {
+    setMoreOpen(false);
+    setMatchFile(null);
+    setEditing(false);
+  }, [id]);
+
+  if (!movie) return <TitleDetailSkeleton kind="movie" />;
+  const switching = Boolean(id && movie.id !== id);
+
+  const file = movie.files?.find((row) => row.id === fileId) || movie.files?.[0];
+  const resume = Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
+  const playTo = file ? (resume ? `/play/${file.id}?start=${Math.floor(movie.playback?.positionSeconds || 0)}` : `/play/${file.id}`) : null;
+  const similar = similarByGenre(movie, library);
+  const audio = file ? audioLabel(file.audioCodecs) : '';
+  const meta = [
+    movie.year ? String(movie.year) : '',
+    runtimeLabel(movie.runtime || (file?.duration ? Math.round(file.duration / 60) : null)),
+    qualityMeta(movie.quality, movie.hdr),
+    audio,
+  ].filter(Boolean);
+
+  return (
+    <div aria-busy={switching || undefined} aria-label={switching ? 'Loading' : undefined}>
+      <TitleHero
+        kind="movie"
+        title={movie.title}
+        posterUrl={movie.posterUrl}
+        credit={movie.directors?.length ? `Directed by ${movie.directors.join(', ')}` : ''}
+        meta={meta}
+        rating={movie.rating}
+        scores={movie.scores?.length ? movie.scores : titleScoreChips(movie.score)}
+        ratingKey={`movie:${movie.id}`}
+        genres={movie.genres}
+        playLabel={resume ? 'Resume' : 'Play'}
+        playTo={playTo}
+        restartTo={resume && file ? `/play/${file.id}` : null}
+        trailerUrl={movie.trailerKey ? `https://www.youtube.com/watch?v=${movie.trailerKey}` : null}
+        watched={movie.watched}
+        onToggleWatched={() => { void putJson('/api/watched', { itemKind: 'movie', itemId: movie.id, watched: !movie.watched }).then(load); }}
+        progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
+        synopsis={movie.overview}
+        more={(
+          <Menu open={moreOpen} onClose={closeMore}>
+            <button
+              type="button"
+              title="More"
+              className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-lg text-text-1 hover:bg-white/[0.18]"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              ⋯
+            </button>
+            {moreOpen ? (
+              <div className="absolute left-0 top-14 z-10 w-48 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                {admin ? (
+                  <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+                ) : null}
+                {admin && file ? (
+                  <>
+                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setMatchFile(file); }}>Match</button>
+                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { void postJson(`/api/files/${file.id}/unmatch`).then(() => navigate('/settings#unmatched')); }}>Unmatch</button>
+                  </>
+                ) : null}
+                {window.mediaNinja && file?.path ? (
+                  <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); void window.mediaNinja?.playMpv(file.path as string); }}>Play in mpv</button>
+                ) : null}
+              </div>
+            ) : null}
+          </Menu>
+        )}
+      />
+
+      <main className="mx-auto flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+        <CastRow cast={movie.cast} />
+
+        {similar.length ? (
+          <Row title="More like this">
+            {similar.map((row) => (
+              <PosterCard
+                key={row.id}
+                to={`/movies/${row.id}`}
+                title={row.title}
+                subtitle={row.year ? String(row.year) : ''}
+                imageUrl={row.posterUrl}
+              />
+            ))}
+          </Row>
+        ) : null}
+      </main>
+
+      {editing ? (
+        <EditMetadataModal
+          kind="movie"
+          id={movie.id}
+          title={movie.title}
+          year={movie.year}
+          overview={movie.overview}
+          rating={movie.rating}
+          posterUrl={movie.posterUrl}
+          backdropUrl={movie.backdropUrl}
+          onClose={() => setEditing(false)}
+          onDone={load}
+        />
+      ) : null}
+      {matchFile ? (
+        <MatchModal
+          file={matchFile}
+          type="movie"
+          onClose={() => setMatchFile(null)}
+          onDone={() => { setMatchFile(null); load(); }}
+        />
+      ) : null}
+    </div>
+  );
+};

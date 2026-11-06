@@ -1,0 +1,28 @@
+export type TaskId = 'thumbs' | 'chapters' | 'intros' | 'credits' | 'loudness' | 'metadata' | 'backup' | 'cleanup';
+export type TaskCadence = 'nightly' | 'weekly' | 'monthly';
+export type TaskRunner = 'detect-segments';
+
+export interface ITaskDefinition {
+  id: TaskId;
+  name: string;
+  desc: string;
+  defaultCadence: TaskCadence;
+  defaultEnabled: boolean;
+  implemented: boolean;
+  runner?: TaskRunner;
+}
+
+export const TASK_CATALOG: ITaskDefinition[] = [
+  { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
+  { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
+  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
+  { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
+  { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', defaultCadence: 'weekly', defaultEnabled: false, implemented: false },
+  { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', defaultCadence: 'weekly', defaultEnabled: true, implemented: false },
+  { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
+  { id: 'cleanup', name: 'Clean up cache', desc: 'Removes artwork and transcodes no longer used', defaultCadence: 'weekly', defaultEnabled: true, implemented: false },
+];
+
+export const taskDefinition = (id: string) => TASK_CATALOG.find((task) => task.id === id);
+
+export const SEGMENT_TASK_IDS = ['intros', 'credits'] as const;

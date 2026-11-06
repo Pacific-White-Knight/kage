@@ -1,0 +1,787 @@
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { deleteJson, getJson, postJson, putJson } from '../api';
+import { ActivityLogSection } from '../components/ActivityLogSection';
+import { Menu } from '../components/Menu';
+import { Toggle } from '../components/Toggle';
+import { UnmatchedSection } from '../components/UnmatchedSection';
+import { avatarColor, avatarOn } from '../lib/format';
+import { useAuth } from '../store/auth';
+import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
+
+type SettingsTab = 'libraries' | 'unmatched' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
+
+const TABS: Array<{ id: SettingsTab; label: string }> = [
+  { id: 'libraries', label: 'Libraries' },
+  { id: 'unmatched', label: 'Unmatched' },
+  { id: 'tasks', label: 'Scheduled tasks' },
+  { id: 'activity', label: 'Activity log' },
+  { id: 'metadata', label: 'Metadata sources' },
+  { id: 'server', label: 'Server' },
+  { id: 'accounts', label: 'Accounts' },
+];
+
+const KIND_META: Record<LibraryKind, { label: string; short: string; tint: string; ink: string; unit: string; ph: string }> = {
+  movie: { label: 'Movies', short: 'MOV', tint: '#E8BC5A26', ink: '#E8BC5A', unit: 'movies', ph: 'Z:\\movies' },
+  tv: { label: 'TV', short: 'TV', tint: '#6E9BD626', ink: '#8FB3E3', unit: 'shows', ph: 'Z:\\series' },
+  music: { label: 'Music', short: 'MUS', tint: '#3DD68C22', ink: '#3DD68C', unit: 'albums', ph: 'Z:\\music' },
+  mixed: { label: 'Mixed', short: 'MIX', tint: '#A8A6A026', ink: '#A8A6A0', unit: 'files', ph: 'Z:\\media' },
+};
+
+const TASKS = [
+  { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', freq: 'nightly' },
+  { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', freq: 'nightly' },
+  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', freq: 'nightly' },
+  { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', freq: 'nightly' },
+  { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', freq: 'weekly' },
+  { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', freq: 'weekly' },
+  { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', freq: 'nightly' },
+  { id: 'cleanup', name: 'Clean up cache', desc: 'Removes artwork and transcodes no longer used', freq: 'weekly' },
+];
+
+interface IServerInfo {
+  port: number;
+  tmdbConfigured: boolean;
+  tmdbApiKeyMasked: string | null;
+  tmdbKeySource: 'env' | 'file' | null;
+  omdbConfigured?: boolean;
+  omdbApiKeyMasked?: string | null;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  dataDir: string;
+  addresses: string[];
+}
+
+const tabFromHash = (hash: string): SettingsTab => {
+  const id = hash.replace('#', '') as SettingsTab;
+  return TABS.some((tab) => tab.id === id) ? id : 'libraries';
+};
+
+const scannedLabel = (iso?: string | null) => {
+  if (!iso) return null;
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return 'Scanned just now';
+  if (minutes < 60) return `Scanned ${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `Scanned ${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `Scanned ${days} day${days === 1 ? '' : 's'} ago`;
+};
+
+const hourLabel = (hour: number) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`;
+
+const durationLabel = (ms?: number | null) => {
+  if (!ms || ms < 0) return null;
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+};
+
+const lastRanLabel = (iso?: string | null) => {
+  if (!iso) return 'Never run';
+  const date = new Date(iso);
+  const hour = date.getHours();
+  const minute = String(date.getMinutes()).padStart(2, '0');
+  const clock = `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return `Last ran ${clock}`;
+  return `Last ran ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${clock}`;
+};
+
+const taskStatusLine = (task: IScheduledTask, on: boolean, liveMessage?: string | null) => {
+  if (!on) return 'Disabled';
+  if (liveMessage) return liveMessage;
+  const when = lastRanLabel(task.lastRunAt);
+  const dur = durationLabel(task.lastDurationMs);
+  if (!task.lastRunAt) return task.lastMessage || 'Never run';
+  return dur ? `${when} · ${dur}` : when;
+};
+
+export const SettingsPage = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const me = useAuth((s) => s.user);
+  const tab = tabFromHash(location.hash);
+  const [roots, setRoots] = useState<ILibraryRoot[]>([]);
+  const [info, setInfo] = useState<IServerInfo | null>(null);
+  const [users, setUsers] = useState<IUser[]>([]);
+  const [path, setPath] = useState('');
+  const [kind, setKind] = useState<LibraryKind>('movie');
+  const [tmdb, setTmdb] = useState('');
+  const [omdb, setOmdb] = useState('');
+  const [progress, setProgress] = useState<IScanProgress | null>(null);
+  const [jobMessage, setJobMessage] = useState('');
+  const [folderMessage, setFolderMessage] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [tmdbTest, setTmdbTest] = useState<{ ok: boolean; message: string } | null>(null);
+  const [keyMessage, setKeyMessage] = useState('');
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [watch, setWatch] = useState(true);
+  const [sched, setSched] = useState('6h');
+  const [winStart, setWinStart] = useState(2);
+  const [winEnd, setWinEnd] = useState(5);
+  const [pauseOnStream, setPauseOnStream] = useState(true);
+  const [taskOn, setTaskOn] = useState<Record<string, boolean>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.id !== 'loudness'])));
+  const [taskFreq, setTaskFreq] = useState<Record<string, string>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.freq])));
+  const [taskRows, setTaskRows] = useState<IScheduledTask[]>(() => TASKS.map((task) => ({
+    id: task.id,
+    name: task.name,
+    desc: task.desc,
+    enabled: task.id !== 'loudness',
+    cadence: task.freq,
+    implemented: task.id === 'intros' || task.id === 'credits',
+    lastRunAt: null,
+    lastDurationMs: null,
+    lastMessage: null,
+  })));
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  const applyTasks = (data: ITasksConfig) => {
+    setWinStart(data.windowStart);
+    setWinEnd(data.windowEnd);
+    setPauseOnStream(data.pauseOnStream);
+    setTaskRows(data.tasks);
+    setTaskOn(Object.fromEntries(data.tasks.map((task) => [task.id, task.enabled])));
+    setTaskFreq(Object.fromEntries(data.tasks.map((task) => [task.id, task.cadence])));
+  };
+
+  const load = () => {
+    void getJson<ILibraryRoot[]>('/api/library/roots').then(setRoots);
+    void getJson<IServerInfo>('/api/server').then(setInfo);
+    void getJson<IScanProgress>('/api/library/scan').then(setProgress);
+    void getJson<IUser[]>('/api/auth/users').then(setUsers);
+    void getJson<ITasksConfig>('/api/tasks').then(applyTasks).catch(() => undefined);
+  };
+
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    load();
+    const source = new EventSource('/api/library/scan/progress');
+    source.onmessage = (event) => {
+      try { setProgress(JSON.parse(event.data)); } catch { /* ignore */ }
+    };
+    return () => source.close();
+  }, []);
+
+  useEffect(() => {
+    if (progress?.running) wasRunning.current = true;
+    else if (wasRunning.current) {
+      wasRunning.current = false;
+      load();
+    }
+  }, [progress?.running]);
+
+  const go = (id: SettingsTab, opts?: { kind?: 'all' | 'movie' | 'tv' | 'music' }) => {
+    const search = id === 'unmatched' && opts?.kind && opts.kind !== 'all' ? `?kind=${opts.kind}` : '';
+    navigate({ pathname: '/settings', hash: id, search }, { replace: true });
+    window.scrollTo({ top: 0 });
+  };
+
+  const folderPick = async (): Promise<string | null> => {
+    if (window.mediaNinja) return window.mediaNinja.pickFolder();
+    const result = await postJson<{ path: string | null }>('/api/library/pick-folder');
+    return result.path;
+  };
+
+  const browse = async () => {
+    if (picking) return;
+    setPicking(true);
+    setFolderMessage('');
+    try {
+      const picked = await folderPick();
+      if (picked) setPath(picked);
+    } catch (err) {
+      setFolderMessage(err instanceof Error ? err.message : 'Could not open a folder picker');
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const addRoot = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const folder = path.trim();
+    if (!folder || picking) return;
+    setFolderMessage('');
+    try {
+      const created = await postJson<{ id: string }>('/api/library/roots', { path: folder, kind });
+      setPath('');
+      load();
+      await startJob('/api/library/scan', { rootId: created.id });
+    } catch (err) {
+      setFolderMessage(err instanceof Error ? err.message : 'Could not add folder');
+    }
+  };
+
+  const saveKey = async (which: 'tmdb' | 'omdb') => {
+    const value = which === 'tmdb' ? tmdb.trim() : omdb.trim();
+    if (!value) {
+      setKeyMessage('Paste a new key to replace the saved one.');
+      return;
+    }
+    await putJson('/api/settings', which === 'tmdb' ? { tmdbApiKey: value } : { omdbApiKey: value });
+    setKeyMessage('Saved.');
+    if (which === 'tmdb') setTmdb('');
+    else setOmdb('');
+    load();
+  };
+
+  const testKey = async () => {
+    setTmdbTest(null);
+    try {
+      const result = await postJson<{ ok: boolean; message: string }>('/api/settings/tmdb/test', { tmdbApiKey: tmdb || undefined });
+      setTmdbTest(result);
+    } catch (err) {
+      setTmdbTest({ ok: false, message: err instanceof Error ? err.message : 'TMDB test failed' });
+    }
+  };
+
+  const saveSchedule = async (patch: {
+    winStart?: number;
+    winEnd?: number;
+    pauseOnStream?: boolean;
+    taskOn?: Record<string, boolean>;
+    taskFreq?: Record<string, string>;
+  }) => {
+    const nextStart = patch.winStart ?? winStart;
+    const nextEnd = patch.winEnd ?? winEnd;
+    const nextPause = patch.pauseOnStream ?? pauseOnStream;
+    const nextOn = patch.taskOn ?? taskOn;
+    const nextFreq = patch.taskFreq ?? taskFreq;
+    if (patch.winStart !== undefined) setWinStart(patch.winStart);
+    if (patch.winEnd !== undefined) setWinEnd(patch.winEnd);
+    if (patch.pauseOnStream !== undefined) setPauseOnStream(patch.pauseOnStream);
+    if (patch.taskOn) setTaskOn(patch.taskOn);
+    if (patch.taskFreq) setTaskFreq(patch.taskFreq);
+    try {
+      const saved = await putJson<ITasksConfig>('/api/tasks', {
+        windowStart: nextStart,
+        windowEnd: nextEnd,
+        pauseOnStream: nextPause,
+        tasks: taskRows.map((task) => ({
+          id: task.id,
+          enabled: nextOn[task.id] ?? task.enabled,
+          cadence: nextFreq[task.id] ?? task.cadence,
+        })),
+      });
+      applyTasks(saved);
+    } catch (err) {
+      setJobMessage(err instanceof Error ? err.message : 'Could not save scheduled tasks');
+    }
+  };
+
+  const startJob = async (url: string, body: Record<string, unknown> = {}) => {
+    setJobMessage('');
+    setMenuId(null);
+    let rootId = typeof body.rootId === 'string' ? body.rootId : null;
+    if (!rootId && typeof body.kind === 'string') {
+      rootId = roots.find((root) => root.kind === body.kind)?.id ?? null;
+    }
+    setProgress((prev) => ({
+      running: true,
+      stage: prev?.stage || 'starting',
+      current: 0,
+      total: 0,
+      percent: 0,
+      message: 'Starting…',
+      rootId,
+    }));
+    try {
+      await postJson(url, body);
+    } catch (err) {
+      setProgress((prev) => (prev ? { ...prev, running: false } : prev));
+      setJobMessage(err instanceof Error ? err.message : 'Job failed to start');
+    }
+  };
+
+  const copyAddr = async (url: string) => {
+    try { await navigator.clipboard.writeText(url); } catch { /* ignore */ }
+    setCopied(url);
+    window.setTimeout(() => setCopied((current) => (current === url ? null : current)), 1500);
+  };
+
+  const createUser = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!username.trim() || !password) return;
+    await postJson('/api/auth/users', { username: username.trim(), password, role: 'member' });
+    setUsername('');
+    setPassword('');
+    setAdding(false);
+    load();
+  };
+
+  const unmatchedTotal = roots.reduce((sum, root) => sum + (root.unmatchedCount || 0), 0);
+  const running = Boolean(progress?.running);
+  const canAdd = path.trim().length > 1;
+  const hours = useMemo(() => Array.from({ length: 24 }, (_, hour) => hour), []);
+
+  return (
+    <div className="settings-page mx-auto max-w-[1440px] px-10 pb-24 pt-10">
+      <h1 className="mb-10 font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Settings</h1>
+      <div className="flex flex-wrap items-start gap-14">
+        <nav className="sticky top-24 flex w-[200px] shrink-0 flex-col gap-0.5">
+          {TABS.map((item) => {
+            const on = tab === item.id;
+            const badge = item.id === 'libraries' && running
+              ? '● running'
+              : item.id === 'activity' && running
+                ? '● live'
+                : item.id === 'unmatched' && unmatchedTotal
+                  ? String(unmatchedTotal)
+                  : '';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="flex h-[38px] cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-sm hover:text-text-1"
+                style={{
+                  fontWeight: on ? 500 : 400,
+                  color: on ? '#F2F0EB' : '#A8A6A0',
+                  background: on ? '#1C1C21' : 'transparent',
+                  boxShadow: on ? 'inset 2px 0 0 #E8BC5A' : 'none',
+                }}
+                onClick={() => go(item.id)}
+              >
+                <span>{item.label}</span>
+                {badge ? <span className="font-mono text-[11px] text-accent">{badge}</span> : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className={`min-w-0 flex-1 ${tab === 'activity' ? 'max-w-[1100px]' : 'max-w-[980px]'}`}>
+          {tab === 'libraries' ? (
+            <section>
+              <div className="mb-5 flex flex-wrap items-end gap-4">
+                <div className="mr-auto">
+                  <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Libraries</h2>
+                  <p className="text-[14px] text-text-2">Folders MediaNinja watches for movies, shows and music.</p>
+                </div>
+                <button
+                  type="button"
+                  className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
+                  onClick={() => go('unmatched')}
+                >
+                  Review unmatched
+                  {unmatchedTotal ? (
+                    <span className="rounded-[9px] bg-accent px-[7px] py-px font-mono text-[11px] text-accent-on">{unmatchedTotal}</span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
+                  disabled={running || !roots.length}
+                  onClick={() => { void startJob('/api/library/scan', {}); }}
+                >
+                  ↻ Scan all
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+                {roots.map((root, index) => {
+                  const meta = KIND_META[root.kind];
+                  const scanning = running && progress?.rootId === root.id;
+                  const count = root.fileCount
+                    ? `${root.itemCount || root.fileCount} ${meta.unit}`
+                    : 'Not scanned yet';
+                  return (
+                    <div
+                      key={root.id}
+                      className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-4 px-5 py-[18px]"
+                      style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}
+                    >
+                      <div
+                        className="flex h-11 w-11 items-center justify-center rounded-[10px] font-mono text-[11px] font-medium tracking-[0.04em]"
+                        style={{ background: meta.tint, color: meta.ink }}
+                      >
+                        {meta.short}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <span className="text-[16px] font-semibold">{meta.label}</span>
+                          <span className="min-w-0 truncate font-mono text-[13px] text-text-2">{root.path}</span>
+                        </div>
+                        {scanning ? (
+                          <div className="mt-2.5 min-w-0 max-w-[520px]">
+                            <div className="flex items-center gap-3">
+                              <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-surface-3">
+                                <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${progress?.percent || 0}%` }} />
+                              </div>
+                              <span className="w-[3.25rem] shrink-0 text-right font-mono text-xs tabular-nums text-text-2">
+                                {progress?.percent || 0}%
+                              </span>
+                            </div>
+                            <div className="mt-1.5 truncate font-mono text-xs text-text-3" title={progress?.message || 'Scanning…'}>
+                              {progress?.message || 'Scanning…'}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-1.5 flex flex-wrap gap-x-3.5 gap-y-1.5 text-[13px] leading-[normal] text-text-3">
+                            <span>{count}</span>
+                            {scannedLabel(root.lastScanAt) ? <span>{scannedLabel(root.lastScanAt)}</span> : null}
+                            {root.unmatchedCount ? (
+                              <Link
+                                to={root.kind === 'mixed' ? '/settings#unmatched' : `/settings?kind=${root.kind}#unmatched`}
+                                className="text-accent"
+                              >
+                                {root.unmatchedCount} unmatched →
+                              </Link>
+                            ) : null}
+                          </div>
+                        )}
+                      </div>
+                      <div className="relative flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line px-3.5 text-[13px] font-medium hover:bg-surface-2 disabled:opacity-50"
+                          disabled={running}
+                          onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}
+                        >
+                          ↻ Scan
+                        </button>
+                        <Menu open={menuId === root.id} onClose={() => setMenuId(null)}>
+                          <button
+                            type="button"
+                            title="More"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-base hover:bg-surface-2"
+                            style={{ background: menuId === root.id ? '#1C1C21' : 'transparent' }}
+                            onClick={() => setMenuId((id) => (id === root.id ? null : root.id))}
+                          >
+                            ⋯
+                          </button>
+                          {menuId === root.id ? (
+                            <div className="absolute right-0 top-11 z-[9] w-60 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/match', root.kind === 'mixed' ? {} : { kind: root.kind }); }}>
+                                Match unmatched files
+                              </button>
+                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}>
+                                Refresh all metadata
+                              </button>
+                              <div className="mx-1 my-1.5 h-px bg-line" />
+                              <button
+                                type="button"
+                                className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3"
+                                onClick={() => { setMenuId(null); void deleteJson(`/api/library/roots/${root.id}`).then(load); }}
+                              >
+                                Remove library
+                              </button>
+                            </div>
+                          ) : null}
+                        </Menu>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <form className="flex flex-col gap-3 rounded-b-xl border-t border-line bg-[#111114] p-5" onSubmit={(event) => { void addRoot(event); }}>
+                  <div className="text-[14px] font-semibold">Add a folder</div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <div className="flex gap-0.5 rounded-lg border border-line bg-bg p-[3px]">
+                      {(['movie', 'tv', 'music'] as LibraryKind[]).map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className="flex h-9 items-center whitespace-nowrap rounded-md px-3.5 text-[13px] font-medium"
+                          style={{ background: kind === value ? '#26262D' : 'transparent', color: kind === value ? '#F2F0EB' : '#A8A6A0' }}
+                          onClick={() => setKind(value)}
+                        >
+                          {KIND_META[value].label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex h-11 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1 focus-within:border-accent">
+                      <input
+                        className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
+                        value={path}
+                        onChange={(event) => setPath(event.target.value)}
+                        placeholder={`Folder path, e.g. ${KIND_META[kind].ph}`}
+                      />
+                      <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3" disabled={picking} onClick={() => { void browse(); }}>
+                        {picking ? 'Picking…' : 'Browse…'}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      className="flex h-11 items-center whitespace-nowrap rounded-lg px-5 text-sm font-semibold disabled:cursor-not-allowed"
+                      style={{ background: canAdd ? '#E8BC5A' : '#1C1C21', color: canAdd ? '#1A1200' : '#4A4943' }}
+                      disabled={!canAdd || picking}
+                    >
+                      Add & scan
+                    </button>
+                  </div>
+                  <div className="text-[12px] text-text-3">Browse opens a folder picker on the server. New folders are scanned right away.</div>
+                  {folderMessage ? <p className="text-sm text-danger">{folderMessage}</p> : null}
+                </form>
+              </div>
+
+              <div className="mt-4 overflow-hidden rounded-xl border border-line bg-surface-1">
+                <div className="flex items-center gap-4 px-5 py-[18px]">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-medium leading-[normal]">Watch folders for changes</div>
+                    <div className="mt-[3px] text-[13px] leading-[normal] text-text-3">Pick up new and renamed files within a minute.</div>
+                  </div>
+                  <Toggle on={watch} onToggle={() => setWatch((value) => !value)} />
+                </div>
+                <div className="flex items-center gap-4 border-t border-line px-5 py-[18px]">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-medium leading-[normal]">Scheduled full scan</div>
+                    <div className="mt-[3px] text-[13px] leading-[normal] text-text-3">Catches anything the watcher missed, such as network drives.</div>
+                  </div>
+                  <div className="flex gap-0.5 rounded-lg border border-line bg-bg p-[3px]">
+                    {([['off', 'Off'], ['6h', 'Every 6 hours'], ['daily', 'Daily'], ['weekly', 'Weekly']] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className="flex h-[30px] items-center whitespace-nowrap rounded-md px-3 text-[13px] font-medium"
+                        style={{ background: sched === value ? '#26262D' : 'transparent', color: sched === value ? '#F2F0EB' : '#A8A6A0' }}
+                        onClick={() => setSched(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {jobMessage ? <p className="mt-3 text-sm text-danger">{jobMessage}</p> : null}
+            </section>
+          ) : null}
+
+          {tab === 'unmatched' ? (
+            <UnmatchedSection
+              running={running}
+              progress={progress}
+              tmdbConfigured={Boolean(info?.tmdbConfigured)}
+              onMatchJob={(body) => { void startJob('/api/library/match', body); }}
+              onChanged={load}
+            />
+          ) : null}
+
+          {tab === 'tasks' ? (
+            <section>
+              <div className="mb-5 flex flex-wrap items-end gap-4">
+                <div className="mr-auto">
+                  <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Scheduled tasks</h2>
+                  <p className="text-[14px] text-text-2">Heavy jobs run inside the maintenance window so they don’t slow down playback.</p>
+                </div>
+                <span className="font-mono text-xs text-text-3">Next run tonight at {hourLabel(winStart)} · {TASKS.filter((task) => taskOn[task.id] && taskFreq[task.id] === 'nightly').length} nightly tasks</span>
+              </div>
+              <div className="mb-4 overflow-hidden rounded-xl border border-line bg-surface-1">
+                <div className="flex flex-wrap items-center gap-4 px-5 py-[18px]">
+                  <div className="min-w-0 flex-[1_1_240px]">
+                    <div className="text-[15px] font-medium leading-[normal]">Maintenance window</div>
+                    <div className="mt-[3px] text-[13px] leading-[normal] text-text-3">Unfinished tasks pause at the end of the window and resume the next night.</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select className="h-10 cursor-pointer rounded-lg border border-line bg-bg px-3 text-sm" value={winStart} onChange={(event) => { void saveSchedule({ winStart: Number(event.target.value) }); }}>
+                      {hours.map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+                    </select>
+                    <span className="text-sm text-text-3">to</span>
+                    <select className="h-10 cursor-pointer rounded-lg border border-line bg-bg px-3 text-sm" value={winEnd} onChange={(event) => { void saveSchedule({ winEnd: Number(event.target.value) }); }}>
+                      {hours.map((hour) => <option key={hour} value={hour}>{hourLabel(hour)}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center gap-4 border-t border-line px-5 py-[18px]">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-medium leading-[normal]">Pause while someone is watching</div>
+                    <div className="mt-[3px] text-[13px] leading-[normal] text-text-3">Tasks wait until all streams have stopped for 10 minutes.</div>
+                  </div>
+                  <Toggle on={pauseOnStream} onToggle={() => { void saveSchedule({ pauseOnStream: !pauseOnStream }); }} />
+                </div>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+                {taskRows.map((task, index) => {
+                  const on = taskOn[task.id] ?? task.enabled;
+                  const live = Boolean(progress?.running && (task.id === 'intros' || task.id === 'credits') && (progress.stage === 'task' || /intro|credit/i.test(progress.message || '')));
+                  const canRun = task.implemented && !progress?.running;
+                  return (
+                    <div key={task.id} className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-4 px-5 py-4" style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}>
+                      <Toggle on={on} onToggle={() => { void saveSchedule({ taskOn: { ...taskOn, [task.id]: !on } }); }} title={on ? 'Disable task' : 'Enable task'} />
+                      <div className="min-w-0" style={{ opacity: on ? 1 : 0.5 }}>
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <span className="text-[15px] font-medium leading-[normal]">{task.name}</span>
+                          <span className="text-[13px] leading-[normal] text-text-3">{task.desc}</span>
+                        </div>
+                        <div className="mt-1.5 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, live ? progress?.message : null)}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select className="h-9 cursor-pointer rounded-lg border border-line bg-bg px-2.5 text-[13px]" value={taskFreq[task.id] ?? task.cadence} onChange={(event) => { void saveSchedule({ taskFreq: { ...taskFreq, [task.id]: event.target.value } }); }}>
+                          <option value="nightly">Nightly</option>
+                          <option value="weekly">Weekly</option>
+                          <option value="monthly">Monthly</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!canRun}
+                          className="flex h-9 w-[92px] items-center justify-center rounded-lg border border-line text-[13px] font-medium disabled:opacity-40"
+                          title={task.implemented ? (progress?.running ? 'A library job is already running' : 'Run now') : 'Not implemented yet'}
+                          onClick={() => { void startJob(`/api/tasks/${task.id}/run`); }}
+                        >
+                          ▶ Run now
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {tab === 'activity' ? <ActivityLogSection /> : null}
+
+          {tab === 'metadata' ? (
+            <section>
+              <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Metadata sources</h2>
+              <p className="mb-5 text-[14px] text-text-2">Where titles, artwork and ratings come from. Keys are stored on the server and never sent back to the browser.</p>
+              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+                <div className="flex flex-col gap-3 p-5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-[16px] font-semibold">TMDB</span>
+                    <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-text-3">REQUIRED</span>
+                    <span className={`ml-auto flex items-center gap-1.5 text-[13px] ${info?.tmdbConfigured ? 'text-success' : 'text-text-3'}`}>
+                      <span className="h-2 w-2 rounded-full" style={{ background: info?.tmdbConfigured ? '#3DD68C' : 'transparent', border: info?.tmdbConfigured ? '0' : '1.5px solid #4A4943' }} />
+                      {tmdbTest ? tmdbTest.message : info?.tmdbConfigured ? 'Connected' : 'Not set'}
+                    </span>
+                  </div>
+                  <div className="text-[13px] text-text-3">Titles, overviews, posters, backgrounds, cast and TMDB user score.</div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <input
+                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                      placeholder={info?.tmdbApiKeyMasked || 'Paste TMDB key'}
+                      value={tmdb}
+                      onChange={(event) => setTmdb(event.target.value)}
+                      autoComplete="off"
+                    />
+                    <button type="button" className="flex h-11 items-center whitespace-nowrap rounded-lg border border-line px-4 text-sm font-medium hover:bg-surface-2" onClick={() => { void testKey(); }}>Test</button>
+                    <button type="button" className="flex h-11 items-center whitespace-nowrap rounded-lg bg-surface-3 px-[18px] text-sm font-medium hover:bg-line" onClick={() => { void saveKey('tmdb'); }}>
+                      {info?.tmdbApiKeyMasked ? 'Replace key' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-3 border-t border-line p-5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-[16px] font-semibold">OMDb</span>
+                    <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-text-3">OPTIONAL</span>
+                    <span className={`ml-auto flex items-center gap-1.5 text-[13px] ${info?.omdbConfigured ? 'text-success' : 'text-text-3'}`}>
+                      <span className="h-2 w-2 rounded-full" style={{ background: info?.omdbConfigured ? '#3DD68C' : 'transparent', border: info?.omdbConfigured ? '0' : '1.5px solid #4A4943' }} />
+                      {info?.omdbConfigured ? 'Connected' : 'Not set'}
+                    </span>
+                  </div>
+                  <div className="text-[13px] text-text-3">Adds IMDb, Rotten Tomatoes and Metacritic scores to title pages.</div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <input
+                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                      placeholder={info?.omdbApiKeyMasked || 'Paste OMDb key'}
+                      value={omdb}
+                      onChange={(event) => setOmdb(event.target.value)}
+                      autoComplete="off"
+                    />
+                    <button type="button" className="flex h-11 items-center whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover" onClick={() => { void saveKey('omdb'); }}>Save</button>
+                  </div>
+                </div>
+              </div>
+              {keyMessage ? <p className="mt-3 text-sm text-text-2">{keyMessage}</p> : null}
+            </section>
+          ) : null}
+
+          {tab === 'server' ? (
+            <section>
+              <h2 className="mb-5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Server</h2>
+              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+                <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-x-5 gap-y-3.5 p-5 text-sm">
+                  <span className="text-text-3">Port</span>
+                  <span className="font-mono">{info?.port ?? '—'}</span>
+                  <span className="text-text-3">Data folder</span>
+                  <span className="break-all font-mono">{info?.dataDir ?? '—'}</span>
+                  <span className="text-text-3">ffmpeg</span>
+                  <span className="flex items-center gap-2">{info?.ffmpeg ? <><span className="text-success">✓</span>Found</> : 'Missing'}</span>
+                  <span className="text-text-3">ffprobe</span>
+                  <span className="flex items-center gap-2">{info?.ffprobe ? <><span className="text-success">✓</span>Found</> : 'Missing'}</span>
+                </div>
+                <div className="border-t border-line p-5">
+                  <div className="mb-1 text-[15px] font-medium leading-[normal]">Open on your network</div>
+                  <div className="mb-3.5 text-[13px] leading-[normal] text-text-3">Use any of these addresses from another device on the LAN or Tailscale.</div>
+                  <div className="flex flex-col gap-2">
+                    {(info?.addresses || []).map((addr) => {
+                      const url = `http://${addr}:${info?.port}`;
+                      return (
+                        <div key={addr} className="flex h-11 items-center gap-3 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1.5">
+                          <a href={url} className="min-w-0 flex-1 truncate font-mono text-sm">{url}</a>
+                          <button
+                            type="button"
+                            className="flex h-8 items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3"
+                            style={{ color: copied === url ? '#3DD68C' : '#F2F0EB' }}
+                            onClick={() => { void copyAddr(url); }}
+                          >
+                            {copied === url ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {tab === 'accounts' ? (
+            <section>
+              <div className="mb-5 flex flex-wrap items-end gap-4">
+                <div className="mr-auto">
+                  <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Accounts</h2>
+                  <p className="text-[14px] text-text-2">Everyone in the household gets their own profile, watch history and ratings.</p>
+                </div>
+                <button type="button" className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover" onClick={() => setAdding(true)}>
+                  + Add profile
+                </button>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+                {users.map((user, index) => {
+                  const color = avatarColor(user.username);
+                  const you = user.id === me?.id;
+                  return (
+                    <div key={user.id} className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-4 px-5 py-4" style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}>
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full text-lg font-semibold" style={{ background: color, color: avatarOn(color) }}>
+                        {user.username.slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-[16px] font-semibold">{user.username}</span>
+                          <span
+                            className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide"
+                            style={{ background: user.role === 'admin' ? '#E8BC5A' : '#26262D', color: user.role === 'admin' ? '#1A1200' : '#F2F0EB' }}
+                          >
+                            {user.role.toUpperCase()}
+                          </span>
+                          {you ? <span className="text-xs text-text-3">You</span> : null}
+                        </div>
+                      </div>
+                      {user.role !== 'admin' ? (
+                        <button type="button" className="text-[13px] text-danger" onClick={() => { void deleteJson(`/api/auth/users/${user.id}`).then(load); }}>
+                          Delete profile
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {adding ? (
+                  <form className="flex flex-wrap gap-2.5 border-t border-line p-5" onSubmit={(event) => { void createUser(event); }}>
+                    <input className="h-10 min-w-[160px] flex-1 rounded-lg border border-line bg-bg px-3 text-sm" placeholder="Username" value={username} onChange={(event) => setUsername(event.target.value)} />
+                    <input type="password" className="h-10 min-w-[160px] flex-1 rounded-lg border border-line bg-bg px-3 text-sm" placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)} />
+                    <button type="submit" className="h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-on">Create</button>
+                    <button type="button" className="h-10 rounded-lg px-3 text-sm text-text-2" onClick={() => setAdding(false)}>Cancel</button>
+                  </form>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

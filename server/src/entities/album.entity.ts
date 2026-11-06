@@ -1,0 +1,27 @@
+import { randomUUID } from 'crypto';
+import { BeforeInsert, Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn } from 'typeorm';
+import { Artist } from './artist.entity';
+import { Track } from './track.entity';
+
+@Entity('albums')
+export class Album {
+  @PrimaryColumn('text') id: string;
+  @Column('text') artistId: string;
+  @Column('text') title: string;
+  @Column('integer', { nullable: true }) year: number | null;
+  @Column('text', { nullable: true }) musicbrainzId: string | null;
+  @Column('text', { nullable: true }) coverPath: string | null;
+  @Column('text', { nullable: true }) providerJson: string | null;
+  @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
+
+  @ManyToOne(() => Artist, (artist) => artist.albums, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'artistId' })
+  artist: Artist;
+
+  @OneToMany(() => Track, (track) => track.album) tracks: Track[];
+
+  @BeforeInsert()
+  assignId() {
+    if (!this.id) this.id = randomUUID();
+  }
+}

@@ -1,0 +1,144 @@
+export const timeLabel = (seconds: number) => {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = whole % 60;
+  if (h) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
+export const runtimeLabel = (minutes: number | null | undefined) => {
+  if (!minutes) return '';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m}m`;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+};
+
+export const timeLeftLabel = (position: number, duration: number) => {
+  const left = Math.max(0, duration - position);
+  if (!left) return '';
+  const minutes = Math.max(1, Math.round(left / 60));
+  if (minutes >= 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return `${h}h ${String(m).padStart(2, '0')}m left`;
+  }
+  return `${minutes}m left`;
+};
+
+export const sizeLabel = (bytes: number) => {
+  if (!bytes) return '';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  const mb = bytes / (1024 * 1024);
+  return `${Math.round(mb)} MB`;
+};
+
+export const qualityFromHeight = (height: number | null | undefined) => {
+  if (!height) return null;
+  if (height >= 2160) return '4K';
+  if (height >= 1080) return '1080p';
+  if (height >= 720) return '720p';
+  return `${height}p`;
+};
+
+export const avatarColor = (name: string) => {
+  const palette = ['#E8BC5A', '#6E9BD6', '#3DD68C', '#C47C6A', '#9B8AFB'];
+  const sum = [...name].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  return palette[sum % palette.length];
+};
+
+export const avatarOn = (color: string) => (color === '#E8BC5A' ? '#1A1200' : '#0B0B0D');
+
+export const progressRatio = (position: number, duration: number, watched?: boolean) => {
+  if (watched) return 1;
+  if (!duration) return 0;
+  return Math.min(1, Math.max(0, position / duration));
+};
+
+export const qualityMeta = (quality?: string | null, hdr?: string | null) => {
+  if (quality && hdr) return `${quality} ${hdr}`;
+  return quality || hdr || '';
+};
+
+export const dateLong = (iso?: string | null) => {
+  if (!iso) return '';
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+};
+
+export const dateShort = (iso?: string | Date | null) => {
+  if (!iso) return '';
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+export const titleHue = (title: string) => [...title].reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % 360;
+
+// Step the display size down as titles get longer; text-wrap:balance evens out the lines.
+export const SCORE_TONES: Record<string, { bg: string; fg: string }> = {
+  IMDb: { bg: '#E8BC5A', fg: '#1A1200' },
+  TMDB: { bg: '#3B8F8A', fg: '#FFFFFF' },
+  RT: { bg: '#C9423A', fg: '#FFFFFF' },
+  Audience: { bg: '#C9423A', fg: '#FFFFFF' },
+  Metacritic: { bg: '#3A7D44', fg: '#FFFFFF' },
+};
+
+export const scoreTone = (src: string) => SCORE_TONES[src] || { bg: '#26262D', fg: '#FFFFFF' };
+
+export const titleScoreChips = (score?: number | null) => {
+  if (!score) return [] as Array<{ src: string; value: string; tip: string }>;
+  return [{ src: 'TMDB', value: `${Math.round(score * 10)}%`, tip: 'TMDB user score' }];
+};
+
+export const titleSizeFor = (title: string) => (
+  title.length > 50 ? 'clamp(28px,3.2vw,40px)' : 'clamp(32px,3.8vw,48px)'
+);
+
+export const posterTone = (title: string, chroma = 0.06, light = 0.40) => {
+  const h = titleHue(title);
+  return `linear-gradient(160deg, oklch(${light} ${chroma} ${h}), oklch(${light - 0.18} ${chroma * 0.7} ${h + 20}))`;
+};
+
+export const heroBackdrop = (title: string, kind: 'movie' | 'tv' = 'movie') => {
+  const h = titleHue(title);
+  if (kind === 'tv') {
+    return `radial-gradient(120% 100% at 75% 30%, oklch(0.48 0.05 ${h}) 0%, oklch(0.24 0.03 ${h + 20}) 55%, #0B0B0D 100%)`;
+  }
+  return `radial-gradient(120% 100% at 75% 30%, oklch(0.55 0.09 ${h}) 0%, oklch(0.3 0.06 ${h - 15}) 50%, #0B0B0D 100%)`;
+};
+
+export const audioLabel = (codecs: string[]) => {
+  const joined = codecs.join(' ').toLowerCase();
+  if (joined.includes('atmos') || joined.includes('truehd')) return 'Atmos';
+  if (joined.includes('dts')) return 'DTS';
+  if (joined.includes('eac3') || joined.includes('ec-3')) return 'DD+';
+  if (joined.includes('ac3') || joined.includes('ac-3')) return 'Dolby Digital';
+  return codecs[0] || '';
+};
+
+export const codecLabel = (codec?: string | null) => {
+  if (!codec) return '';
+  const value = codec.toLowerCase();
+  if (value.includes('hevc') || value.includes('h265') || value.includes('h.265')) return 'HEVC';
+  if (value.includes('av1')) return 'AV1';
+  if (value.includes('vp9')) return 'VP9';
+  if (value.includes('h264') || value.includes('avc')) return 'H.264';
+  return codec.toUpperCase();
+};
+
+export const similarByGenre = <T extends { id: string; genres?: string[] }>(item: T, all: T[], limit = 7) => {
+  const mine = new Set(item.genres || []);
+  if (!mine.size) return [];
+  return all
+    .filter((row) => row.id !== item.id)
+    .map((row) => ({ row, n: (row.genres || []).filter((g) => mine.has(g)).length }))
+    .filter((hit) => hit.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, limit)
+    .map((hit) => hit.row);
+};

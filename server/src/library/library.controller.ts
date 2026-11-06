@@ -1,0 +1,321 @@
+import {
+  Body, ConflictException, Controller, Delete, Get, MessageEvent, Param, Post, Put, Query, Res, Sse, UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { Response } from 'express';
+
+const imageUpload = FileInterceptor('file', {
+  storage: memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024 },
+});
+import { Observable, map, startWith } from 'rxjs';
+import { ItemKind, LibraryKind } from '../common/enums';
+import { AdminGuard } from '../auth/admin.guard';
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { IAuthUser } from '../auth/auth.types';
+import { LibraryService } from './library.service';
+import { LibraryJobService } from '../scan/library-job.service';
+import { MatchKind, MatchService } from '../scan/match.service';
+import { ScanService } from '../scan/scan.service';
+
+@Controller('api')
+@UseGuards(AuthGuard)
+export class LibraryController {
+  constructor(
+    private readonly library: LibraryService,
+    private readonly scan: ScanService,
+    private readonly matchJob: MatchService,
+    private readonly jobs: LibraryJobService,
+  ) {}
+
+  @Get('server')
+  server() {
+    return this.library.serverInfo();
+  }
+
+  @Put('settings')
+  @UseGuards(AdminGuard)
+  settings(@Body() body: { tmdbApiKey?: string; omdbApiKey?: string; ffmpegPath?: string; ffprobePath?: string }) {
+    return this.library.settingsSave(body);
+  }
+
+  @Post('settings/tmdb/test')
+  @UseGuards(AdminGuard)
+  tmdbTest(@Body() body: { tmdbApiKey?: string }) {
+    return this.library.tmdbKeyTest(body?.tmdbApiKey);
+  }
+
+  @Get('library/roots')
+  @UseGuards(AdminGuard)
+  roots() {
+    return this.library.rootsList();
+  }
+
+  @Post('library/pick-folder')
+  @UseGuards(AdminGuard)
+  folderPick() {
+    return this.library.folderPick();
+  }
+
+  @Post('library/roots')
+  @UseGuards(AdminGuard)
+  addRoot(@Body() body: { path: string; kind: LibraryKind }) {
+    return this.library.rootAdd(body.path, body.kind);
+  }
+
+  @Delete('library/roots/:id')
+  @UseGuards(AdminGuard)
+  removeRoot(@Param('id') id: string) {
+    return this.library.rootRemove(id);
+  }
+
+  @Post('library/scan')
+  @UseGuards(AdminGuard)
+  scanStart(@Body() body: { rootId?: string; kind?: LibraryKind; matchAfter?: boolean }) {
+    if (this.jobs.isRunning()) throw new ConflictException('A library job is already running');
+    void this.scan.scanStart({ rootId: body?.rootId, kind: body?.kind, matchAfter: body?.matchAfter });
+    return { ok: true };
+  }
+
+  @Post('library/match')
+  @UseGuards(AdminGuard)
+  matchStart(@Body() body: { kind?: MatchKind; fileIds?: string[] }) {
+    if (this.jobs.isRunning()) throw new ConflictException('A library job is already running');
+    void this.matchJob.matchStart({ kind: body?.kind, fileIds: body?.fileIds });
+    return { ok: true };
+  }
+
+  @Get('library/scan')
+  scanStatus() {
+    return this.jobs.progressGet();
+  }
+
+  @Sse('library/scan/progress')
+  scanProgress(): Observable<MessageEvent> {
+    return this.jobs.progress$.pipe(
+      startWith(this.jobs.progressGet()),
+      map((data) => ({ data }) as MessageEvent),
+    );
+  }
+
+  @Get('home')
+  home(@CurrentUser() user: IAuthUser) {
+    return this.library.home(user.id);
+  }
+
+  @Get('movies')
+  movies(@CurrentUser() user: IAuthUser, @Query('unwatched') unwatched?: string) {
+    return this.library.moviesList(user.id, unwatched === '1' || unwatched === 'true');
+  }
+
+  @Get('movies/:id')
+  movie(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.movieGet(id, user.id);
+  }
+
+  @Get('series')
+  series(@CurrentUser() user: IAuthUser) {
+    return this.library.seriesList(user.id);
+  }
+
+  @Get('series/:id')
+  seriesOne(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.seriesGet(id, user.id);
+  }
+
+  @Get('albums')
+  albums() {
+    return this.library.albumsList();
+  }
+
+  @Get('albums/:id')
+  album(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.albumGet(id, user.id);
+  }
+
+  @Get('search')
+  search(@Query('q') q: string, @CurrentUser() user: IAuthUser) {
+    return this.library.search(q || '', user.id);
+  }
+
+  @Get('history')
+  history(@CurrentUser() user: IAuthUser) {
+    return this.library.history(user.id);
+  }
+
+  @Delete('history/:id')
+  historyClear(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.historyClear(user.id, id);
+  }
+
+  @Put('progress')
+  progress(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number; watched?: boolean },
+  ) {
+    return this.library.progressSave(user.id, body);
+  }
+
+  @Put('watched')
+  watched(
+    @CurrentUser() user: IAuthUser,
+    @Body() body: { itemKind: ItemKind; itemId: string; watched: boolean },
+  ) {
+    return this.library.watchedSet(user.id, body.itemKind, body.itemId, body.watched);
+  }
+
+  @Get('unmatched')
+  @UseGuards(AdminGuard)
+  unmatched(@Query('kind') kind?: MatchKind) {
+    return this.library.unmatched(kind);
+  }
+
+  @Get('files/:id')
+  file(@Param('id') id: string) {
+    return this.library.fileGet(id);
+  }
+
+  @Get('metadata/search')
+  @UseGuards(AdminGuard)
+  metadataSearch(@Query('q') q: string, @Query('type') type: 'movie' | 'tv' | 'music', @Query('year') year?: string) {
+    const parsedYear = year ? Number(year) : null;
+    return this.library.metadataSearch(q || '', type || 'movie', Number.isFinite(parsedYear) ? parsedYear : null);
+  }
+
+  @Post('files/:id/match')
+  @UseGuards(AdminGuard)
+  match(@Param('id') id: string, @Body() body: {
+    type: 'movie' | 'episode' | 'track';
+    tmdbId?: number;
+    season?: number;
+    episode?: number;
+    releaseId?: string;
+    title?: string;
+  }) {
+    return this.library.fileMatch(id, body);
+  }
+
+  @Post('files/:id/unmatch')
+  @UseGuards(AdminGuard)
+  unmatch(@Param('id') id: string) {
+    return this.library.fileUnmatch(id);
+  }
+
+  @Post('movies/:id/refresh')
+  @UseGuards(AdminGuard)
+  refreshMovie(@Param('id') id: string) {
+    return this.library.itemRefresh('movie', id);
+  }
+
+  @Post('series/:id/refresh')
+  @UseGuards(AdminGuard)
+  refreshSeries(@Param('id') id: string) {
+    return this.library.itemRefresh('series', id);
+  }
+
+  @Post('albums/:id/refresh')
+  @UseGuards(AdminGuard)
+  refreshAlbum(@Param('id') id: string) {
+    return this.library.itemRefresh('album', id);
+  }
+
+  @Put('movies/:id')
+  @UseGuards(AdminGuard)
+  updateMovie(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; overview?: string }) {
+    return this.library.itemUpdate('movie', id, body);
+  }
+
+  @Put('series/:id')
+  @UseGuards(AdminGuard)
+  updateSeries(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; overview?: string }) {
+    return this.library.itemUpdate('series', id, body);
+  }
+
+  @Put('albums/:id')
+  @UseGuards(AdminGuard)
+  updateAlbum(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; artistName?: string }) {
+    return this.library.itemUpdate('album', id, body);
+  }
+
+  @Get('movies/:id/artwork')
+  @UseGuards(AdminGuard)
+  movieArtwork(@Param('id') id: string) {
+    return this.library.artworkList('movie', id);
+  }
+
+  @Get('series/:id/artwork')
+  @UseGuards(AdminGuard)
+  seriesArtwork(@Param('id') id: string) {
+    return this.library.artworkList('series', id);
+  }
+
+  @Get('albums/:id/artwork')
+  @UseGuards(AdminGuard)
+  albumArtwork(@Param('id') id: string) {
+    return this.library.artworkList('album', id);
+  }
+
+  @Post('movies/:id/artwork/pick')
+  @UseGuards(AdminGuard)
+  movieArtworkPick(@Param('id') id: string, @Body() body: { slot: 'poster' | 'backdrop'; tmdbPath?: string; url?: string }) {
+    return this.library.artworkPick('movie', id, body);
+  }
+
+  @Post('series/:id/artwork/pick')
+  @UseGuards(AdminGuard)
+  seriesArtworkPick(@Param('id') id: string, @Body() body: { slot: 'poster' | 'backdrop'; tmdbPath?: string; url?: string }) {
+    return this.library.artworkPick('series', id, body);
+  }
+
+  @Post('albums/:id/artwork/pick')
+  @UseGuards(AdminGuard)
+  albumArtworkPick(@Param('id') id: string, @Body() body: { slot: 'cover'; tmdbPath?: string; url?: string }) {
+    return this.library.artworkPick('album', id, body);
+  }
+
+  @Post('movies/:id/artwork/upload')
+  @UseGuards(AdminGuard)
+  @UseInterceptors(imageUpload)
+  movieArtworkUpload(
+    @Param('id') id: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string },
+    @Body() body: { slot?: 'poster' | 'backdrop' },
+  ) {
+    return this.library.artworkUpload('movie', id, body.slot || 'poster', file);
+  }
+
+  @Post('series/:id/artwork/upload')
+  @UseGuards(AdminGuard)
+  @UseInterceptors(imageUpload)
+  seriesArtworkUpload(
+    @Param('id') id: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string },
+    @Body() body: { slot?: 'poster' | 'backdrop' },
+  ) {
+    return this.library.artworkUpload('series', id, body.slot || 'poster', file);
+  }
+
+  @Post('albums/:id/artwork/upload')
+  @UseGuards(AdminGuard)
+  @UseInterceptors(imageUpload)
+  albumArtworkUpload(
+    @Param('id') id: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string },
+  ) {
+    return this.library.artworkUpload('album', id, 'cover', file);
+  }
+
+  @Get('images/:kind/:id/:file')
+  image(
+    @Param('kind') kind: string,
+    @Param('id') id: string,
+    @Param('file') file: string,
+    @Res() res: Response,
+  ) {
+    const dest = this.library.imagePath(`${kind}/${id}/${file}`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(dest);
+  }
+}

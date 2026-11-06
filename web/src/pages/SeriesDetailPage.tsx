@@ -1,0 +1,312 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { getJson, putJson } from '../api';
+import { EditMetadataModal } from '../components/EditMetadataModal';
+import { CastRow } from '../components/CastRow';
+import { Menu } from '../components/Menu';
+import { PosterCard } from '../components/PosterCard';
+import { Row } from '../components/Row';
+import { TitleDetailSkeleton } from '../components/Skeleton';
+import { TitleHero } from '../components/TitleHero';
+import { posterTone, progressRatio, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
+import { useAuth } from '../store/auth';
+import { IEpisode, ISeriesCard } from '../types';
+
+const TAB_LIMIT = 6;
+
+const episodePlayTo = (episode: IEpisode) => {
+  const file = episode.files[0];
+  if (!file) return null;
+  return episode.playback.positionSeconds > 8 ? `/play/${file.id}?start=${Math.floor(episode.playback.positionSeconds)}` : `/play/${file.id}`;
+};
+
+export const SeriesDetailPage = () => {
+  const { id } = useParams();
+  const admin = useAuth((s) => s.user?.role === 'admin');
+  const [series, setSeries] = useState<ISeriesCard | null>(null);
+  const [library, setLibrary] = useState<ISeriesCard[]>([]);
+  const [seasonIndex, setSeasonIndex] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const closeMore = useCallback(() => setMoreOpen(false), []);
+  const idRef = useRef(id);
+  idRef.current = id;
+
+  const load = useCallback(() => {
+    if (!id) return;
+    const requested = id;
+    void getJson<ISeriesCard>(`/api/series/${requested}`).then((data) => {
+      if (idRef.current !== requested) return;
+      setSeries(data);
+    });
+  }, [id]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setMoreOpen(false);
+    setEditing(false);
+  }, [id]);
+  useEffect(() => { void getJson<ISeriesCard[]>('/api/series').then(setLibrary); }, []);
+
+  const seasons = useMemo(() => series?.seasons || [], [series]);
+  const allEpisodes = useMemo(() => seasons.flatMap((season) => season.episodes.map((episode) => ({ season, episode }))), [seasons]);
+  const next = allEpisodes.find(({ episode }) => !episode.playback.watched);
+  const inProgress = Boolean(next && next.episode.playback.positionSeconds > 8);
+
+  useEffect(() => {
+    if (!seasons.length) return;
+    if (next) {
+      const index = seasons.findIndex((season) => season.id === next.season.id);
+      if (index >= 0) setSeasonIndex(index);
+    }
+    // Jump to the current season only when opening a title.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [series?.id]);
+
+  if (!series) return <TitleDetailSkeleton kind="tv" />;
+  const switching = Boolean(id && series.id !== id);
+
+  const season = seasons[seasonIndex] || seasons[0];
+  const useTabs = seasons.length <= TAB_LIMIT;
+  const nextFile = next?.episode.files[0];
+  const playLabel = next
+    ? `${inProgress ? 'Resume' : 'Play'} S${next.season.seasonNumber} · E${next.episode.episodeNumber}`
+    : 'Play';
+  const playTo = nextFile
+    ? (inProgress ? `/play/${nextFile.id}?start=${Math.floor(next.episode.playback.positionSeconds)}` : `/play/${nextFile.id}`)
+    : (season?.episodes[0]?.files[0] ? `/play/${season.episodes[0].files[0].id}` : null);
+  const yearLabel = series.endYear && series.status === 'Ended'
+    ? `${series.year}–${series.endYear}`
+    : series.year ? `${series.year}–` : '';
+  const meta = [
+    yearLabel,
+    series.seasonCount ? `${series.seasonCount} season${series.seasonCount === 1 ? '' : 's'}` : '',
+    series.episodeCount ? `${series.episodeCount} episode${series.episodeCount === 1 ? '' : 's'}` : '',
+    qualityMeta(series.quality, null),
+  ].filter(Boolean);
+  const similar = similarByGenre(series, library);
+  const titleWatched = !next;
+  const leftHere = season ? season.episodes.filter((episode) => !episode.playback.watched).length : 0;
+  const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
+
+  const markEpisodes = (episodes: IEpisode[], watched: boolean) => {
+    void Promise.all(episodes.map((episode) => putJson('/api/watched', { itemKind: 'episode', itemId: episode.id, watched }))).then(load);
+  };
+
+  return (
+    <div aria-busy={switching || undefined} aria-label={switching ? 'Loading' : undefined}>
+      <TitleHero
+        kind="tv"
+        title={series.title}
+        posterUrl={series.posterUrl}
+        credit={series.creators?.length
+          ? `Created by ${series.creators.join(', ')}`
+          : (series.directors?.length ? `Directed by ${series.directors.join(', ')}` : '')}
+        meta={meta}
+        rating={series.rating}
+        scores={series.scores?.length ? series.scores : titleScoreChips(series.score)}
+        ratingKey={`series:${series.id}`}
+        genres={series.genres}
+        playLabel={playLabel}
+        playTo={playTo}
+        trailerUrl={series.trailerKey ? `https://www.youtube.com/watch?v=${series.trailerKey}` : null}
+        watched={titleWatched}
+        onToggleWatched={() => markEpisodes(allEpisodes.map((row) => row.episode), !titleWatched)}
+        progress={inProgress && next ? { position: next.episode.playback.positionSeconds, duration: next.episode.playback.durationSeconds } : null}
+        timeLeft={inProgress && next
+          ? `S${next.season.seasonNumber} · E${next.episode.episodeNumber} · ${next.episode.title}`
+          : ''}
+        synopsis={series.overview}
+        more={admin ? (
+          <Menu open={moreOpen} onClose={closeMore}>
+            <button type="button" title="More" className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-lg hover:bg-white/[0.18]" onClick={() => setMoreOpen((open) => !open)}>⋯</button>
+            {moreOpen ? (
+              <div className="absolute left-0 top-14 z-10 w-48 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+              </div>
+            ) : null}
+          </Menu>
+        ) : undefined}
+      />
+
+      <main className="mx-auto flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+        {season ? (
+          <section>
+            {useTabs ? (
+              <div className="mb-5 flex flex-wrap items-center gap-4 border-b border-line">
+                <div className="flex gap-1 overflow-x-auto">
+                  {seasons.map((row, index) => {
+                    const left = row.episodes.filter((episode) => !episode.playback.watched).length;
+                    const on = index === seasonIndex;
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        className="flex items-center gap-2 whitespace-nowrap px-4 py-3 text-[15px] font-medium hover:text-text-1"
+                        style={{ color: on ? '#F2F0EB' : '#A8A6A0', boxShadow: `inset 0 -2px 0 ${on ? '#E8BC5A' : 'transparent'}` }}
+                        onClick={() => setSeasonIndex(index)}
+                      >
+                        {row.title || `Season ${row.seasonNumber}`}
+                        <span className="font-mono text-[11px] text-text-3">{left ? `${left} new` : '✓'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="ml-auto flex items-center gap-4 pb-2">
+                  <span className="whitespace-nowrap font-mono text-xs text-text-3">{season.episodes.length} episodes</span>
+                  <button
+                    type="button"
+                    className="flex h-8 items-center whitespace-nowrap rounded border border-line px-3 text-[13px] hover:bg-surface-2"
+                    onClick={() => markEpisodes(season.episodes, !allWatched)}
+                  >
+                    {allWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mb-5 flex flex-col gap-5 border-b border-line pb-5">
+                <div className="flex flex-wrap gap-1.5">
+                  {seasons.map((row, index) => {
+                    const left = row.episodes.filter((episode) => !episode.playback.watched).length;
+                    const on = index === seasonIndex;
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        title={`Season ${row.seasonNumber}${left ? ` · ${left} unwatched` : ' · watched'}`}
+                        className="relative flex h-10 w-11 items-center justify-center rounded-md border font-mono text-sm hover:border-[#85837D]"
+                        style={{
+                          background: on ? '#E8BC5A' : (left ? '#1C1C21' : 'transparent'),
+                          color: on ? '#1A1200' : (left ? '#F2F0EB' : '#85837D'),
+                          borderColor: on ? '#E8BC5A' : (left ? '#2E2E36' : '#1C1C21'),
+                        }}
+                        onClick={() => setSeasonIndex(index)}
+                      >
+                        {row.seasonNumber}
+                        {left > 0 && left < row.episodes.length ? (
+                          <span className="absolute right-[5px] top-[5px] h-1.5 w-1.5 rounded-full" style={{ background: on ? '#1A1200' : '#E8BC5A' }} />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-4">
+                  <h3 className="m-0 font-display text-2xl font-medium">{season.title || `Season ${season.seasonNumber}`}</h3>
+                  <span className="font-mono text-xs text-text-3">
+                    {season.episodes.length} episodes{leftHere ? ` · ${leftHere} unwatched` : ' · watched'}
+                  </span>
+                  <button
+                    type="button"
+                    className="ml-auto flex h-8 items-center whitespace-nowrap rounded border border-line px-3 text-[13px] hover:bg-surface-2"
+                    onClick={() => markEpisodes(season.episodes, !allWatched)}
+                  >
+                    {allWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1">
+              {season.episodes.map((episode) => {
+                const file = episode.files[0];
+                const isNext = next?.episode.id === episode.id;
+                const hasProgress = isNext && inProgress;
+                const ratio = progressRatio(episode.playback.positionSeconds, episode.playback.durationSeconds);
+                const minutes = file?.duration ? Math.max(1, Math.round(file.duration / 60)) : series.runtime;
+                const to = episodePlayTo(episode);
+                const RowTag = to ? Link : 'div';
+                return (
+                  <RowTag
+                    key={episode.id}
+                    to={to || ''}
+                    className="grid items-center gap-5 rounded-[10px] p-3 text-text-1 hover:bg-surface-1 hover:text-text-1"
+                    style={{
+                      gridTemplateColumns: '40px 224px minmax(0,1fr) 56px',
+                      background: isNext ? '#141417' : 'transparent',
+                    }}
+                  >
+                    <div className="text-center font-mono text-sm" style={{ color: isNext ? '#E8BC5A' : '#85837D' }}>{episode.episodeNumber}</div>
+                    <div
+                      className={`relative aspect-video overflow-hidden rounded-md ${episode.stillUrl ? '' : 'art-edge'}`}
+                      style={{ background: episode.stillUrl ? '#141417' : posterTone(episode.title) }}
+                    >
+                      {episode.stillUrl ? <img src={episode.stillUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
+                      <div className="absolute inset-0 flex items-center justify-center opacity-[0.85]">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0B0Daa] text-xs">▶</div>
+                      </div>
+                      {hasProgress ? (
+                        <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
+                          <div className="h-full bg-accent" style={{ width: `${Math.round(ratio * 100)}%` }} />
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="mb-1.5 flex flex-wrap items-baseline gap-3">
+                        <span className="text-base font-semibold">{episode.title}</span>
+                        {isNext ? (
+                          <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-on">UP NEXT</span>
+                        ) : null}
+                      </div>
+                      <div className="mb-2 font-mono text-xs text-text-3">
+                        {[`S${season.seasonNumber}`, `E${episode.episodeNumber}`, minutes ? runtimeLabel(minutes) : '', hasProgress ? timeLeftLabel(episode.playback.positionSeconds, episode.playback.durationSeconds) : ''].filter(Boolean).join(' · ')}
+                      </div>
+                      {episode.overview ? <div className="max-w-[720px] text-pretty text-sm leading-normal text-text-2">{episode.overview}</div> : null}
+                    </div>
+                    <button
+                      type="button"
+                      title={episode.playback.watched ? 'Mark unwatched' : 'Mark watched'}
+                      className="flex h-10 w-10 justify-self-end items-center justify-center rounded-full border text-sm hover:border-[#85837D]"
+                      style={{
+                        background: episode.playback.watched ? '#3DD68C1f' : 'transparent',
+                        borderColor: episode.playback.watched ? '#3DD68C66' : '#2E2E36',
+                        color: episode.playback.watched ? '#3DD68C' : '#4A4943',
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void putJson('/api/watched', { itemKind: 'episode', itemId: episode.id, watched: !episode.playback.watched }).then(load);
+                      }}
+                    >
+                      ✓
+                    </button>
+                  </RowTag>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        <CastRow cast={series.cast} />
+
+        {similar.length ? (
+          <Row title="More like this">
+            {similar.map((row) => (
+              <PosterCard
+                key={row.id}
+                to={`/tv/${row.id}`}
+                title={row.title}
+                subtitle={row.year ? String(row.year) : ''}
+                imageUrl={row.posterUrl}
+              />
+            ))}
+          </Row>
+        ) : null}
+      </main>
+
+      {editing ? (
+        <EditMetadataModal
+          kind="series"
+          id={series.id}
+          title={series.title}
+          year={series.year}
+          overview={series.overview}
+          rating={series.rating}
+          posterUrl={series.posterUrl}
+          backdropUrl={series.backdropUrl}
+          onClose={() => setEditing(false)}
+          onDone={load}
+        />
+      ) : null}
+    </div>
+  );
+};

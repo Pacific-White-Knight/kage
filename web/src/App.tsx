@@ -1,0 +1,54 @@
+import { useEffect } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { BootScreen } from './components/BootScreen';
+import { Layout } from './components/Layout';
+import { useAuth } from './store/auth';
+import { AlbumDetailPage } from './pages/AlbumDetailPage';
+import { HistoryPage } from './pages/HistoryPage';
+import { HomePage } from './pages/HomePage';
+import { LoginPage } from './pages/LoginPage';
+import { MovieDetailPage } from './pages/MovieDetailPage';
+import { MoviesPage } from './pages/MoviesPage';
+import { MusicPage } from './pages/MusicPage';
+import { SearchPage } from './pages/SearchPage';
+import { SeriesDetailPage } from './pages/SeriesDetailPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SetupPage } from './pages/SetupPage';
+import { TvPage } from './pages/TvPage';
+import { VideoPlayerPage } from './pages/VideoPlayerPage';
+
+export const App = () => {
+  const { ready, setupRequired, user, hydrate } = useAuth();
+  useEffect(() => { void hydrate(); }, [hydrate]);
+  useEffect(() => {
+    const onUnauthorized = () => { void hydrate(); };
+    window.addEventListener('mn:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('mn:unauthorized', onUnauthorized);
+  }, [hydrate]);
+
+  if (!ready) return <BootScreen />;
+  if (setupRequired) return <SetupPage />;
+  if (!user) return <LoginPage />;
+
+  const admin = user.role === 'admin';
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/movies" element={<MoviesPage />} />
+        <Route path="/movies/:id" element={<MovieDetailPage />} />
+        <Route path="/tv" element={<TvPage />} />
+        <Route path="/tv/:id" element={<SeriesDetailPage />} />
+        <Route path="/music" element={<MusicPage />} />
+        <Route path="/music/albums/:id" element={<AlbumDetailPage />} />
+        <Route path="/history" element={<HistoryPage />} />
+        <Route path="/search" element={<SearchPage />} />
+        <Route path="/play/:fileId" element={<VideoPlayerPage />} />
+        {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}
+        {admin ? <Route path="/settings" element={<SettingsPage />} /> : null}
+        {admin ? <Route path="/settings/accounts" element={<Navigate to="/settings#accounts" replace />} /> : null}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+};

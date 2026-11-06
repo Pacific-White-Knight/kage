@@ -1,0 +1,420 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { execFile, spawn } from 'child_process';
+import os from 'os';
+import path from 'path';
+import { promisify } from 'util';
+import { appConfigResolved } from '../config/app-config';
+import { HdrKind } from '../common/enums';
+import { Limit } from '../common/limit';
+
+const execFileAsync = promisify(execFile);
+
+export interface IChapter {
+  start: number;
+  end: number;
+  title: string;
+}
+
+export interface IFfmpegCapabilities {
+  chromaprint: boolean;
+  blackframe: boolean;
+}
+
+export interface IProbeResult {
+  duration: number | null;
+  videoCodec: string | null;
+  audioCodecs: string[];
+  width: number | null;
+  height: number | null;
+  hdrKind: HdrKind;
+  raw: Record<string, unknown>;
+}
+
+const DOCKER_CONTAINER = process.env.MEDIA_NINJA_FFMPEG_CONTAINER || 'media-ninja-ffmpeg';
+const DOCKER_CHECK_MS = 5_000;
+
+const analysisConcurrencyGet = () => {
+  const raw = Number(process.env.MEDIA_NINJA_FFMPEG_CONCURRENCY);
+  if (Number.isFinite(raw) && raw >= 1) return Math.min(32, Math.floor(raw));
+  const cpus = typeof os.availableParallelism === 'function'
+    ? os.availableParallelism()
+    : (os.cpus()?.length || 8);
+  return Math.min(8, Math.max(4, cpus - 2));
+};
+
+export const hostPathForContainer = (value: string) => {
+  const match = /^([A-Za-z]):[\\/](.*)$/.exec(value);
+  if (!match) return value;
+  return `/host/${match[1].toLowerCase()}/${match[2].replace(/\\/g, '/')}`;
+};
+
+@Injectable()
+export class FfmpegService {
+  private readonly logger = new Logger(FfmpegService.name);
+  private ffmpegPath: string | null = null;
+  private ffprobePath: string | null = null;
+  private resolved = false;
+  private capabilitiesCache: IFfmpegCapabilities | null = null;
+  private chromaprintLogged = false;
+  private dockerUp = false;
+  private dockerCheckedAt = 0;
+  private dockerLogged = false;
+  private readonly analysisConcurrency = analysisConcurrencyGet();
+  private readonly analysisLimit = new Limit(this.analysisConcurrency);
+  private inflightSeq = 0;
+  private readonly inflight = new Map<number, { name: string; started: number }>();
+  private summaryTimer: ReturnType<typeof setInterval> | null = null;
+
+  async resolve(): Promise<{ ffmpeg: string | null; ffprobe: string | null }> {
+    if (this.resolved) return { ffmpeg: this.ffmpegPath, ffprobe: this.ffprobePath };
+    const config = appConfigResolved();
+    this.ffmpegPath = await this.binaryFind(config.ffmpegPath || 'ffmpeg');
+    this.ffprobePath = await this.binaryFind(config.ffprobePath || 'ffprobe');
+    this.resolved = true;
+    if (!this.ffmpegPath) this.logger.warn('ffmpeg not found on PATH');
+    if (!this.ffprobePath) this.logger.warn('ffprobe not found on PATH');
+    if (this.ffmpegPath || await this.dockerMode()) {
+      const caps = await this.capabilities();
+      const source = this.dockerUp ? `docker:${DOCKER_CONTAINER}` : 'host';
+      this.logger.log(`ffmpeg capabilities: chromaprint=${caps.chromaprint} blackframe=${caps.blackframe} source=${source} concurrency=${this.analysisConcurrency}`);
+    }
+    return { ffmpeg: this.ffmpegPath, ffprobe: this.ffprobePath };
+  }
+
+  async capabilities(): Promise<IFfmpegCapabilities> {
+    await this.resolvePaths();
+    const docker = await this.dockerMode();
+    if (this.capabilitiesCache && !docker) return this.capabilitiesCache;
+    if (this.capabilitiesCache && docker && this.capabilitiesCache.chromaprint) return this.capabilitiesCache;
+    if (!this.ffmpegPath && !docker) {
+      this.capabilitiesCache = { chromaprint: false, blackframe: false };
+      return this.capabilitiesCache;
+    }
+    let chromaprint = false;
+    let blackframe = false;
+    try {
+      const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-muxers']);
+      chromaprint = `${stdout}\n${stderr}`.toLowerCase().includes('chromaprint');
+    } catch {
+      chromaprint = false;
+    }
+    try {
+      const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-filters']);
+      blackframe = `${stdout}\n${stderr}`.toLowerCase().includes('blackframe');
+    } catch {
+      blackframe = false;
+    }
+    this.capabilitiesCache = { chromaprint, blackframe };
+    if (!chromaprint && !this.chromaprintLogged) {
+      this.chromaprintLogged = true;
+      this.logger.warn('This ffmpeg build has no chromaprint muxer; start scripts/start-ffmpeg-docker.ps1 so intro matching can use jellyfin-ffmpeg');
+    }
+    return this.capabilitiesCache;
+  }
+
+  private async resolvePaths() {
+    if (this.resolved) return;
+    await this.resolve();
+  }
+
+  concurrencyGet() {
+    return this.analysisConcurrency;
+  }
+
+  ffmpegGet(): string {
+    if (!this.ffmpegPath) throw new Error('ffmpeg is not available. Install a full ffmpeg build and put it on PATH.');
+    return this.ffmpegPath;
+  }
+
+  ffprobeGet(): string {
+    if (!this.ffprobePath) throw new Error('ffprobe is not available. Install a full ffmpeg build and put it on PATH.');
+    return this.ffprobePath;
+  }
+
+  async probe(filePath: string): Promise<IProbeResult> {
+    await this.resolve();
+    const ffprobe = this.ffprobeGet();
+    const { stdout } = await execFileAsync(ffprobe, [
+      '-v', 'quiet',
+      '-print_format', 'json',
+      '-show_format',
+      '-show_streams',
+      '-show_entries', 'stream=index,codec_type,codec_name,width,height,color_transfer,color_primaries,color_space,side_data_list',
+      filePath,
+    ], { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+    const raw = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{
+        codec_type?: string;
+        codec_name?: string;
+        width?: number;
+        height?: number;
+        color_transfer?: string;
+        side_data_list?: Array<{ side_data_type?: string }>;
+      }>;
+    };
+    const video = raw.streams?.find((stream) => stream.codec_type === 'video');
+    const audioCodecs = (raw.streams || [])
+      .filter((stream) => stream.codec_type === 'audio' && stream.codec_name)
+      .map((stream) => stream.codec_name as string);
+    const duration = raw.format?.duration ? Number(raw.format.duration) : null;
+    return {
+      duration: Number.isFinite(duration) ? duration : null,
+      videoCodec: video?.codec_name || null,
+      audioCodecs,
+      width: video?.width || null,
+      height: video?.height || null,
+      hdrKind: this.hdrKindDetect(video),
+      raw: raw as Record<string, unknown>,
+    };
+  }
+
+  private hdrKindDetect(video?: {
+    color_transfer?: string;
+    side_data_list?: Array<{ side_data_type?: string }>;
+  }): HdrKind {
+    if (!video) return HdrKind.NONE;
+    const side = video.side_data_list || [];
+    if (side.some((entry) => (entry.side_data_type || '').toLowerCase().includes('dolby vision')
+      || (entry.side_data_type || '').toLowerCase().includes('dovi'))) {
+      return HdrKind.DOLBY_VISION;
+    }
+    const transfer = (video.color_transfer || '').toLowerCase();
+    if (transfer.includes('smpte2084') || transfer.includes('pq')) return HdrKind.HDR10;
+    if (transfer.includes('arib-std-b67') || transfer.includes('hlg')) return HdrKind.HLG;
+    return HdrKind.NONE;
+  }
+
+  async chapters(filePath: string): Promise<IChapter[]> {
+    await this.resolve();
+    const { stdout } = await this.execTool('ffprobe', [
+      '-v', 'quiet',
+      '-print_format', 'json',
+      '-show_chapters',
+      filePath,
+    ], 4 * 1024 * 1024);
+    const raw = JSON.parse(stdout || '{}') as {
+      chapters?: Array<{ start_time?: string; end_time?: string; tags?: { title?: string } }>;
+    };
+    const chapters = (raw.chapters || []).map((chapter) => ({
+      start: Number(chapter.start_time) || 0,
+      end: Number(chapter.end_time) || 0,
+      title: chapter.tags?.title || '',
+    })).filter((chapter) => chapter.end > chapter.start);
+    return chapters;
+  }
+
+  async chromaprintRaw(filePath: string, startSeconds: number, durationSeconds: number): Promise<Buffer | null> {
+    await this.resolve();
+    const caps = await this.capabilities();
+    if (!caps.chromaprint) return null;
+    const ss = Math.max(0, startSeconds);
+    const duration = Math.max(1, durationSeconds);
+    try {
+      const buf = await this.spawnStdout('ffmpeg', [
+        '-hide_banner', '-nostats', '-loglevel', 'error',
+        '-threads', '1',
+        '-ss', String(ss),
+        '-t', String(duration),
+        '-i', filePath,
+        '-vn', '-map', '0:a:0?',
+        '-ac', '1', '-ar', '11025',
+        '-f', 'chromaprint', '-fp_format', 'raw',
+        'pipe:1',
+      ], this.jobName('chromaprint', filePath, `${duration.toFixed(0)}s`));
+      return buf;
+    } catch (err) {
+      this.logger.warn(`chromaprint failed for ${filePath}: ${err instanceof Error ? err.message : err}`);
+      return null;
+    }
+  }
+
+  async blackframeTimes(filePath: string, startSeconds: number, durationSeconds: number): Promise<number[]> {
+    await this.resolve();
+    const caps = await this.capabilities();
+    if (!caps.blackframe) return [];
+    const ss = Math.max(0, startSeconds);
+    const duration = Math.max(1, durationSeconds);
+    const times: number[] = [];
+    const stderr = await this.spawnStderr('ffmpeg', [
+      '-hide_banner', '-nostats',
+      '-threads', '1',
+      '-ss', String(ss),
+      '-t', String(duration),
+      '-i', filePath,
+      '-an', '-dn', '-sn',
+      '-vf', 'blackframe=amount=98:threshold=32',
+      '-f', 'null',
+      '-',
+    ], this.jobName('blackframe', filePath, `${duration.toFixed(0)}s`));
+    for (const line of stderr.split(/\r?\n/)) {
+      if (!line.includes('pblack')) continue;
+      const match = /(?:^|\s)t:(\d+(?:\.\d+)?)/.exec(line);
+      if (match) times.push(Number(match[1]));
+    }
+    return times;
+  }
+
+  firstSustainedBlack(times: number[], minSeconds = 15, gapSeconds = 0.5): number | null {
+    if (!times.length) return null;
+    let runStart = times[0];
+    let prev = times[0];
+    for (let i = 1; i < times.length; i += 1) {
+      const t = times[i];
+      if (t - prev > gapSeconds) {
+        if (prev - runStart >= minSeconds) return runStart;
+        runStart = t;
+      }
+      prev = t;
+    }
+    if (prev - runStart >= minSeconds) return runStart;
+    return null;
+  }
+
+  private async execTool(tool: 'ffmpeg' | 'ffprobe', args: string[], maxBuffer = 2 * 1024 * 1024) {
+    const invocation = await this.invocation(tool, args);
+    return execFileAsync(invocation.bin, invocation.args, { windowsHide: true, maxBuffer });
+  }
+
+  private async spawnStdout(tool: 'ffmpeg' | 'ffprobe', args: string[], jobName: string): Promise<Buffer> {
+    const invocation = await this.invocation(tool, args);
+    this.logger.debug(`${jobName} ${this.commandPreview(invocation)}`);
+    return this.analysisLimit.run(() => new Promise((resolve, reject) => {
+      const id = this.beginJob(jobName);
+      const started = Date.now();
+      const chunks: Buffer[] = [];
+      let err = '';
+      const child = spawn(invocation.bin, invocation.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.stderr.on('data', (chunk: Buffer) => {
+        err += chunk.toString();
+        if (err.length > 4000) err = err.slice(-4000);
+      });
+      child.on('error', (cause) => {
+        this.endJob(id);
+        this.logger.warn(`${jobName} failed after ${this.seconds(started)}: ${cause instanceof Error ? cause.message : cause}`);
+        reject(cause);
+      });
+      child.on('close', (code) => {
+        this.endJob(id);
+        if (code === 0) resolve(Buffer.concat(chunks));
+        else {
+          this.logger.warn(`${jobName} exited ${code} after ${this.seconds(started)}: ${err.trim() || '(no stderr)'}`);
+          reject(new Error(`${tool} exited ${code}: ${err.trim()}`));
+        }
+      });
+    }));
+  }
+
+  private async spawnStderr(tool: 'ffmpeg' | 'ffprobe', args: string[], jobName: string): Promise<string> {
+    const invocation = await this.invocation(tool, args);
+    this.logger.debug(`${jobName} ${this.commandPreview(invocation)}`);
+    return this.analysisLimit.run(() => new Promise((resolve, reject) => {
+      const id = this.beginJob(jobName);
+      const started = Date.now();
+      let err = '';
+      const child = spawn(invocation.bin, invocation.args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      child.stderr.on('data', (chunk: Buffer) => { err += chunk.toString(); });
+      child.on('error', (cause) => {
+        this.endJob(id);
+        this.logger.warn(`${jobName} failed after ${this.seconds(started)}: ${cause instanceof Error ? cause.message : cause}`);
+        reject(cause);
+      });
+      child.on('close', (code) => {
+        this.endJob(id);
+        if (code === 0 || code === 1) resolve(err);
+        else {
+          this.logger.warn(`${jobName} exited ${code} after ${this.seconds(started)}: ${err.slice(-2000).trim() || '(no stderr)'}`);
+          reject(new Error(`${tool} exited ${code}: ${err.slice(-2000).trim()}`));
+        }
+      });
+    }));
+  }
+
+  private async invocation(tool: 'ffmpeg' | 'ffprobe', args: string[]) {
+    if (await this.dockerMode()) {
+      return {
+        bin: 'docker',
+        args: ['exec', DOCKER_CONTAINER, tool, ...args.map((arg) => hostPathForContainer(arg))],
+      };
+    }
+    const bin = tool === 'ffmpeg' ? this.ffmpegGet() : this.ffprobeGet();
+    return { bin, args };
+  }
+
+  private jobName(kind: string, filePath: string, detail?: string) {
+    const base = path.basename(filePath);
+    const ep = /\b(\d{1,2}x\d{2})\b/i.exec(base)?.[1];
+    const file = ep || base.replace(/\.[^.]+$/, '').slice(0, 40);
+    return detail ? `${kind} ${file} ${detail}` : `${kind} ${file}`;
+  }
+
+  private beginJob(name: string) {
+    const id = ++this.inflightSeq;
+    this.inflight.set(id, { name, started: Date.now() });
+    if (!this.summaryTimer) {
+      this.summaryTimer = setInterval(() => this.logInflight(), 15_000);
+      this.summaryTimer.unref?.();
+    }
+    return id;
+  }
+
+  private endJob(id: number) {
+    this.inflight.delete(id);
+    if (!this.inflight.size && this.summaryTimer) {
+      clearInterval(this.summaryTimer);
+      this.summaryTimer = null;
+    }
+  }
+
+  private logInflight() {
+    const jobs = [...this.inflight.values()];
+    if (!jobs.length) return;
+    const oldest = jobs.reduce((best, job) => (job.started < best.started ? job : best));
+    this.logger.log(`ffmpeg ${jobs.length} running · oldest ${oldest.name} ${this.seconds(oldest.started)}`);
+  }
+
+  private commandPreview(invocation: { bin: string; args: string[] }) {
+    return [invocation.bin, ...invocation.args].join(' ');
+  }
+
+  private seconds(started: number) {
+    return `${((Date.now() - started) / 1000).toFixed(1)}s`;
+  }
+
+  private async dockerMode() {
+    if (process.env.MEDIA_NINJA_FFMPEG_DOCKER === '0') return false;
+    if (Date.now() - this.dockerCheckedAt < DOCKER_CHECK_MS) return this.dockerUp;
+    this.dockerCheckedAt = Date.now();
+    this.dockerUp = await this.dockerRunning();
+    if (this.dockerUp) {
+      if (!this.dockerLogged) {
+        this.dockerLogged = true;
+        this.logger.log(`Using ${DOCKER_CONTAINER} for chapters, chromaprint, and blackframe`);
+      }
+      if (this.capabilitiesCache && !this.capabilitiesCache.chromaprint) this.capabilitiesCache = null;
+    }
+    return this.dockerUp;
+  }
+
+  private async dockerRunning() {
+    try {
+      const { stdout } = await execFileAsync('docker', ['inspect', '-f', '{{.State.Running}}', DOCKER_CONTAINER], { windowsHide: true });
+      return stdout.trim().toLowerCase() === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  private async binaryFind(command: string): Promise<string | null> {
+    try {
+      const lookup = process.platform === 'win32' ? 'where' : 'which';
+      const { stdout } = await execFileAsync(lookup, [command], { windowsHide: true });
+      const first = stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+      return first || command;
+    } catch {
+      if (command.includes('\\') || command.includes('/')) return command;
+      return null;
+    }
+  }
+}

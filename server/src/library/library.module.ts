@@ -1,0 +1,25 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module';
+import {
+  Album, Artist, Episode, LibraryRoot, MediaFile, Movie, PlaybackState, Season, Series, Track,
+} from '../entities';
+import { MetadataModule } from '../metadata/metadata.module';
+import { ScanModule } from '../scan/scan.module';
+import { LibraryController } from './library.controller';
+import { LibraryService } from './library.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      LibraryRoot, MediaFile, Movie, Series, Season, Episode, Artist, Album, Track, PlaybackState,
+    ]),
+    AuthModule,
+    ScanModule,
+    MetadataModule,
+  ],
+  controllers: [LibraryController],
+  providers: [LibraryService],
+  exports: [LibraryService],
+})
+export class LibraryModule {}

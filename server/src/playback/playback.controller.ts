@@ -1,0 +1,278 @@
+import {
+  Controller, Get, NotFoundException, Param, Query, Req, Res, UseGuards,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { spawn } from 'child_process';
+import { Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { MoreThan, Repository } from 'typeorm';
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { IAuthUser } from '../auth/auth.types';
+import { Episode, MediaFile, MediaSegment, Movie, Season, Series, Track } from '../entities';
+import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { LibraryService } from '../library/library.service';
+import { TranscodeService } from './transcode.service';
+
+const DIRECT_AUDIO_EXT = new Set(['.mp3', '.aac', '.ogg', '.opus', '.wav', '.flac', '.m4a']);
+
+@Controller('api')
+@UseGuards(AuthGuard)
+export class PlaybackController {
+  constructor(
+    @InjectRepository(MediaFile) private readonly files: Repository<MediaFile>,
+    @InjectRepository(Track) private readonly tracks: Repository<Track>,
+    @InjectRepository(MediaSegment) private readonly segments: Repository<MediaSegment>,
+    @InjectRepository(Episode) private readonly episodes: Repository<Episode>,
+    @InjectRepository(Season) private readonly seasons: Repository<Season>,
+    @InjectRepository(Movie) private readonly movies: Repository<Movie>,
+    @InjectRepository(Series) private readonly series: Repository<Series>,
+    private readonly transcode: TranscodeService,
+    private readonly ffmpeg: FfmpegService,
+    private readonly library: LibraryService,
+  ) {}
+
+  @Get('playback/:fileId')
+  async playback(
+    @Param('fileId') fileId: string,
+    @CurrentUser() user: IAuthUser,
+    @Query('profile') profile: 'browser' | 'remote' = 'browser',
+    @Query('start') start = '0',
+    @Query('hevc') hevc = '0',
+    @Query('quality') qualityRaw = 'original',
+  ) {
+    const file = await this.files.findOne({ where: { id: fileId } });
+    if (!file) throw new NotFoundException('File not found');
+    const startSeconds = Number(start) || 0;
+    const canHevc = hevc === '1' || hevc === 'true';
+    const quality = this.transcode.qualityParse(qualityRaw);
+    const canDirect = this.transcode.canDirectPlay(file, profile, canHevc);
+    const extras = {
+      ...await this.playbackExtras(file),
+      qualities: this.transcode.qualityOptions(file, canDirect),
+      quality: quality.id,
+    };
+    if (quality.id === 'original' && canDirect && startSeconds < 1) {
+      return {
+        mode: 'direct',
+        url: `/api/stream/${file.id}`,
+        duration: file.duration,
+        startSeconds: 0,
+        file: this.library.filePublic(file, true),
+        ...extras,
+      };
+    }
+    const session = await this.transcode.hlsStart({
+      userId: user.id,
+      file,
+      startSeconds,
+      maxHeight: quality.height ?? undefined,
+      canHevc,
+      forceEncode: Boolean(quality.height),
+      videoBitrateKbps: quality.bitrateKbps,
+    });
+    return {
+      mode: 'hls',
+      url: `/api/hls/${session.id}/index.m3u8`,
+      sessionId: session.id,
+      duration: file.duration,
+      startSeconds,
+      file: this.library.filePublic(file, true),
+      ...extras,
+    };
+  }
+
+  private async playbackExtras(file: MediaFile) {
+    const rows = await this.segments.find({ where: { fileId: file.id } });
+    const segments = rows.map((row) => ({
+      kind: row.kind,
+      startSeconds: row.startSeconds,
+      endSeconds: row.endSeconds,
+    }));
+    const emptyNext = { nextFileId: null as string | null, nextTitle: null as string | null };
+    if (file.movieId) {
+      const movie = await this.movies.findOne({ where: { id: file.movieId } });
+      return {
+        segments,
+        title: movie?.title || null,
+        subtitle: movie?.year ? String(movie.year) : null,
+        seriesId: null as string | null,
+        seasonNumber: null as number | null,
+        episodeNumber: null as number | null,
+        ...emptyNext,
+      };
+    }
+    if (!file.episodeId) {
+      return {
+        segments,
+        title: null as string | null,
+        subtitle: null as string | null,
+        seriesId: null as string | null,
+        seasonNumber: null as number | null,
+        episodeNumber: null as number | null,
+        ...emptyNext,
+      };
+    }
+    const episode = await this.episodes.findOne({ where: { id: file.episodeId } });
+    const season = episode ? await this.seasons.findOne({ where: { id: episode.seasonId } }) : null;
+    const show = episode ? await this.series.findOne({ where: { id: episode.seriesId } }) : null;
+    const next = await this.nextEpisodeFile(file.episodeId);
+    const seasonNumber = season?.seasonNumber ?? null;
+    const episodeNumber = episode?.episodeNumber ?? null;
+    const episodeTitle = episode?.title || null;
+    const subtitle = seasonNumber != null && episodeNumber != null
+      ? `S${seasonNumber} · E${episodeNumber}${episodeTitle ? ` — ${episodeTitle}` : ''}`
+      : episodeTitle;
+    return {
+      segments,
+      title: show?.title || null,
+      subtitle,
+      seriesId: episode?.seriesId ?? null,
+      seasonNumber,
+      episodeNumber,
+      nextFileId: next?.fileId ?? null,
+      nextTitle: next?.title ?? null,
+    };
+  }
+
+  private async nextEpisodeFile(episodeId: string): Promise<{ fileId: string; title: string } | null> {
+    const episode = await this.episodes.findOne({ where: { id: episodeId } });
+    if (!episode) return null;
+    const later = await this.episodes.find({
+      where: { seasonId: episode.seasonId, episodeNumber: MoreThan(episode.episodeNumber) },
+      order: { episodeNumber: 'ASC' },
+    });
+    const fromSeason = await this.firstFileForEpisodes(later);
+    if (fromSeason) return fromSeason;
+    const season = await this.seasons.findOne({ where: { id: episode.seasonId } });
+    if (!season) return null;
+    const nextSeasons = await this.seasons.find({
+      where: { seriesId: season.seriesId, seasonNumber: MoreThan(season.seasonNumber) },
+      order: { seasonNumber: 'ASC' },
+    });
+    for (const nextSeason of nextSeasons) {
+      const episodes = await this.episodes.find({
+        where: { seasonId: nextSeason.id },
+        order: { episodeNumber: 'ASC' },
+      });
+      const hit = await this.firstFileForEpisodes(episodes);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private async firstFileForEpisodes(episodes: Episode[]) {
+    for (const episode of episodes) {
+      const file = await this.files.findOne({ where: { episodeId: episode.id } });
+      if (file) return { fileId: file.id, title: episode.title };
+    }
+    return null;
+  }
+
+  @Get('stream/:fileId')
+  async stream(@Param('fileId') fileId: string, @Req() req: Request, @Res() res: Response) {
+    const file = await this.files.findOne({ where: { id: fileId } });
+    if (!file || !fs.existsSync(file.path)) throw new NotFoundException('File not found');
+    const stat = fs.statSync(file.path);
+    const range = req.headers.range;
+    const mime = mimeFor(file.path);
+    if (!range) {
+      res.setHeader('Content-Length', stat.size);
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Accept-Ranges', 'bytes');
+      fs.createReadStream(file.path).pipe(res);
+      return;
+    }
+    const match = /bytes=(\d+)-(\d*)/.exec(range);
+    const start = match ? Number(match[1]) : 0;
+    const end = match && match[2] ? Number(match[2]) : stat.size - 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', end - start + 1);
+    res.setHeader('Content-Type', mime);
+    fs.createReadStream(file.path, { start, end }).pipe(res);
+  }
+
+  @Get('hls/:sessionId/:name')
+  async hls(
+    @Param('sessionId') sessionId: string,
+    @Param('name') name: string,
+    @Res() res: Response,
+  ) {
+    await this.transcode.touch(sessionId);
+    const safe = path.basename(name);
+    const dest = path.join(this.transcode.sessionDir(sessionId), safe);
+    if (!fs.existsSync(dest)) throw new NotFoundException('Segment not found');
+    if (safe.endsWith('.m3u8')) {
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      res.setHeader('Cache-Control', 'no-store');
+    } else if (safe.endsWith('.ts')) {
+      res.setHeader('Content-Type', 'video/mp2t');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    } else if (safe.endsWith('.m4s') || safe.endsWith('.mp4')) {
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    }
+    fs.createReadStream(dest).pipe(res);
+  }
+
+  @Get('audio/:trackId')
+  async audio(
+    @Param('trackId') trackId: string,
+    @Query('bitrate') bitrateRaw: string,
+    @Query('start') startRaw: string,
+    @Res() res: Response,
+  ) {
+    const track = await this.tracks.findOne({ where: { id: trackId }, relations: ['files'] });
+    if (!track || !track.files?.length) throw new NotFoundException('Track not found');
+    const file = track.files[0];
+    const ext = path.extname(file.path).toLowerCase();
+    const bitrate = [128, 192, 256, 320].includes(Number(bitrateRaw)) ? Number(bitrateRaw) : 0;
+    const start = Number(startRaw) || 0;
+    if (!bitrate && start < 1 && DIRECT_AUDIO_EXT.has(ext) && fs.existsSync(file.path)) {
+      res.setHeader('Content-Type', mimeFor(file.path));
+      fs.createReadStream(file.path).pipe(res);
+      return;
+    }
+    const useBitrate = bitrate || 320;
+    if (start < 1) {
+      const cached = this.transcode.cachedMp3Path(track.id, useBitrate);
+      try {
+        await this.transcode.mp3CacheBuild(file.path, cached, useBitrate);
+        res.setHeader('Content-Type', 'audio/mpeg');
+        fs.createReadStream(cached).pipe(res);
+        return;
+      } catch {
+        /* live encode */
+      }
+    }
+    await this.ffmpeg.resolve();
+    const args = await this.transcode.mp3StreamArgs(file.path, useBitrate, start);
+    const child = spawn(this.ffmpeg.ffmpegGet(), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    res.setHeader('Content-Type', 'audio/mpeg');
+    child.stdout.pipe(res);
+    res.on('close', () => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    });
+  }
+}
+
+const mimeFor = (filePath: string): string => {
+  const ext = path.extname(filePath).toLowerCase();
+  const map: Record<string, string> = {
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.mkv': 'video/x-matroska',
+    '.webm': 'video/webm',
+    '.mp3': 'audio/mpeg',
+    '.flac': 'audio/flac',
+    '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg',
+    '.opus': 'audio/ogg',
+    '.wav': 'audio/wav',
+  };
+  return map[ext] || 'application/octet-stream';
+};
