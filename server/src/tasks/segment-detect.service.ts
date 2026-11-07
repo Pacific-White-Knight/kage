@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import fs from 'fs';
 import path from 'path';
 import { Repository } from 'typeorm';
-import { fingerprintsDirGet } from '../config/data-dir';
+import { fingerprintsDirGet, segmentAudioDirGet } from '../config/data-dir';
 import { Episode, MediaFile, MediaSegment, SchedulerSettings, Season, SegmentAnalysis } from '../entities';
 import { SegmentKind, SegmentSource } from '../entities/media-segment.entity';
 import { SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
@@ -35,13 +35,41 @@ interface ISeasonFile {
   episode: Episode;
 }
 
+// Bump when fingerprint settings change: fingerprints are recomputed from the local audio copy.
+const FINGERPRINT_VERSION = 2;
+// Bump when the audio copy format changes: forces one more read of the library files.
+const SEGMENT_AUDIO_VERSION = 1;
+
+type WindowPart = 'head' | 'tail';
+
+interface IAudioWindow {
+  start: number;
+  duration: number;
+}
+
 interface IFingerprintCache {
   fileId: string;
   size: number;
   mtime: number;
+  version?: number;
   head?: number[];
   tail?: number[];
 }
+
+interface ISegmentAudioMeta {
+  fileId: string;
+  size: number;
+  mtime: number;
+  version: number;
+  head?: IAudioWindow;
+  tail?: IAudioWindow;
+}
+
+const windowCovers = (saved: IAudioWindow | undefined, wanted: IAudioWindow) => Boolean(
+  saved
+  && saved.start <= wanted.start + 0.05
+  && saved.start + saved.duration >= wanted.start + wanted.duration - 0.05,
+);
 
 @Injectable()
 export class SegmentDetectService {
@@ -290,24 +318,20 @@ export class SegmentDetectService {
       this.logger.warn(`${label}: could not read fingerprint cache: ${err instanceof Error ? err.message : err}`);
       cache = null;
     }
-    const duration = file.duration || 0;
-    const headDur = duration > 0 ? Math.min(600, Math.max(30, duration * 0.25)) : 600;
-    const tailDur = duration > 0 ? Math.min(300, duration) : 300;
-    const tailStart = duration > 0 ? Math.max(0, duration - tailDur) : 0;
-    let head = cache?.head ? fingerprintFromJson(cache.head) : null;
-    let tail = cache?.tail ? fingerprintFromJson(cache.tail) : null;
-    if (!head) {
-      const raw = await this.ffmpeg.chromaprintRaw(file.path, 0, headDur);
-      head = raw ? fingerprintFromBuffer(raw) : null;
-    }
-    if (!tail) {
-      const raw = await this.ffmpeg.chromaprintRaw(file.path, tailStart, tailDur);
-      tail = raw ? fingerprintFromBuffer(raw) : null;
+    if (cache && cache.version !== FINGERPRINT_VERSION) cache = null;
+    const windows = this.analysisWindows(file);
+    let head: Uint32Array | null = cache?.head ? fingerprintFromJson(cache.head) : null;
+    let tail: Uint32Array | null = cache?.tail ? fingerprintFromJson(cache.tail) : null;
+    if (!head || !tail) {
+      const meta = this.audioMetaLoad(file);
+      if (!head) head = await this.fingerprintFromAudio(file, 'head', windows.head, meta, label);
+      if (!tail) tail = await this.fingerprintFromAudio(file, 'tail', windows.tail, meta, label);
     }
     const next: IFingerprintCache = {
       fileId: file.id,
       size: file.size,
       mtime: file.mtime,
+      version: FINGERPRINT_VERSION,
       head: head ? fingerprintToJson(head) : undefined,
       tail: tail ? fingerprintToJson(tail) : undefined,
     };
@@ -318,6 +342,66 @@ export class SegmentDetectService {
       this.logger.warn(`Could not cache fingerprint for ${file.id}: ${err instanceof Error ? err.message : err}`);
     }
     return { head, tail };
+  }
+
+  /** The parts of each episode the analysis looks at: first 25% (30s–10min) and last 5 min. */
+  private analysisWindows(file: MediaFile): Record<WindowPart, IAudioWindow> {
+    const duration = file.duration || 0;
+    const headDur = duration > 0 ? Math.min(600, Math.max(30, duration * 0.25)) : 600;
+    const tailDur = duration > 0 ? Math.min(300, duration) : 300;
+    const tailStart = duration > 0 ? Math.max(0, duration - tailDur) : 0;
+    return { head: { start: 0, duration: headDur }, tail: { start: tailStart, duration: tailDur } };
+  }
+
+  private audioPaths(file: MediaFile) {
+    const dir = segmentAudioDirGet();
+    return {
+      dir,
+      meta: path.join(dir, `${file.id}.json`),
+      head: path.join(dir, `${file.id}-head.opus`),
+      tail: path.join(dir, `${file.id}-tail.opus`),
+    };
+  }
+
+  private audioMetaLoad(file: MediaFile): ISegmentAudioMeta {
+    const fresh: ISegmentAudioMeta = { fileId: file.id, size: file.size, mtime: file.mtime, version: SEGMENT_AUDIO_VERSION };
+    try {
+      const paths = this.audioPaths(file);
+      if (!fs.existsSync(paths.meta)) return fresh;
+      const meta = JSON.parse(fs.readFileSync(paths.meta, 'utf8')) as ISegmentAudioMeta;
+      if (meta.size !== file.size || meta.mtime !== file.mtime || meta.version !== SEGMENT_AUDIO_VERSION) return fresh;
+      return meta;
+    } catch {
+      return fresh;
+    }
+  }
+
+  /**
+   * Fingerprints one window from the local audio copy, extracting it from the library first
+   * if it is not cached (the only step that reads the original file).
+   */
+  private async fingerprintFromAudio(
+    file: MediaFile,
+    part: WindowPart,
+    wanted: IAudioWindow,
+    meta: ISegmentAudioMeta,
+    label: string,
+  ): Promise<Uint32Array | null> {
+    const paths = this.audioPaths(file);
+    try {
+      if (!windowCovers(meta[part], wanted) || !fs.existsSync(paths[part])) {
+        fs.mkdirSync(paths.dir, { recursive: true });
+        await this.ffmpeg.audioExtract(file.path, wanted.start, wanted.duration, paths[part]);
+        meta[part] = { ...wanted };
+        fs.writeFileSync(paths.meta, JSON.stringify(meta));
+      }
+      const saved = meta[part] as IAudioWindow;
+      const raw = await this.ffmpeg.chromaprintRaw(paths[part], wanted.start - saved.start, wanted.duration);
+      return raw ? fingerprintFromBuffer(raw) : null;
+    } catch (err) {
+      this.logger.warn(`${label}: ${part} audio failed: ${err instanceof Error ? err.message : err}`);
+      return null;
+    }
   }
 
   private async settingsGet() {

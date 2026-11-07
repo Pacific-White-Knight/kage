@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { getJson } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { deleteJson, getJson, putJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
 import { ContinueCard } from '../components/ContinueCard';
 import { PosterCard } from '../components/PosterCard';
@@ -8,6 +8,19 @@ import { HomeSkeleton } from '../components/Skeleton';
 import { Row } from '../components/Row';
 import { heroBackdrop, progressRatio, qualityMeta, runtimeLabel, timeLeftLabel } from '../lib/format';
 import { IAlbumCard, IHistoryItem, IMovieCard, ISeriesCard } from '../types';
+
+type HideKind = 'watched' | 'removed';
+
+interface IContinueMenu {
+  item: IHistoryItem;
+  x: number;
+  y: number;
+}
+
+interface IContinueToast {
+  item: IHistoryItem;
+  kind: HideKind;
+}
 
 interface IHome {
   continueWatching: IHistoryItem[];
@@ -55,27 +68,136 @@ const heroMeta = (item: IHistoryItem) => {
   return bits.join(' · ');
 };
 
+const MENU_W = 268;
+const MENU_H = 300;
+
+const detailLabel = (item: IHistoryItem) => {
+  if (item.itemKind === 'episode') return 'Go to show';
+  if (item.itemKind === 'movie') return 'Go to movie';
+  return 'Go to album';
+};
+
+const watchedLabel = (item: IHistoryItem) => (
+  item.itemKind === 'episode' ? 'Mark episode as watched' : 'Mark as watched'
+);
+
 export const HomePage = () => {
+  const navigate = useNavigate();
   const [home, setHome] = useState<IHome | null>(null);
+  const [hidden, setHidden] = useState<Record<string, HideKind>>({});
+  const [menu, setMenu] = useState<IContinueMenu | null>(null);
+  const [toast, setToast] = useState<IContinueToast | null>(null);
+  const hideWait = useRef(Promise.resolve());
+  const loadHome = () => getJson<IHome>('/api/home').then(setHome);
+
   useEffect(() => {
     void getJson<IHome>('/api/home').then(setHome);
   }, []);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [menu]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
   if (!home) return <HomeSkeleton />;
 
-  const hero = home.continueWatching[0];
+  const watching = home.continueWatching.filter((item) => !hidden[item.id]);
+  const hero = watching[0];
   const resume = hero ? continuePlayTo(hero) : '';
   const ratio = hero ? progressRatio(hero.playback.positionSeconds, hero.playback.durationSeconds) : 0;
+
+  const openMenu = (item: IHistoryItem, el: HTMLElement | null, x?: number, y?: number) => {
+    let mx = x ?? 0;
+    let my = y ?? 0;
+    if (el) {
+      const box = el.getBoundingClientRect();
+      mx = box.right - MENU_W;
+      my = box.bottom + 6;
+    }
+    mx = Math.max(8, Math.min(mx, window.innerWidth - MENU_W - 8));
+    if (my + MENU_H > window.innerHeight - 8) {
+      my = Math.max(8, el ? el.getBoundingClientRect().top - MENU_H - 6 : (y ?? 0) - MENU_H);
+    }
+    setMenu({ item, x: mx, y: my });
+  };
+
+  const hideItem = (item: IHistoryItem, kind: HideKind) => {
+    setMenu(null);
+    setHidden((prev) => ({ ...prev, [item.id]: kind }));
+    setToast({ item, kind });
+    const request = kind === 'watched'
+      ? putJson('/api/watched', { itemKind: item.itemKind, itemId: item.itemId, watched: true })
+      : deleteJson(`/api/history/${item.id}`);
+    hideWait.current = request.then(() => undefined, () => undefined);
+    void request.then(() => loadHome()).catch(() => {
+      setHidden((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      setToast(null);
+    });
+  };
+
+  const undoHide = () => {
+    if (!toast) return;
+    const item = toast.item;
+    setHidden((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    setToast(null);
+    setHome((current) => {
+      if (!current) return current;
+      const exists = current.continueWatching.some((row) => row.itemKind === item.itemKind && row.itemId === item.itemId);
+      if (exists) return current;
+      return { ...current, continueWatching: [item, ...current.continueWatching] };
+    });
+    void hideWait.current.then(() => putJson('/api/progress', {
+      itemKind: item.itemKind,
+      itemId: item.itemId,
+      positionSeconds: item.playback.positionSeconds,
+      durationSeconds: item.playback.durationSeconds,
+      watched: false,
+    })).then(() => loadHome());
+  };
+
+  const go = (to: string) => {
+    setMenu(null);
+    navigate(to);
+  };
+
+  const playFromStart = (item: IHistoryItem) => {
+    if (item.fileId && item.itemKind !== 'track') {
+      go(`/play/${item.fileId}`);
+      return;
+    }
+    go(continueDetailTo(item));
+  };
 
   return (
     <div>
       {hero ? (
-        <section className="relative min-h-[420px] overflow-hidden" style={{ height: 'min(62vh, 560px)' }}>
+        <section className="relative min-h-[320px] overflow-hidden" style={{ height: 'min(44vh, 420px)' }}>
           <div className="absolute inset-0" style={{ background: heroBackdrop(hero.title, hero.itemKind === 'episode' ? 'tv' : 'movie') }} />
           <div
             className="absolute inset-0"
             style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dcc 32%,#0B0B0D00 65%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 40%)' }}
           />
-          <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-14">
+          <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-9">
             <div className="mb-3.5 font-mono text-xs uppercase tracking-[0.08em] text-accent">Continue watching</div>
             <h1 className="mb-3.5 font-display text-[clamp(44px,6vw,76px)] font-bold leading-[0.95] tracking-[-0.03em]">{hero.title}</h1>
             <div className="mb-1.5 text-base text-text-1">{heroSubtitle(hero)}</div>
@@ -106,10 +228,10 @@ export const HomePage = () => {
         </section>
       ) : null}
 
-      <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-10">
-        {home.continueWatching.length ? (
-          <Row title="Continue watching" count={home.continueWatching.length}>
-            {home.continueWatching.map((item) => (
+      <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-6">
+        {watching.length ? (
+          <Row title="Continue watching" count={watching.length}>
+            {watching.map((item) => (
               <ContinueCard
                 key={item.id}
                 to={continuePlayTo(item)}
@@ -117,6 +239,12 @@ export const HomePage = () => {
                 meta={continueMeta(item)}
                 imageUrl={item.stillUrl || item.backdropUrl || item.posterUrl}
                 progress={progressRatio(item.playback.positionSeconds, item.playback.durationSeconds)}
+                menuOpen={menu?.item.id === item.id}
+                onMore={(event) => openMenu(item, event.currentTarget)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  openMenu(item, null, event.clientX, event.clientY);
+                }}
               />
             ))}
           </Row>
@@ -169,6 +297,64 @@ export const HomePage = () => {
           </Row>
         ) : null}
       </main>
+
+      {menu ? (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setMenu(null)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu(null);
+            }}
+          />
+          <div
+            className="fixed z-[41] flex w-[268px] flex-col rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]"
+            style={{ left: menu.x, top: menu.y }}
+          >
+            <div className="mb-1.5 min-w-0 border-b border-line px-2.5 pb-2.5 pt-2">
+              <div className="truncate text-[13px] font-medium">{menu.item.title}</div>
+              <div className="mt-0.5 font-mono text-[11px] text-text-3">{continueMeta(menu.item)}</div>
+            </div>
+            {([
+              { icon: '▶', label: 'Resume', run: () => go(continuePlayTo(menu.item)) },
+              { icon: '↺', label: 'Play from beginning', run: () => playFromStart(menu.item) },
+              { icon: 'ⓘ', label: detailLabel(menu.item), run: () => go(continueDetailTo(menu.item)) },
+              { sep: true, icon: '✓', label: watchedLabel(menu.item), run: () => hideItem(menu.item, 'watched') },
+              { icon: '×', label: 'Remove from Continue watching', run: () => hideItem(menu.item, 'removed') },
+            ] as Array<{ icon: string; label: string; run: () => void; sep?: boolean }>).map((row) => (
+              <div key={row.label}>
+                {row.sep ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
+                <button
+                  type="button"
+                  className="flex h-[34px] w-full items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 text-left text-sm text-text-1 hover:bg-[#26262D]"
+                  onClick={row.run}
+                >
+                  <span className="w-4 text-center text-[13px] text-text-3">{row.icon}</span>
+                  <span className="flex-1">{row.label}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
+
+      {toast ? (
+        <div className="fixed bottom-7 left-1/2 z-[42] flex -translate-x-1/2 items-center gap-4 whitespace-nowrap rounded-[10px] border border-line bg-surface-2 py-2.5 pl-4 pr-3 text-sm shadow-[0_16px_40px_#00000099]">
+          <span>
+            {toast.kind === 'watched'
+              ? `Marked “${toast.item.title}” as watched`
+              : `Removed “${toast.item.title}” from Continue watching`}
+          </span>
+          <button
+            type="button"
+            className="rounded-md px-2 py-1 font-medium text-accent hover:bg-[#26262D]"
+            onClick={undoHide}
+          >
+            Undo
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 };

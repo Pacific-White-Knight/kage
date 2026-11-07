@@ -17,6 +17,7 @@ import { RatingsService } from '../metadata/ratings.service';
 import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cache';
 import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../metadata/filename-parser';
 import { MatchKind, MatchService } from '../scan/match.service';
+import { autostartStatus, productionMode } from './autostart-status';
 import { folderPickNative } from './folder-picker';
 
 @Injectable()
@@ -41,20 +42,40 @@ export class LibraryService {
 
   async serverInfo() {
     const config = appConfigResolved();
-    await this.ffmpeg.resolve();
-    const bins = await this.ffmpeg.resolve();
-    const addresses = this.lanAddresses();
+    const ffmpeg = await this.ffmpeg.statusGet();
+    const dataDir = dataDirEnsure();
+    const libraries = (await this.roots.find({ order: { createdAt: 'ASC' } })).map((root) => ({
+      path: root.path,
+      kind: root.kind,
+      reachable: fs.existsSync(root.path),
+    }));
+    let dataDirWritable = false;
+    try {
+      fs.accessSync(dataDir, fs.constants.W_OK);
+      dataDirWritable = true;
+    } catch {
+      dataDirWritable = false;
+    }
     return {
       port: config.port,
+      mode: productionMode() ? 'production' : 'development',
       tmdbConfigured: Boolean(config.tmdbApiKey),
       tmdbApiKeyMasked: secretMask(config.tmdbApiKey),
       tmdbKeySource: tmdbKeySourceGet(),
       omdbConfigured: Boolean(config.omdbApiKey),
       omdbApiKeyMasked: secretMask(config.omdbApiKey),
-      ffmpeg: Boolean(bins.ffmpeg),
-      ffprobe: Boolean(bins.ffprobe),
-      dataDir: dataDirEnsure(),
-      addresses,
+      ffmpeg: ffmpeg.ffmpeg,
+      ffprobe: ffmpeg.ffprobe,
+      ffmpegPath: ffmpeg.ffmpegPath,
+      ffprobePath: ffmpeg.ffprobePath,
+      ffmpegVersion: ffmpeg.version,
+      chromaprint: ffmpeg.chromaprint,
+      blackframe: ffmpeg.blackframe,
+      dataDir,
+      dataDirWritable,
+      autostart: await autostartStatus(),
+      libraries,
+      addresses: this.lanAddresses(),
     };
   }
 

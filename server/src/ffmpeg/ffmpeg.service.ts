@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { execFile, spawn } from 'child_process';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
@@ -107,6 +108,29 @@ export class FfmpegService {
       this.logger.warn('This ffmpeg build has no chromaprint muxer; install a full Windows ffmpeg (gyan full) for intro matching');
     }
     return this.capabilitiesCache;
+  }
+
+  async statusGet() {
+    const bins = await this.resolve();
+    const caps = await this.capabilities();
+    let version: string | null = null;
+    if (bins.ffmpeg) {
+      try {
+        const { stdout, stderr } = await this.execTool('ffmpeg', ['-version']);
+        version = `${stdout}\n${stderr}`.match(/ffmpeg version\s+(\S+)/i)?.[1] ?? null;
+      } catch {
+        version = null;
+      }
+    }
+    return {
+      ffmpeg: Boolean(bins.ffmpeg),
+      ffprobe: Boolean(bins.ffprobe),
+      ffmpegPath: bins.ffmpeg,
+      ffprobePath: bins.ffprobe,
+      version,
+      chromaprint: caps.chromaprint,
+      blackframe: caps.blackframe,
+    };
   }
 
   private async resolvePaths() {
@@ -282,6 +306,34 @@ export class FfmpegService {
     }
   }
 
+  /**
+   * Copies one audio window to a small local mono Opus file, so later analysis never has to
+   * re-read the (interleaved, much larger) source over the network. Writes atomically.
+   */
+  async audioExtract(filePath: string, startSeconds: number, durationSeconds: number, dest: string): Promise<void> {
+    await this.resolve();
+    const tmp = `${dest}.tmp`;
+    try {
+      await this.spawnStderr('ffmpeg', [
+        '-hide_banner', '-nostats', '-loglevel', 'error',
+        '-threads', '1',
+        '-ss', String(Math.max(0, startSeconds)),
+        '-t', String(Math.max(1, durationSeconds)),
+        '-i', filePath,
+        '-vn', '-sn', '-dn',
+        '-map', '0:a:0',
+        '-ac', '1', '-ar', '16000',
+        '-c:a', 'libopus', '-b:a', '32k', '-application', 'audio',
+        '-f', 'ogg', '-y', tmp,
+      ], this.jobName('audio', filePath, `${durationSeconds.toFixed(0)}s`), [0]);
+      if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 1024) throw new Error('audio extract produced no output');
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      throw err;
+    }
+  }
+
   async chromaprintRaw(filePath: string, startSeconds: number, durationSeconds: number): Promise<Buffer | null> {
     await this.resolve();
     const caps = await this.capabilities();
@@ -320,6 +372,9 @@ export class FfmpegService {
     const stderr = await this.spawnStderr('ffmpeg', [
       '-hide_banner', '-nostats',
       '-threads', '1',
+      // Video decode dominates this job; GPU decode is ~2–3.5x faster and frees the CPU.
+      // ffmpeg falls back to software decoding if the hardware path is unavailable.
+      '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
       '-ss', String(ss),
       '-t', String(duration),
       '-i', filePath,
@@ -372,7 +427,7 @@ export class FfmpegService {
     }));
   }
 
-  private async spawnStderr(tool: 'ffmpeg' | 'ffprobe', args: string[], jobName: string): Promise<string> {
+  private async spawnStderr(tool: 'ffmpeg' | 'ffprobe', args: string[], jobName: string, okCodes: number[] = [0, 1]): Promise<string> {
     const invocation = await this.invocation(tool, args);
     this.logger.debug(`${jobName} ${this.commandPreview(invocation)}`);
     return this.analysisLimit.run(() => new Promise((resolve, reject) => {
@@ -388,7 +443,7 @@ export class FfmpegService {
       });
       child.on('close', (code) => {
         this.endJob(id);
-        if (code === 0 || code === 1) resolve(err);
+        if (code !== null && okCodes.includes(code)) resolve(err);
         else {
           this.logger.warn(`${jobName} exited ${code} after ${this.seconds(started)}: ${err.slice(-2000).trim() || '(no stderr)'}`);
           reject(new Error(`${tool} exited ${code}: ${err.slice(-2000).trim()}`));

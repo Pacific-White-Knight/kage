@@ -11,6 +11,26 @@
   "dependencies": {
     "electron-updater": "^6.3.9"
   },
+  "build": {
+    "appId": "com.kage.app",
+    "productName": "Media Ninja",
+    "directories": {
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**",
+      "resources/**"
+    ],
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "mac": {
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "icon": "build/icon.png"
+    }
+  },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@vitejs/plugin-react": "^4.3.4",

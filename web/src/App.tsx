@@ -4,7 +4,6 @@ import { BootScreen } from './components/BootScreen';
 import { Layout } from './components/Layout';
 import { useAuth } from './store/auth';
 import { AlbumDetailPage } from './pages/AlbumDetailPage';
-import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { MovieDetailPage } from './pages/MovieDetailPage';
@@ -41,7 +40,6 @@ export const App = () => {
         <Route path="/tv/:id" element={<SeriesDetailPage />} />
         <Route path="/music" element={<MusicPage />} />
         <Route path="/music/albums/:id" element={<AlbumDetailPage />} />
-        <Route path="/history" element={<HistoryPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/play/:fileId" element={<VideoPlayerPage />} />
         {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}

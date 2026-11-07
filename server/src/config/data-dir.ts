@@ -11,6 +11,9 @@ export const dataDirGet = (): string => {
 
 export const fingerprintsDirGet = (): string => path.join(dataDirGet(), 'fingerprints');
 
+/** Local copies of the audio windows used for intro/credits analysis (read once from the library). */
+export const segmentAudioDirGet = (): string => path.join(dataDirGet(), 'audio-cache', 'segments');
+
 export const dataDirEnsure = (): string => {
   const dir = dataDirGet();
   fs.mkdirSync(path.join(dir, 'images'), { recursive: true });

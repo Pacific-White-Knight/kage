@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Tray, nativeImage } from 'el
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import iconIco from '../../resources/icon.ico?asset';
+import iconPng from '../../resources/icon.png?asset';
 
 const SERVER_URL_PROD = 'http://127.0.0.1:3840';
 const HEALTH = 'http://127.0.0.1:3840/api/health';
@@ -13,6 +15,8 @@ let serverChild: ReturnType<typeof spawn> | null = null;
 
 const isDev = !app.isPackaged;
 if (isDev) app.commandLine.appendSwitch('remote-debugging-port', '9222');
+if (process.platform === 'win32') app.setAppUserModelId('com.kage.app');
+const appIcon = process.platform === 'win32' ? iconIco : iconPng;
 const preloadPath = path.join(__dirname, '../preload/index.js');
 
 const appUrl = () => {
@@ -40,6 +44,7 @@ const createWindow = () => {
     show: false,
     backgroundColor: '#0B0B0D',
     frame: false,
+    icon: appIcon,
     title: 'Media Ninja',
     autoHideMenuBar: true,
     webPreferences: {
@@ -98,8 +103,7 @@ app.whenReady().then(async () => {
   await serverStartIfNeeded();
   createWindow();
 
-  const icon = nativeImage.createEmpty();
-  tray = new Tray(icon);
+  tray = new Tray(nativeImage.createFromPath(iconPng));
   tray.setToolTip('Media Ninja');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show', click: () => mainWindow?.show() },

@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
@@ -39,8 +39,29 @@ const TASKS = [
   { id: 'cleanup', name: 'Clean up cache', desc: 'Removes artwork and transcodes no longer used', freq: 'weekly' },
 ];
 
+type HealthLevel = 'ok' | 'warn' | 'fail' | 'skip';
+
+interface IAutostartInfo {
+  applicable: boolean;
+  name: string;
+  installed: boolean;
+  enabled: boolean;
+  state: string | null;
+  lastRunAt: string | null;
+  lastResult: number | null;
+  level: HealthLevel;
+  detail: string;
+}
+
+interface IServerLibrary {
+  path: string;
+  kind: LibraryKind;
+  reachable: boolean;
+}
+
 interface IServerInfo {
   port: number;
+  mode?: 'development' | 'production';
   tmdbConfigured: boolean;
   tmdbApiKeyMasked: string | null;
   tmdbKeySource: 'env' | 'file' | null;
@@ -48,9 +69,65 @@ interface IServerInfo {
   omdbApiKeyMasked?: string | null;
   ffmpeg: boolean;
   ffprobe: boolean;
+  ffmpegPath?: string | null;
+  ffprobePath?: string | null;
+  ffmpegVersion?: string | null;
+  chromaprint?: boolean;
+  blackframe?: boolean;
   dataDir: string;
+  dataDirWritable?: boolean;
+  autostart?: IAutostartInfo;
+  libraries?: IServerLibrary[];
   addresses: string[];
 }
+
+const LEVEL_MARK: Record<HealthLevel, { ch: string; color: string }> = {
+  ok: { ch: '✓', color: '#3DD68C' },
+  warn: { ch: '!', color: '#E8BC5A' },
+  fail: { ch: '✕', color: '#FF6369' },
+  skip: { ch: '–', color: '#85837D' },
+};
+
+const StatusRow = ({
+  label,
+  level,
+  title,
+  detail,
+  children,
+}: {
+  label: string;
+  level: HealthLevel;
+  title: string;
+  detail?: string | null;
+  children?: ReactNode;
+}) => {
+  const mark = LEVEL_MARK[level];
+  return (
+    <div className="grid grid-cols-[160px_minmax(0,1fr)] items-start gap-x-5 gap-y-1 px-5 py-[18px] text-sm">
+      <span className="pt-0.5 text-text-3">{label}</span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-3 text-center font-medium" style={{ color: mark.color }}>{mark.ch}</span>
+          <span>{title}</span>
+          {children}
+        </div>
+        {detail ? <div className="mt-1.5 break-all font-mono text-xs text-text-3">{detail}</div> : null}
+      </div>
+    </div>
+  );
+};
+
+const CapChip = ({ ok, label }: { ok: boolean; label: string }) => (
+  <span
+    className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+    style={{
+      borderColor: ok ? '#3DD68C55' : '#E8BC5A66',
+      color: ok ? '#3DD68C' : '#E8BC5A',
+    }}
+  >
+    {label}
+  </span>
+);
 
 const tabFromHash = (hash: string): SettingsTab => {
   const id = hash.replace('#', '') as SettingsTab;
@@ -691,17 +768,101 @@ export const SettingsPage = () => {
 
           {tab === 'server' ? (
             <section>
-              <h2 className="mb-5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Server</h2>
+              <div className="mb-5 flex flex-wrap items-end gap-4">
+                <div className="mr-auto">
+                  <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Server</h2>
+                  <p className="text-[14px] text-text-2">
+                    {info?.mode === 'production'
+                      ? 'Whether this machine can scan, transcode, and start itself after you log in.'
+                      : 'Development process. Autostart only matters when you close the IDE.'}
+                  </p>
+                </div>
+                <span className="rounded border border-line px-2 py-0.5 font-mono text-[11px] uppercase tracking-wide text-text-3">
+                  {info?.mode === 'production' ? 'Production' : 'Development'}
+                </span>
+                <button
+                  type="button"
+                  className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
+                  onClick={load}
+                >
+                  ↻ Recheck
+                </button>
+              </div>
               <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
-                <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-x-5 gap-y-3.5 p-5 text-sm">
+                <StatusRow
+                  label="ffmpeg"
+                  level={!info ? 'skip' : info.ffmpeg ? (info.chromaprint === false ? 'warn' : 'ok') : 'fail'}
+                  title={!info ? '—' : info.ffmpeg ? (info.chromaprint === false ? 'Found, without chromaprint' : 'Found') : 'Missing'}
+                  detail={info?.ffmpegPath || (info && !info.ffmpeg ? 'Install a full Windows ffmpeg (gyan full) and put it on PATH.' : null)}
+                >
+                  {info?.ffmpegVersion ? <span className="font-mono text-xs text-text-3">{info.ffmpegVersion}</span> : null}
+                  {info?.ffmpeg ? (
+                    <>
+                      <CapChip ok={Boolean(info.chromaprint)} label="chromaprint" />
+                      <CapChip ok={Boolean(info.blackframe)} label="blackdetect" />
+                    </>
+                  ) : null}
+                </StatusRow>
+                <div className="border-t border-line">
+                  <StatusRow
+                    label="ffprobe"
+                    level={!info ? 'skip' : info.ffprobe ? 'ok' : 'fail'}
+                    title={!info ? '—' : info.ffprobe ? 'Found' : 'Missing'}
+                    detail={info?.ffprobePath || null}
+                  />
+                </div>
+                <div className="border-t border-line">
+                  <StatusRow
+                    label="Data folder"
+                    level={!info ? 'skip' : info.dataDirWritable === false ? 'fail' : 'ok'}
+                    title={!info ? '—' : info.dataDirWritable === false ? 'Not writable' : 'Writable'}
+                    detail={info?.dataDir ?? null}
+                  />
+                </div>
+                <div className="border-t border-line">
+                  <StatusRow
+                    label="Start at logon"
+                    level={info?.autostart?.level ?? 'skip'}
+                    title={
+                      !info?.autostart
+                        ? '—'
+                        : info.autostart.installed
+                          ? (info.autostart.enabled ? `Task ${info.autostart.state || 'Ready'}` : 'Disabled')
+                          : (info.mode === 'production' ? 'Not installed' : 'Not needed in development')
+                    }
+                    detail={info?.autostart?.detail ?? null}
+                  />
+                </div>
+                <div className="border-t border-line">
+                  <StatusRow
+                    label="Libraries"
+                    level={
+                      !info?.libraries?.length
+                        ? 'skip'
+                        : info.libraries.some((root) => !root.reachable)
+                          ? 'warn'
+                          : 'ok'
+                    }
+                    title={
+                      !info
+                        ? '—'
+                        : !info.libraries?.length
+                          ? 'No folders yet'
+                          : info.libraries.every((root) => root.reachable)
+                            ? `${info.libraries.length} folder${info.libraries.length === 1 ? '' : 's'} reachable`
+                            : `${info.libraries.filter((root) => !root.reachable).length} of ${info.libraries.length} folders missing`
+                    }
+                    detail={
+                      (info?.libraries || [])
+                        .filter((root) => !root.reachable)
+                        .map((root) => root.path)
+                        .join('\n') || null
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-x-5 border-t border-line px-5 py-[18px] text-sm">
                   <span className="text-text-3">Port</span>
                   <span className="font-mono">{info?.port ?? '—'}</span>
-                  <span className="text-text-3">Data folder</span>
-                  <span className="break-all font-mono">{info?.dataDir ?? '—'}</span>
-                  <span className="text-text-3">ffmpeg</span>
-                  <span className="flex items-center gap-2">{info?.ffmpeg ? <><span className="text-success">✓</span>Found</> : 'Missing'}</span>
-                  <span className="text-text-3">ffprobe</span>
-                  <span className="flex items-center gap-2">{info?.ffprobe ? <><span className="text-success">✓</span>Found</> : 'Missing'}</span>
                 </div>
                 <div className="border-t border-line p-5">
                   <div className="mb-1 text-[15px] font-medium leading-[normal]">Open on your network</div>

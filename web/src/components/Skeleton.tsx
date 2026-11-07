@@ -75,8 +75,8 @@ export const LibrarySkeleton = ({ title }: { title: string }) => (
 
 export const HomeSkeleton = () => (
   <div aria-busy="true" aria-label="Loading">
-    <section className="relative overflow-hidden" style={{ minHeight: 420, height: 'min(62vh, 560px)', background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
-      <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-14">
+    <section className="relative overflow-hidden" style={{ minHeight: 320, height: 'min(44vh, 420px)', background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
+      <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-9">
         <Bone className="mb-4 h-3 w-32" />
         <Bone className="mb-4 h-16 w-[min(520px,70%)] rounded-lg" />
         <Bone className="mb-6 h-3 w-48" />
@@ -86,7 +86,7 @@ export const HomeSkeleton = () => (
         </div>
       </div>
     </section>
-    <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-10">
+    <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-6">
       {range(2).map((row) => (
         <div key={row}>
           <Bone className="mb-5 h-5 w-44" />

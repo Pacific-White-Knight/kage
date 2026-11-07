@@ -3,7 +3,7 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 export type SegmentAnalysisStatus = 'found' | 'none';
 
 /** Bump when detection logic changes so previously analyzed files are re-run. */
-export const SEGMENT_ANALYSIS_VERSION = 2;
+export const SEGMENT_ANALYSIS_VERSION = 3;
 
 @Entity('segment_analyses')
 export class SegmentAnalysis {
