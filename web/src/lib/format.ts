@@ -1,3 +1,5 @@
+import { IMediaFile, IPlayVersion } from '../types';
+
 export const timeLabel = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const whole = Math.floor(seconds);
@@ -182,6 +184,90 @@ export const codecLabel = (codec?: string | null) => {
   if (value.includes('vp9')) return 'VP9';
   if (value.includes('h264') || value.includes('avc')) return 'H.264';
   return codec.toUpperCase();
+};
+
+const EDITION_RULES: Array<[RegExp, string]> = [
+  [/\bIMAX\s*Enhanced\b/i, 'IMAX Enhanced'],
+  [/\bIMAX\b/i, 'IMAX'],
+  [/\bDirector'?s\s*Cut\b/i, "Director's Cut"],
+  [/\bExtended(?:\s*(?:Cut|Edition))?\b/i, 'Extended'],
+  [/\bTheatrical(?:\s*Cut)?\b/i, 'Theatrical'],
+  [/\bUnrated\b/i, 'Unrated'],
+  [/\bUltimate\s*Cut\b/i, 'Ultimate Cut'],
+  [/\bSpecial\s*Edition\b/i, 'Special Edition'],
+  [/\bOpen\s*Matte\b/i, 'Open Matte'],
+];
+
+const DIRECT_VIDEO = new Set(['h264', 'avc1', 'vp9', 'av1']);
+const DIRECT_AUDIO = new Set(['aac', 'mp3', 'opus', 'vorbis']);
+const DIRECT_CONTAINER = new Set(['.mp4', '.m4v', '.webm']);
+const HEVC_CODECS = new Set(['hevc', 'h265', 'h.265']);
+
+export const editionFromName = (basename: string) => {
+  const raw = basename.replace(/\.[^.]+$/, '').replace(/[._]/g, ' ');
+  const hit = EDITION_RULES.find(([pattern]) => pattern.test(raw));
+  return hit?.[1] || '';
+};
+
+export const hdrLabel = (kind?: string | null) => {
+  if (!kind || kind === 'none') return '';
+  if (kind === 'dolby_vision') return 'Dolby Vision';
+  if (kind === 'hdr10') return 'HDR10';
+  if (kind === 'hlg') return 'HLG';
+  return kind.replace(/_/g, ' ').toUpperCase();
+};
+
+export const hdrShort = (kind?: string | null) => {
+  if (!kind || kind === 'none') return '';
+  if (kind === 'dolby_vision') return 'DV';
+  if (kind === 'hdr10') return 'HDR';
+  if (kind === 'hlg') return 'HLG';
+  return '';
+};
+
+const hevcSupported = () => {
+  if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported) return false;
+  return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')
+    || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L93.B0"');
+};
+
+export const fileCanDirectPlay = (file: IMediaFile) => {
+  if (file.hdrKind && file.hdrKind !== 'none') return false;
+  const dot = file.basename.lastIndexOf('.');
+  const ext = dot >= 0 ? file.basename.slice(dot).toLowerCase() : '';
+  if (!DIRECT_CONTAINER.has(ext)) return false;
+  const video = (file.videoCodec || '').toLowerCase();
+  if (video && !DIRECT_VIDEO.has(video) && !(hevcSupported() && HEVC_CODECS.has(video))) return false;
+  const audio = file.audioCodecs || [];
+  if (audio.length && !audio.some((codec) => DIRECT_AUDIO.has(codec.toLowerCase()))) return false;
+  const host = typeof window === 'undefined' ? '' : window.location.hostname;
+  if (host.startsWith('100.') && (file.height || 0) > 720) return false;
+  return true;
+};
+
+export const filesByQuality = (files: IMediaFile[] = []) => (
+  files.slice().sort((a, b) => (b.height || 0) - (a.height || 0) || b.size - a.size)
+);
+
+export const preferredFileId = (files: IMediaFile[] = []) => filesByQuality(files)[0]?.id || '';
+
+export const playVersionFromFile = (file: IMediaFile): IPlayVersion => {
+  const quality = qualityFromHeight(file.height) || 'Video';
+  const hdr = hdrLabel(file.hdrKind);
+  const shortHdr = hdrShort(file.hdrKind);
+  const tracks = file.audioTracks || [];
+  const langs = [...new Set(tracks.map((track) => languageName(track.language)).filter(Boolean))];
+  const channels = channelLabel(tracks[0]?.channelLayout, tracks[0]?.channels);
+  const audio = [audioLabel(file.audioCodecs), channels].filter(Boolean).join(' ');
+  return {
+    id: file.id,
+    name: hdr ? `${quality} · ${hdr}` : quality,
+    short: shortHdr ? `${quality} ${shortHdr}` : quality,
+    edition: editionFromName(file.basename),
+    detail: [codecLabel(file.videoCodec), audio || null, langs.join(', ') || null].filter(Boolean).join(' · '),
+    size: sizeLabel(file.size),
+    direct: fileCanDirectPlay(file),
+  };
 };
 
 export const similarByGenre = <T extends { id: string; genres?: string[] }>(item: T, all: T[], limit = 7) => {

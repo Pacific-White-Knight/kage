@@ -43,6 +43,7 @@ export interface IMediaFile {
   duration: number | null;
   videoCodec: string | null;
   audioCodecs: string[];
+  audioTracks?: IAudioTrack[];
   width: number | null;
   height: number | null;
   hdrKind: string;
@@ -51,6 +52,16 @@ export interface IMediaFile {
   trackId: string | null;
   libraryKind?: LibraryKind | null;
   matchHint?: IMatchHint;
+}
+
+export interface IPlayVersion {
+  id: string;
+  name: string;
+  short: string;
+  edition?: string;
+  detail: string;
+  size: string;
+  direct: boolean;
 }
 
 export interface ICastMember {
@@ -197,6 +208,7 @@ export interface IScanProgress {
   percent: number;
   message: string;
   rootId?: string | null;
+  cancelled?: boolean;
 }
 
 export interface IMediaSegment {

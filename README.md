@@ -28,6 +28,24 @@ npm run dev:desktop
 
 starts the Electron shell against the same server. It uses the same built-in player as the browser: direct play when the file is compatible, otherwise direct stream (video copied, audio and container converted) or a transcode.
 
+## Production (Windows)
+
+`npm run pack` builds a deployable tree (no git repo, no TypeScript):
+
+- `release/media-ninja/` — run from here
+- `release/media-ninja-0.1.0-win-x64.zip` — copy that file to another PC
+
+The target machine still needs **Node 20+** and a **full ffmpeg** on `PATH`. Database, keys, and posters stay in `%APPDATA%\media-ninja`, not in the zip.
+
+```powershell
+npm run pack
+Expand-Archive .\release\media-ninja-0.1.0-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\MediaNinja"
+cd $env:LOCALAPPDATA\MediaNinja
+.\scripts\install-backend-autostart.ps1
+```
+
+That registers the logon task against the extracted copy, not the git checkout. Electron is a client of `http://127.0.0.1:3840` and is not inside this zip.
+
 ## Data
 
 Library database, posters, and transcode temps live in `%APPDATA%\media-ninja` unless `MEDIA_NINJA_DATA` is set.

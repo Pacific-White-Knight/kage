@@ -877,6 +877,7 @@ export class LibraryService {
       duration: file.duration,
       videoCodec: file.videoCodec,
       audioCodecs,
+      audioTracks: this.ffmpeg.audioTracksFromFile(file),
       width: file.width,
       height: file.height,
       hdrKind: file.hdrKind,

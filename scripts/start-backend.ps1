@@ -33,7 +33,7 @@ if (Test-PortOpen 3840) {
 }
 
 if (-not (Test-Path -LiteralPath $main)) {
-  Write-Log "missing $main — run npm run build in the repo once, then start this task again"
+  Write-Log "missing $main — unpack a release (npm run pack) or run npm run build in the repo"
   exit 1
 }
 

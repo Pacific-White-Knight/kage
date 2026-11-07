@@ -8,14 +8,14 @@ import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
-import { posterTone, progressRatio, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
+import { filesByQuality, playVersionFromFile, posterTone, preferredFileId, progressRatio, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IEpisode, ISeriesCard } from '../types';
 
 const TAB_LIMIT = 6;
 
-const episodePlayTo = (episode: IEpisode) => {
-  const file = episode.files[0];
+const episodePlayTo = (episode: IEpisode, fileId?: string) => {
+  const file = (fileId && episode.files.find((row) => row.id === fileId)) || episode.files[0];
   if (!file) return null;
   return episode.playback.positionSeconds > 8 ? `/play/${file.id}?start=${Math.floor(episode.playback.positionSeconds)}` : `/play/${file.id}`;
 };
@@ -28,6 +28,8 @@ export const SeriesDetailPage = () => {
   const [seasonIndex, setSeasonIndex] = useState(0);
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [versionOpen, setVersionOpen] = useState(false);
+  const [fileId, setFileId] = useState('');
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const idRef = useRef(id);
   idRef.current = id;
@@ -44,6 +46,8 @@ export const SeriesDetailPage = () => {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     setMoreOpen(false);
+    setVersionOpen(false);
+    setFileId('');
     setEditing(false);
   }, [id]);
   useEffect(() => { void getJson<ISeriesCard[]>('/api/series').then(setLibrary); }, []);
@@ -63,18 +67,32 @@ export const SeriesDetailPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series?.id]);
 
+  useEffect(() => {
+    const files = next?.episode.files?.length
+      ? next.episode.files
+      : (seasons[0]?.episodes[0]?.files || []);
+    setFileId((current) => {
+      const ids = files.map((file) => file.id);
+      if (current && ids.includes(current)) return current;
+      return preferredFileId(files);
+    });
+  }, [next?.episode.id, seasons]);
+
   if (!series) return <TitleDetailSkeleton kind="tv" />;
   const switching = Boolean(id && series.id !== id);
 
   const season = seasons[seasonIndex] || seasons[0];
   const useTabs = seasons.length <= TAB_LIMIT;
-  const nextFile = next?.episode.files[0];
+  const playFiles = next?.episode.files?.length ? next.episode.files : (season?.episodes[0]?.files || []);
+  const versions = filesByQuality(playFiles).map(playVersionFromFile);
+  const selectedFile = playFiles.find((row) => row.id === fileId) || filesByQuality(playFiles)[0];
+  const nextFile = selectedFile;
   const playLabel = next
     ? `${inProgress ? 'Resume' : 'Play'} S${next.season.seasonNumber} · E${next.episode.episodeNumber}`
     : 'Play';
   const playTo = nextFile
-    ? (inProgress ? `/play/${nextFile.id}?start=${Math.floor(next.episode.playback.positionSeconds)}` : `/play/${nextFile.id}`)
-    : (season?.episodes[0]?.files[0] ? `/play/${season.episodes[0].files[0].id}` : null);
+    ? (next && inProgress ? `/play/${nextFile.id}?start=${Math.floor(next.episode.playback.positionSeconds)}` : `/play/${nextFile.id}`)
+    : null;
   const yearLabel = series.endYear && series.status === 'Ended'
     ? `${series.year}–${series.endYear}`
     : series.year ? `${series.year}–` : '';
@@ -109,6 +127,11 @@ export const SeriesDetailPage = () => {
         genres={series.genres}
         playLabel={playLabel}
         playTo={playTo}
+        versions={versions}
+        selectedVersionId={nextFile?.id}
+        onSelectVersion={setFileId}
+        versionOpen={versionOpen}
+        onVersionOpenChange={(open) => { setVersionOpen(open); if (open) setMoreOpen(false); }}
         trailerUrl={series.trailerKey ? `https://www.youtube.com/watch?v=${series.trailerKey}` : null}
         watched={titleWatched}
         onToggleWatched={() => markEpisodes(allEpisodes.map((row) => row.episode), !titleWatched)}
@@ -119,10 +142,31 @@ export const SeriesDetailPage = () => {
         synopsis={series.overview}
         more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
-            <button type="button" title="More" className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-lg hover:bg-white/[0.18]" onClick={() => setMoreOpen((open) => !open)}>⋯</button>
+            <button
+              type="button"
+              title="More"
+              className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-lg hover:bg-white/[0.18]"
+              style={{ background: moreOpen ? '#ffffff2e' : undefined }}
+              onClick={() => { setMoreOpen((open) => !open); setVersionOpen(false); }}
+            >
+              ⋯
+            </button>
             {moreOpen ? (
-              <div className="absolute left-0 top-14 z-10 w-48 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-                <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+              <div className="absolute left-0 top-14 z-10 w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                {versions.length > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3"
+                      onClick={() => { setMoreOpen(false); setVersionOpen(true); }}
+                    >
+                      <span className="flex-1 text-left">Play version…</span>
+                      <span className="font-mono text-[11px] text-text-3">{versions.length}</span>
+                    </button>
+                    <div className="mx-1 my-1.5 h-px bg-line" />
+                  </>
+                ) : null}
+                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
               </div>
             ) : null}
           </Menu>
@@ -213,7 +257,7 @@ export const SeriesDetailPage = () => {
                 const hasProgress = isNext && inProgress;
                 const ratio = progressRatio(episode.playback.positionSeconds, episode.playback.durationSeconds);
                 const minutes = file?.duration ? Math.max(1, Math.round(file.duration / 60)) : series.runtime;
-                const to = episodePlayTo(episode);
+                const to = episodePlayTo(episode, isNext ? fileId : undefined);
                 const RowTag = to ? Link : 'div';
                 return (
                   <RowTag

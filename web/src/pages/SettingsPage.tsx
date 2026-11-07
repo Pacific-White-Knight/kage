@@ -177,6 +177,20 @@ const taskStatusLine = (task: IScheduledTask, on: boolean, liveMessage?: string 
   return dur ? `${when} · ${dur}` : when;
 };
 
+const scanProgressLabel = (progress: IScanProgress) => {
+  if (progress.total > 0) {
+    const verb = progress.stage === 'matching' ? 'Matching' : 'Scanning';
+    return `${verb} · ${progress.current} / ${progress.total} files`;
+  }
+  return progress.message || 'Scanning…';
+};
+
+const rememberStopped = (progress: IScanProgress | null) => {
+  if (!progress?.cancelled && progress?.stage !== 'stopped') return null;
+  if (!progress.rootId) return null;
+  return { [progress.rootId]: { current: progress.current, total: progress.total } };
+};
+
 export const SettingsPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -190,6 +204,8 @@ export const SettingsPage = () => {
   const [tmdb, setTmdb] = useState('');
   const [omdb, setOmdb] = useState('');
   const [progress, setProgress] = useState<IScanProgress | null>(null);
+  const [scanScope, setScanScope] = useState<'one' | 'all' | null>(null);
+  const [stoppedByRoot, setStoppedByRoot] = useState<Record<string, { current: number; total: number }>>({});
   const [jobMessage, setJobMessage] = useState('');
   const [folderMessage, setFolderMessage] = useState('');
   const [picking, setPicking] = useState(false);
@@ -231,7 +247,11 @@ export const SettingsPage = () => {
   const load = () => {
     void getJson<ILibraryRoot[]>('/api/library/roots').then(setRoots);
     void getJson<IServerInfo>('/api/server').then(setInfo);
-    void getJson<IScanProgress>('/api/library/scan').then(setProgress);
+    void getJson<IScanProgress>('/api/library/scan').then((next) => {
+      setProgress(next);
+      const stopped = rememberStopped(next);
+      if (stopped) setStoppedByRoot((prev) => ({ ...prev, ...stopped }));
+    });
     void getJson<IUser[]>('/api/auth/users').then(setUsers);
     void getJson<ITasksConfig>('/api/tasks').then(applyTasks).catch(() => undefined);
   };
@@ -247,11 +267,17 @@ export const SettingsPage = () => {
   }, []);
 
   useEffect(() => {
-    if (progress?.running) wasRunning.current = true;
-    else if (wasRunning.current) {
-      wasRunning.current = false;
-      load();
+    if (progress?.running) {
+      wasRunning.current = true;
+      return;
     }
+    if (!wasRunning.current) return;
+    wasRunning.current = false;
+    setScanScope(null);
+    const stopped = rememberStopped(progress);
+    if (stopped) setStoppedByRoot((prev) => ({ ...prev, ...stopped }));
+    else if (progress?.stage === 'done' || progress?.stage === 'error') setStoppedByRoot({});
+    load();
   }, [progress?.running]);
 
   const go = (id: SettingsTab, opts?: { kind?: 'all' | 'movie' | 'tv' | 'music' }) => {
@@ -359,6 +385,18 @@ export const SettingsPage = () => {
     if (!rootId && typeof body.kind === 'string') {
       rootId = roots.find((root) => root.kind === body.kind)?.id ?? null;
     }
+    const scanning = url === '/api/library/scan';
+    if (scanning) {
+      setScanScope(rootId ? 'one' : 'all');
+      setStoppedByRoot((prev) => {
+        if (!rootId) return {};
+        const next = { ...prev };
+        delete next[rootId];
+        return next;
+      });
+    } else {
+      setScanScope(null);
+    }
     setProgress((prev) => ({
       running: true,
       stage: prev?.stage || 'starting',
@@ -367,12 +405,24 @@ export const SettingsPage = () => {
       percent: 0,
       message: 'Starting…',
       rootId,
+      cancelled: false,
     }));
     try {
       await postJson(url, body);
     } catch (err) {
       setProgress((prev) => (prev ? { ...prev, running: false } : prev));
+      setScanScope(null);
       setJobMessage(err instanceof Error ? err.message : 'Job failed to start');
+    }
+  };
+
+  const stopJob = async () => {
+    setJobMessage('');
+    setMenuId(null);
+    try {
+      await postJson('/api/library/scan/cancel');
+    } catch (err) {
+      setJobMessage(err instanceof Error ? err.message : 'Could not stop the scan');
     }
   };
 
@@ -394,6 +444,9 @@ export const SettingsPage = () => {
 
   const unmatchedTotal = roots.reduce((sum, root) => sum + (root.unmatchedCount || 0), 0);
   const running = Boolean(progress?.running);
+  const scanLike = progress?.stage === 'starting' || progress?.stage === 'scanning' || progress?.stage === 'probing' || progress?.stage === 'matching';
+  const libraryScanning = Boolean(running && (scanScope || scanLike));
+  const taskRunning = Boolean(running && progress?.stage === 'task');
   const canAdd = path.trim().length > 1;
   const hours = useMemo(() => Array.from({ length: 24 }, (_, hour) => hour), []);
 
@@ -404,13 +457,15 @@ export const SettingsPage = () => {
         <nav className="sticky top-24 flex w-[200px] shrink-0 flex-col gap-0.5">
           {TABS.map((item) => {
             const on = tab === item.id;
-            const badge = item.id === 'libraries' && running
+            const badge = item.id === 'libraries' && libraryScanning
               ? '● running'
-              : item.id === 'activity' && running
-                ? '● live'
-                : item.id === 'unmatched' && unmatchedTotal
-                  ? String(unmatchedTotal)
-                  : '';
+              : item.id === 'tasks' && taskRunning
+                ? '● running'
+                : item.id === 'activity' && running
+                  ? '● live'
+                  : item.id === 'unmatched' && unmatchedTotal
+                    ? String(unmatchedTotal)
+                    : '';
             return (
               <button
                 key={item.id}
@@ -449,20 +504,34 @@ export const SettingsPage = () => {
                     <span className="rounded-[9px] bg-accent px-[7px] py-px font-mono text-[11px] text-accent-on">{unmatchedTotal}</span>
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
-                  disabled={running || !roots.length}
-                  onClick={() => { void startJob('/api/library/scan', {}); }}
-                >
-                  ↻ Scan all
-                </button>
+                {libraryScanning ? (
+                  <button
+                    type="button"
+                    className="flex h-10 min-w-[168px] items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#FF636966] px-[18px] text-sm font-semibold text-danger hover:bg-[#FF63691a]"
+                    onClick={() => { void stopJob(); }}
+                  >
+                    ■ {scanScope === 'all' && roots.length > 1 ? 'Stop all scans' : 'Stop scan'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex h-10 min-w-[168px] items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
+                    disabled={running || !roots.length}
+                    onClick={() => { void startJob('/api/library/scan', {}); }}
+                  >
+                    ↻ Scan all
+                  </button>
+                )}
               </div>
 
               <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
                 {roots.map((root, index) => {
                   const meta = KIND_META[root.kind];
-                  const scanning = running && progress?.rootId === root.id;
+                  const scanning = libraryScanning && progress?.rootId === root.id;
+                  const stopped = stoppedByRoot[root.id];
+                  const lastScan = stopped
+                    ? `Scan stopped · ${stopped.current} of ${stopped.total} files checked`
+                    : scannedLabel(root.lastScanAt);
                   const count = root.fileCount
                     ? `${root.itemCount || root.fileCount} ${meta.unit}`
                     : 'Not scanned yet';
@@ -483,28 +552,27 @@ export const SettingsPage = () => {
                           <span className="text-[16px] font-semibold">{meta.label}</span>
                           <span className="min-w-0 truncate font-mono text-[13px] text-text-2">{root.path}</span>
                         </div>
-                        {scanning ? (
-                          <div className="mt-2.5 min-w-0 max-w-[520px]">
-                            <div className="flex items-center gap-3">
-                              <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-surface-3">
-                                <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${progress?.percent || 0}%` }} />
-                              </div>
-                              <span className="w-[3.25rem] shrink-0 text-right font-mono text-xs tabular-nums text-text-2">
-                                {progress?.percent || 0}%
-                              </span>
+                        {scanning && progress ? (
+                          <div className="mt-1.5 flex h-5 max-w-[520px] items-center gap-3">
+                            <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-surface-3">
+                              <div className="h-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${progress.percent || 0}%` }} />
                             </div>
-                            <div className="mt-1.5 truncate font-mono text-xs text-text-3" title={progress?.message || 'Scanning…'}>
-                              {progress?.message || 'Scanning…'}
-                            </div>
+                            <span className="shrink-0 whitespace-nowrap font-mono text-xs text-text-2">
+                              {scanProgressLabel(progress)}
+                            </span>
                           </div>
                         ) : (
-                          <div className="mt-1.5 flex flex-wrap gap-x-3.5 gap-y-1.5 text-[13px] leading-[normal] text-text-3">
-                            <span>{count}</span>
-                            {scannedLabel(root.lastScanAt) ? <span>{scannedLabel(root.lastScanAt)}</span> : null}
+                          <div className="mt-1.5 flex h-5 min-w-0 items-center gap-3.5 whitespace-nowrap text-[13px] leading-[normal] text-text-3">
+                            <span className="shrink-0">{count}</span>
+                            {lastScan ? (
+                              <span className="min-w-0 truncate" style={{ color: stopped ? '#E8BC5A' : undefined }} title={lastScan}>
+                                {lastScan}
+                              </span>
+                            ) : null}
                             {root.unmatchedCount ? (
                               <Link
                                 to={root.kind === 'mixed' ? '/settings#unmatched' : `/settings?kind=${root.kind}#unmatched`}
-                                className="text-accent"
+                                className="shrink-0 text-accent"
                               >
                                 {root.unmatchedCount} unmatched →
                               </Link>
@@ -513,14 +581,25 @@ export const SettingsPage = () => {
                         )}
                       </div>
                       <div className="relative flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-line px-3.5 text-[13px] font-medium hover:bg-surface-2 disabled:opacity-50"
-                          disabled={running}
-                          onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}
-                        >
-                          ↻ Scan
-                        </button>
+                        {scanning ? (
+                          <button
+                            type="button"
+                            title="Stop scan"
+                            className="flex h-9 w-[112px] items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-line px-3.5 text-[13px] font-medium text-text-1 hover:border-[#FF636966] hover:bg-[#FF63691a] hover:text-danger"
+                            onClick={() => { void stopJob(); }}
+                          >
+                            <span className="text-[9px]">■</span>Stop scan
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="flex h-9 w-[112px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line px-3.5 text-[13px] font-medium hover:bg-surface-2 disabled:opacity-50"
+                            disabled={running}
+                            onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}
+                          >
+                            ↻ Scan
+                          </button>
+                        )}
                         <Menu open={menuId === root.id} onClose={() => setMenuId(null)}>
                           <button
                             type="button"
@@ -692,15 +771,25 @@ export const SettingsPage = () => {
                           <option value="weekly">Weekly</option>
                           <option value="monthly">Monthly</option>
                         </select>
-                        <button
-                          type="button"
-                          disabled={!canRun}
-                          className="flex h-9 w-[92px] items-center justify-center rounded-lg border border-line text-[13px] font-medium disabled:opacity-40"
-                          title={task.implemented ? (progress?.running ? 'A library job is already running' : 'Run now') : 'Not implemented yet'}
-                          onClick={() => { void startJob(`/api/tasks/${task.id}/run`); }}
-                        >
-                          ▶ Run now
-                        </button>
+                        {live ? (
+                          <button
+                            type="button"
+                            className="flex h-9 w-[92px] items-center justify-center rounded-lg text-[13px] font-medium text-text-2 hover:bg-surface-2 hover:text-text-1"
+                            onClick={() => { void stopJob(); }}
+                          >
+                            Stop
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canRun}
+                            className="flex h-9 w-[92px] items-center justify-center rounded-lg border border-line text-[13px] font-medium disabled:opacity-40"
+                            title={task.implemented ? (progress?.running ? 'A library job is already running' : 'Run now') : 'Not implemented yet'}
+                            onClick={() => { void startJob(`/api/tasks/${task.id}/run`); }}
+                          >
+                            ▶ Run now
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

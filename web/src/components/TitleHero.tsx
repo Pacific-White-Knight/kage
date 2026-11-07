@@ -1,6 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { heroBackdrop, progressRatio, scoreTone, titleSizeFor } from '../lib/format';
+import { IPlayVersion } from '../types';
+import { PlayVersionButton } from './PlayVersionButton';
 
 const SYN_CLAMP = 260;
 
@@ -17,6 +19,11 @@ export const TitleHero = ({
   genres,
   playLabel,
   playTo,
+  versions,
+  selectedVersionId,
+  onSelectVersion,
+  versionOpen,
+  onVersionOpenChange,
   restartTo,
   trailerUrl,
   watched,
@@ -39,6 +46,11 @@ export const TitleHero = ({
   genres?: string[];
   playLabel: string;
   playTo?: string | null;
+  versions?: IPlayVersion[];
+  selectedVersionId?: string;
+  onSelectVersion?: (id: string) => void;
+  versionOpen?: boolean;
+  onVersionOpenChange?: (open: boolean) => void;
   restartTo?: string | null;
   trailerUrl?: string | null;
   watched?: boolean;
@@ -185,12 +197,15 @@ export const TitleHero = ({
           ) : null}
           <div className="mb-6 flex flex-wrap items-center gap-3">
             {playTo ? (
-              <Link
+              <PlayVersionButton
+                label={playLabel}
                 to={playTo}
-                className="inline-flex h-12 items-center gap-2.5 whitespace-nowrap rounded-lg bg-accent px-6 text-[15px] font-semibold text-accent-on hover:bg-accent-hover hover:text-accent-on"
-              >
-                ▶ {playLabel}
-              </Link>
+                versions={versions || []}
+                selectedId={selectedVersionId}
+                onSelect={onSelectVersion}
+                open={Boolean(versionOpen)}
+                onOpenChange={onVersionOpenChange || (() => undefined)}
+              />
             ) : null}
             {restartTo ? (
               <Link

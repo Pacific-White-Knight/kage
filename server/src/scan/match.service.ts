@@ -13,13 +13,16 @@ import { dataDirEnsure } from '../config/data-dir';
 import { mediaPathParse } from '../metadata/filename-parser';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { TmdbService } from '../metadata/tmdb.service';
-import { LibraryJobService } from './library-job.service';
+import { isJobCancelled, LibraryJobService } from './library-job.service';
 import { MovieMatcher } from './matchers/movie.matcher';
 import { TvMatcher } from './matchers/tv.matcher';
 
 export type MatchKind = 'movie' | 'tv' | 'music';
 
 const MATCH_CONCURRENCY = 36;
+// Linking a new movie fetches TMDB details plus poster, backdrop and cast images. TmdbService
+// caps API and image requests globally (and retries 429s), so this only bounds DB work.
+const LINK_CONCURRENCY = 8;
 const MUSIC_CONCURRENCY = 2;
 const IMAGE_BACKFILL_CONCURRENCY = 16;
 
@@ -72,18 +75,24 @@ export class MatchService {
     }
 
     const found = await mapPool(tmdbFiles, MATCH_CONCURRENCY, async (file) => {
+      this.jobs.throwIfCancelled();
       current += 1;
       this.jobs.emit('matching', current, files.length, path.basename(file.path), file.libraryRootId);
       try {
         return await this.fileIdentify(file);
       } catch (err) {
+        if (isJobCancelled(err)) throw err;
         this.logger.warn(`Match skip ${file.path}: ${err instanceof Error ? err.message : err}`);
         return { file, action: 'none' as const };
       }
     });
-    for (const row of found) {
-      if (row.action === 'none') continue;
-      this.jobs.emit('matching', current, files.length, path.basename(row.file.path), row.file.libraryRootId);
+    this.jobs.throwIfCancelled();
+    // Link in parallel: once() dedupes concurrent creation of the same movie/series/season/
+    // episode, and the *Ensure helpers recover from unique-constraint races.
+    const toLink = found.filter((row) => row.action !== 'none');
+    let linked = 0;
+    await mapPool(toLink, LINK_CONCURRENCY, async (row) => {
+      this.jobs.throwIfCancelled();
       try {
         if (row.action === 'episode') {
           await this.episodeLink(row.file, row.tmdbId, row.season, row.episode);
@@ -93,19 +102,26 @@ export class MatchService {
           matched += 1;
         }
       } catch (err) {
+        if (isJobCancelled(err)) throw err;
         this.logger.warn(`Match skip ${row.file.path}: ${err instanceof Error ? err.message : err}`);
+      } finally {
+        linked += 1;
+        this.jobs.emit('matching', linked, toLink.length, `Adding ${path.basename(row.file.path)}`, row.file.libraryRootId);
       }
-    }
+    });
 
     await mapPool(musicFiles, MUSIC_CONCURRENCY, async (file) => {
+      this.jobs.throwIfCancelled();
       current += 1;
       this.jobs.emit('matching', current, files.length, path.basename(file.path), file.libraryRootId);
       try {
         if (await this.fileAutoMatch(file)) matched += 1;
       } catch (err) {
+        if (isJobCancelled(err)) throw err;
         this.logger.warn(`Match skip ${file.path}: ${err instanceof Error ? err.message : err}`);
       }
     });
+    this.jobs.throwIfCancelled();
     await this.episodeStillsBackfill();
     const leftover = files.length - matched;
     this.jobs.emit('done', files.length, files.length, `Matched ${matched} file(s), ${leftover} still unmatched`);
@@ -336,9 +352,13 @@ export class MatchService {
       if (again) return again;
       throw err;
     }
-    movie.posterPath = await this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`);
-    movie.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`);
-    await this.tmdb.castImagesDownload(detail.raw);
+    const [posterPath, backdropPath] = await Promise.all([
+      this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`),
+      this.tmdb.imageDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`),
+      this.tmdb.castImagesDownload(detail.raw),
+    ]);
+    movie.posterPath = posterPath;
+    movie.backdropPath = backdropPath;
     return this.movies.save(movie);
   }
 
@@ -360,9 +380,13 @@ export class MatchService {
       if (again) return again;
       throw err;
     }
-    series.posterPath = await this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`);
-    series.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`);
-    await this.tmdb.castImagesDownload(detail.raw);
+    const [posterPath, backdropPath] = await Promise.all([
+      this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`),
+      this.tmdb.imageDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`),
+      this.tmdb.castImagesDownload(detail.raw),
+    ]);
+    series.posterPath = posterPath;
+    series.backdropPath = backdropPath;
     return this.series.save(series);
   }
 

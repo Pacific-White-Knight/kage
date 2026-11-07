@@ -9,7 +9,7 @@ import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
-import { audioLabel, qualityMeta, runtimeLabel, similarByGenre, titleScoreChips } from '../lib/format';
+import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, similarByGenre, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IMediaFile, IMovieCard } from '../types';
 
@@ -23,6 +23,7 @@ export const MovieDetailPage = () => {
   const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [versionOpen, setVersionOpen] = useState(false);
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const idRef = useRef(id);
   idRef.current = id;
@@ -33,7 +34,11 @@ export const MovieDetailPage = () => {
     void getJson<IMovieCard>(`/api/movies/${requested}`).then((data) => {
       if (idRef.current !== requested) return;
       setMovie(data);
-      setFileId(data.files?.[0]?.id || '');
+      setFileId((current) => {
+        const ids = (data.files || []).map((file) => file.id);
+        if (current && ids.includes(current)) return current;
+        return preferredFileId(data.files);
+      });
     });
   }, [id]);
 
@@ -41,6 +46,7 @@ export const MovieDetailPage = () => {
   useEffect(() => { void getJson<IMovieCard[]>('/api/movies').then(setLibrary); }, []);
   useEffect(() => {
     setMoreOpen(false);
+    setVersionOpen(false);
     setMatchFile(null);
     setEditing(false);
   }, [id]);
@@ -48,7 +54,8 @@ export const MovieDetailPage = () => {
   if (!movie) return <TitleDetailSkeleton kind="movie" />;
   const switching = Boolean(id && movie.id !== id);
 
-  const file = movie.files?.find((row) => row.id === fileId) || movie.files?.[0];
+  const versions = filesByQuality(movie.files).map(playVersionFromFile);
+  const file = movie.files?.find((row) => row.id === fileId) || filesByQuality(movie.files)[0];
   const resume = Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
   const playTo = file ? (resume ? `/play/${file.id}?start=${Math.floor(movie.playback?.positionSeconds || 0)}` : `/play/${file.id}`) : null;
   const similar = similarByGenre(movie, library);
@@ -74,6 +81,11 @@ export const MovieDetailPage = () => {
         genres={movie.genres}
         playLabel={resume ? 'Resume' : 'Play'}
         playTo={playTo}
+        versions={versions}
+        selectedVersionId={file?.id}
+        onSelectVersion={setFileId}
+        versionOpen={versionOpen}
+        onVersionOpenChange={(open) => { setVersionOpen(open); if (open) setMoreOpen(false); }}
         restartTo={resume && file ? `/play/${file.id}` : null}
         trailerUrl={movie.trailerKey ? `https://www.youtube.com/watch?v=${movie.trailerKey}` : null}
         watched={movie.watched}
@@ -86,14 +98,28 @@ export const MovieDetailPage = () => {
               type="button"
               title="More"
               className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-lg text-text-1 hover:bg-white/[0.18]"
-              onClick={() => setMoreOpen((open) => !open)}
+              style={{ background: moreOpen ? '#ffffff2e' : undefined }}
+              onClick={() => { setMoreOpen((open) => !open); setVersionOpen(false); }}
             >
               ⋯
             </button>
             {moreOpen ? (
-              <div className="absolute left-0 top-14 z-10 w-48 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+              <div className="absolute left-0 top-14 z-10 w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                {versions.length > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3"
+                      onClick={() => { setMoreOpen(false); setVersionOpen(true); }}
+                    >
+                      <span className="flex-1 text-left">Play version…</span>
+                      <span className="font-mono text-[11px] text-text-3">{versions.length}</span>
+                    </button>
+                    <div className="mx-1 my-1.5 h-px bg-line" />
+                  </>
+                ) : null}
                 {admin ? (
-                  <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+                  <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
                 ) : null}
                 {admin && file ? (
                   <>

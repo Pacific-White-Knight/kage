@@ -8,7 +8,7 @@ import { mapPool } from '../common/limit';
 import { fingerprintsDirGet } from '../config/data-dir';
 import { LibraryRoot, MediaFile, MediaSegment, SegmentAnalysis } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { IScanProgress, LibraryJobService } from './library-job.service';
+import { IScanProgress, isJobCancelled, LibraryJobService } from './library-job.service';
 import { MatchKind, MatchService } from './match.service';
 
 const SCAN_CONCURRENCY = (() => {
@@ -48,10 +48,12 @@ export class ScanService {
       }
       let index = 0;
       for (const root of list) {
+        this.jobs.throwIfCancelled();
         index += 1;
         this.jobs.emit('scanning', index, list.length, `Scanning ${root.path}`, root.id);
         await this.rootScan(root);
       }
+      this.jobs.throwIfCancelled();
       if (opts.matchAfter !== false) {
         await this.match.matchUnmatched(this.matchScope(list));
         return;
@@ -71,19 +73,23 @@ export class ScanService {
     this.logger.log(`Probing ${discovered.length} file(s) in ${root.path} (${SCAN_CONCURRENCY} at a time)`);
     let current = 0;
     await mapPool(discovered, SCAN_CONCURRENCY, async (filePath) => {
+      this.jobs.throwIfCancelled();
       current += 1;
       this.jobs.emit('probing', current, discovered.length, path.basename(filePath), root.id);
       try {
         await this.fileIngest(root, filePath);
       } catch (err) {
+        if (isJobCancelled(err)) throw err;
         this.logger.warn(`Skip ${filePath}: ${err instanceof Error ? err.message : err}`);
       }
     });
+    this.jobs.throwIfCancelled();
   }
 
   private walk(rootPath: string, kind: LibraryKind): string[] {
     const results: string[] = [];
     const visit = (dir: string) => {
+      this.jobs.throwIfCancelled();
       let entries: fs.Dirent[] = [];
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true });

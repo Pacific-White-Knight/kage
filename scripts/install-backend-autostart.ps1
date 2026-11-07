@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $startScript = Join-Path $root 'scripts\start-backend.ps1'
 $taskName = 'Media Ninja Server'
@@ -32,6 +32,10 @@ Write-Host "Logs: $env:APPDATA\media-ninja\logs\server.log"
 
 $main = Join-Path $root 'server\dist\main.js'
 if (-not (Test-Path -LiteralPath $main)) {
+  $pkg = Join-Path $root 'package.json'
+  if (-not (Test-Path -LiteralPath $pkg)) {
+    throw "missing $main — unpack a full release zip, then run this installer from that folder"
+  }
   Write-Host 'Building server + web once so the task has something to run...'
   Set-Location $root
   npm run build

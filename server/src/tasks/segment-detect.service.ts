@@ -112,6 +112,7 @@ export class SegmentDetectService {
     this.logger.log(`Detect ${kinds.join('+')} across ${rows.length} season${rows.length === 1 ? '' : 's'}${start ? `, resuming at ${start + 1}` : ''} (${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
     let analyzed = 0;
     for (let i = start; i < rows.length; i += 1) {
+      this.jobs.throwIfCancelled();
       const season = rows[i];
       const files = this.seasonFiles(season);
       const pending: ISeasonFile[] = [];

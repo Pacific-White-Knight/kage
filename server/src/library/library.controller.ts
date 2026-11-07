@@ -79,6 +79,13 @@ export class LibraryController {
     return { ok: true };
   }
 
+  @Post('library/scan/cancel')
+  @UseGuards(AdminGuard)
+  scanCancel() {
+    this.jobs.cancel();
+    return { ok: true };
+  }
+
   @Post('library/match')
   @UseGuards(AdminGuard)
   matchStart(@Body() body: { kind?: MatchKind; fileIds?: string[] }) {

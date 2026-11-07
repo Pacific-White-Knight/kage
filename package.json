@@ -15,6 +15,7 @@
     "dev": "concurrently -n server,web -c blue,green \"npm run start:dev -w server\" \"npm run dev -w web\"",
     "dev:desktop": "npm run dev -w desktop",
     "build": "npm run build -w server && npm run build -w web",
+    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",
     "start": "npm run start:prod -w server",
     "lint": "npm run lint -w server && npm run lint -w web"
   },
