@@ -27,6 +27,7 @@ import {
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { folderPickNative } from './folder-picker';
 import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
+import { MusicService } from '../music/music.service';
 
 @Injectable()
 export class LibraryService implements OnModuleInit {
@@ -49,6 +50,7 @@ export class LibraryService implements OnModuleInit {
     private readonly musicbrainz: MusicBrainzService,
     private readonly ratings: RatingsService,
     private readonly ffmpeg: FfmpegService,
+    private readonly music: MusicService,
   ) {}
 
   async serverInfo() {
@@ -557,6 +559,7 @@ export class LibraryService implements OnModuleInit {
       title: row.title,
       year: row.year,
       coverPath: row.coverPath,
+      coverColor: row.coverColor,
       artistId: row.artistId,
       createdAt: sqliteDate(row.createdAt),
       artist: { name: row.artistName },
@@ -581,6 +584,7 @@ export class LibraryService implements OnModuleInit {
     });
     const firstFile = tracks.find((track) => track.files?.length)?.files?.[0];
     const siblingCounts = await this.albumTrackCounts(siblings.map((row) => row.id));
+    album.coverColor = await this.music.coverColorEnsure(album.id, album.coverPath, album.coverColor);
     return {
       ...this.albumCard(album, tracks.length),
       audioSummary: this.albumAudioSummary(firstFile),
@@ -592,6 +596,12 @@ export class LibraryService implements OnModuleInit {
         discNumber: track.discNumber,
         duration: track.duration,
         artistName: track.artist?.name || album.artist?.name || '',
+        artistId: album.artistId,
+        albumId: album.id,
+        genre: track.genre || null,
+        // The track's own embedded art when it has one, else the album cover.
+        coverUrl: track.coverPath ? this.imageUrl(track.coverPath) : this.imageUrl(album.coverPath),
+        coverColor: track.coverPath ? track.coverColor || null : album.coverColor || null,
         files: (track.files || []).map((file) => this.filePublic(file)),
         playback: this.playbackPublic(map.get(track.id)),
       })),
@@ -1205,6 +1215,7 @@ export class LibraryService implements OnModuleInit {
       artistName,
       artistId: album.artistId,
       coverUrl: this.imageUrl(album.coverPath),
+      coverColor: album.coverColor || null,
       trackCount,
       albumKind: albumKindInfer(album.title, artistName, trackCount),
       createdAt: album.createdAt ? new Date(album.createdAt).toISOString() : undefined,

@@ -32,6 +32,44 @@ shared coin mark from `desktop/resources/kage-mark.svg`, with a matching status-
 **Still open in phase 0:** the long-run checks from the acceptance test (Bluetooth, a server outage
 mid-track, an hour with the screen off).
 
+**Phase 1 + the KageAmp design (2026-11-07):** the app is renamed **KageAmp** and its UI follows
+the KageAmp design (Kage design system; spec and HTML kept outside the repo). Every designed
+screen and control is present; features whose backend comes later are visible but marked
+"SOON" or show a "coming soon" toast.
+
+- Real now: Home (greeting, Jump back in from play history, stations Library radio / Deep cuts /
+  Rediscover, Your mixes cards, Recently added), Library (Albums / Artists / Tracks / Playlists),
+  Search (genres from file tags, top result, tracks, albums, artists), album / artist / playlist
+  pages, mini player, Now Playing (cover-tinted, art + visualizer modes, seek, shuffle, repeat,
+  like), queue sheet (jump, remove, clear), action sheets (play next, add to queue, like, go to
+  album/artist), likes + Liked tracks, streaming quality (original / MP3 320 / MP3 128),
+  offline banner when the server is unreachable.
+- Engine: physical shuffle (unshuffle restores album order), repeat, play next / add to queue,
+  `kageamp://track/<id>` URIs resolved at load time (server address + quality), covers via an
+  `ArtworkProvider` content URI, queue saved to disk and restored paused, `onPlaybackResumption`,
+  play reports to `POST /api/music/plays` (retried when offline).
+- Android Auto: Home (Continue, stations, recently played/added), Albums, Artists (with "Shuffle
+  <artist>"), Playlists, search, like / shuffle / repeat buttons (also in the phone notification),
+  readable "sign in" / "can't reach your server" rows, and a disk cache of browse responses. All
+  native (works with the app closed). Tested on the DHU with the real phone (2026-11-07): browsing,
+  covers, playback, next/previous, search and search results all work. Cold start passed twice:
+  with KageAmp force-stopped, the car started only PlaybackService ("bound-service" in the
+  ActivityManager log), then browsed and played without the app ever opening on the phone.
+- Voice: `VoiceSearchActivity` (MEDIA_PLAY_FROM_SEARCH) and the session's play-from-search both
+  resolve queries (artist → shuffle, album, track → its album from there; empty → last queue).
+  Verified with a simulated intent. **Gemini doesn't hand requests to KageAmp**: it only offers
+  Google's partner music services ("Choose a service": YouTube Music, SiriusXM…) and says it
+  "can't play media directly" otherwise. Plexamp gets exactly the same answers, so this is a Gemini
+  limitation, not ours. In the car, voice works through KageAmp's own search button.
+- Server: `/api/music/{home,artists,tracks,search,genres,likes,playlists,stations,plays}`, track
+  genres (read from tags, backfilled), album cover colour, likes / plays / playlists tables.
+- Visible but not built yet: moods, mixes, radios (album/artist/track), sonically similar, lyrics
+  (shows the designed empty state), crossfade, loudness leveling, EQ, downloads + offline mode,
+  "keep playing similar music", drag-to-reorder. The visualizer animates like the design but
+  isn't driven by the audio yet. "Data saver" is MP3 128 (the server has no AAC transcode yet).
+- Not in the design but needed: an Account section (server, user, sign out) at the bottom of the
+  Playback sheet.
+
 ## How Plexamp is built (and what we copy)
 
 Plexamp's app layer is **React Native + Expo**. Its audio engine is **native**: a custom

@@ -57,6 +57,14 @@ html.mn-desktop .mn-titlebar-space {
   to { transform: rotate(360deg); }
 }
 
+@keyframes kg-spin {
+  to { transform: rotate(360deg); }
+}
+
+.kg-spin {
+  animation: kg-spin 0.8s linear infinite;
+}
+
 .skeleton-bone {
   background: linear-gradient(100deg, #141417 30%, #22222A 50%, #141417 70%);
   background-size: 300% 100%;

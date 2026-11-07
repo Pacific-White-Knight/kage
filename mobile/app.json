@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "Media Ninja",
-    "slug": "media-ninja-music",
-    "version": "0.1.0",
+    "name": "KageAmp",
+    "slug": "kageamp",
+    "version": "0.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "medianinja",
+    "scheme": "kageamp",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B0B0D",
     "android": {
       "package": "com.kage.medianinja.music",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#0B0B0D",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -35,8 +35,25 @@
         {
           "android": {
             "usesCleartextTraffic": true,
-            "buildArchs": ["arm64-v8a", "x86_64"]
+            "buildArchs": [
+              "arm64-v8a",
+              "x86_64"
+            ]
           }
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/bricolage-grotesque/500Medium/BricolageGrotesque_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/geist-mono/500Medium/GeistMono_500Medium.ttf"
+          ]
         }
       ]
     ],

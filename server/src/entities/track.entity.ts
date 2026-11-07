@@ -14,6 +14,15 @@ export class Track {
   @Column('integer', { nullable: true }) discNumber: number | null;
   @Column('real', { nullable: true }) duration: number | null;
   @Column('text', { nullable: true }) musicbrainzId: string | null;
+  /** First genre tag; '' once read and empty (so the backfill doesn't retry), null = not read yet. */
+  @Column('text', { nullable: true }) genre: string | null;
+  /**
+   * The track's own embedded picture (images/tracks/…) when it differs from the album cover;
+   * '' = none (use the album's), null = not read yet (the music backfill fills it).
+   */
+  @Column('text', { nullable: true }) coverPath: string | null;
+  /** Tint of coverPath (#rrggbb), like Album.coverColor. */
+  @Column('text', { nullable: true }) coverColor: string | null;
 
   @ManyToOne(() => Artist, (artist) => artist.tracks, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'artistId' })

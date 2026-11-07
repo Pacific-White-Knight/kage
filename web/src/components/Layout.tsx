@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../store/auth';
 import { useMusic } from '../store/music';
 import { AudioSessionButton } from './AudioSessionButton';
+import { ClipboardGrabber } from './ClipboardGrabber';
 import { GlobalSearch } from './GlobalSearch';
 import { MusicPlayer } from './MusicPlayer';
 import { ScanStatus } from './ScanStatus';
@@ -9,19 +11,20 @@ import { UserMenu } from './UserMenu';
 import { WindowControls } from './WindowControls';
 
 const navClass = ({ isActive }: { isActive: boolean }) => [
-  'whitespace-nowrap rounded-full px-3 py-1.5 text-[13px]',
-  isActive ? 'bg-surface-2 font-medium text-text-1' : 'text-text-2 hover:bg-surface-1 hover:text-text-1',
+  'whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium',
+  isActive ? 'bg-surface-2 text-text-1' : 'text-text-2 hover:bg-surface-1 hover:text-text-1',
 ].join(' ');
 
 const webNavClass = ({ isActive }: { isActive: boolean }) => [
-  'whitespace-nowrap rounded-full px-3.5 py-2 text-sm',
-  isActive ? 'bg-surface-2 font-medium text-text-1' : 'text-text-2 hover:bg-surface-1 hover:text-text-1',
+  'whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium',
+  isActive ? 'bg-surface-2 text-text-1' : 'text-text-2 hover:bg-surface-1 hover:text-text-1',
 ].join(' ');
 
 export const Layout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const desktop = Boolean(window.mediaNinja);
+  const admin = useAuth((s) => s.user?.role === 'admin');
   const playing = location.pathname.startsWith('/play/');
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const ownsSlash = location.pathname === '/movies' || location.pathname === '/tv' || location.pathname === '/music' || location.pathname === '/search';
@@ -49,8 +52,8 @@ export const Layout = () => {
   const chrome = desktop ? (
     <div className={`min-h-screen bg-bg ${barOn ? 'pb-32' : 'pb-16'}`}>
       <header className="mn-drag sticky top-0 z-40 select-none border-b border-surface-2 bg-bg">
-        <div className="grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-4 pl-4">
-          <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex h-12 items-center gap-5 pl-4">
+          <div className="flex shrink-0 items-center gap-3.5">
             <div className="flex shrink-0 gap-0.5">
               <button
                 type="button"
@@ -80,8 +83,9 @@ export const Layout = () => {
             <NavLink to="/movies" className={navClass}>Movies</NavLink>
             <NavLink to="/tv" className={navClass}>TV</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
+            {admin ? <NavLink to="/downloads" className={navClass}>Downloads</NavLink> : null}
           </nav>
-          <div className="flex min-w-0 items-center justify-end gap-2">
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
             <GlobalSearch compact slashShortcut={!ownsSlash} />
             <AudioSessionButton />
             <ScanStatus />
@@ -99,7 +103,7 @@ export const Layout = () => {
   ) : (
     <div className={`min-h-screen bg-bg ${barOn ? 'pb-32' : 'pb-16'}`}>
       <header className="sticky top-0 z-40 border-b border-surface-2 bg-[#0B0B0Dee] backdrop-blur-[12px]">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-8 px-10">
+        <div className="flex h-16 items-center gap-8 px-10">
           <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
             <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="block h-9 w-auto" />
           </Link>
@@ -108,6 +112,7 @@ export const Layout = () => {
             <NavLink to="/movies" className={webNavClass}>Movies</NavLink>
             <NavLink to="/tv" className={webNavClass}>TV</NavLink>
             <NavLink to="/music" className={webNavClass}>Music</NavLink>
+            {admin ? <NavLink to="/downloads" className={webNavClass}>Downloads</NavLink> : null}
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
             <GlobalSearch slashShortcut={!ownsSlash} />
@@ -129,6 +134,7 @@ export const Layout = () => {
     <>
       {playing ? <WindowControls floating /> : null}
       {playing ? <Outlet /> : chrome}
+      <ClipboardGrabber />
     </>
   );
 };

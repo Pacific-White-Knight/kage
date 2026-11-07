@@ -104,7 +104,7 @@ export const TitleHero = ({
         className="absolute inset-0"
         style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)' }}
       />
-      <div className="relative mx-auto flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
+      <div className="relative flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <div className={`relative overflow-hidden rounded-[10px] shadow-[0_24px_60px_#00000080] ${posterUrl ? '' : 'art-edge'}`} style={{ aspectRatio: '2 / 3' }}>
             {posterUrl ? (

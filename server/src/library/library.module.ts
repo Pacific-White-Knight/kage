@@ -5,6 +5,7 @@ import {
   Album, Artist, Episode, LibraryRoot, MediaFile, Movie, PlaybackState, Season, Series, Track,
 } from '../entities';
 import { MetadataModule } from '../metadata/metadata.module';
+import { MusicModule } from '../music/music.module';
 import { ScanModule } from '../scan/scan.module';
 import { LibraryController } from './library.controller';
 import { LibraryService } from './library.service';
@@ -17,6 +18,7 @@ import { LibraryService } from './library.service';
     AuthModule,
     ScanModule,
     MetadataModule,
+    MusicModule,
   ],
   controllers: [LibraryController],
   providers: [LibraryService],

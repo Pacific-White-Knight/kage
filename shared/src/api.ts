@@ -1,4 +1,16 @@
-import type { IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IUser, MusicAlbumSort } from './types';
+import type {
+  IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
+  IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicSearchResult, IMusicStationTracks, IMusicTrack, IUser,
+  MusicAlbumSort, MusicStationKey,
+} from './types';
+
+const queryString = (query: Record<string, unknown>) => {
+  const params = Object.entries(query)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+    .join('&');
+  return params ? `?${params}` : '';
+};
 
 /**
  * Token-based API client for apps (mobile, desktop shells). The web app keeps its own
@@ -90,14 +102,24 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     }),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
     me: () => request<{ user: IUser }>('/api/auth/me'),
-    albums: (query: { offset?: number; limit?: number; q?: string; sort?: MusicAlbumSort; artistId?: string } = {}) => {
-      const params = Object.entries(query)
-        .filter(([, value]) => value !== undefined && value !== '')
-        .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
-        .join('&');
-      return request<IMusicAlbumsPage>(`/api/music/albums${params ? `?${params}` : ''}`);
-    },
+    albums: (query: { offset?: number; limit?: number; q?: string; sort?: MusicAlbumSort; artistId?: string } = {}) =>
+      request<IMusicAlbumsPage>(`/api/music/albums${queryString(query)}`),
     album: (id: string) => request<IAlbumDetail>(`/api/albums/${encodeURIComponent(id)}`),
+    musicHome: () => request<IMusicHome>('/api/music/home'),
+    artists: (query: { offset?: number; limit?: number; q?: string } = {}) =>
+      request<IMusicPage<IMusicArtist>>(`/api/music/artists${queryString(query)}`),
+    artist: (id: string) => request<IMusicArtistDetail>(`/api/music/artists/${encodeURIComponent(id)}`),
+    tracks: (query: { offset?: number; limit?: number; q?: string; genre?: string; artistId?: string; sort?: 'title' | 'album' } = {}) =>
+      request<IMusicPage<IMusicTrack>>(`/api/music/tracks${queryString(query)}`),
+    musicSearch: (q: string) => request<IMusicSearchResult>(`/api/music/search${queryString({ q })}`),
+    genres: () => request<IMusicGenre[]>('/api/music/genres'),
+    likes: () => request<{ trackIds: string[] }>('/api/music/likes'),
+    likeSet: (trackId: string, liked: boolean) => request<{ trackId: string; liked: boolean }>(
+      `/api/music/likes/${encodeURIComponent(trackId)}`, { method: 'PUT', body: { liked } },
+    ),
+    playlists: () => request<IMusicPlaylist[]>('/api/music/playlists'),
+    playlist: (id: string) => request<IMusicPlaylistDetail>(`/api/music/playlists/${encodeURIComponent(id)}`),
+    station: (key: MusicStationKey) => request<IMusicStationTracks>(`/api/music/stations/${key}`),
   };
 };
 

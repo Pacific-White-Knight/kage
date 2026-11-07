@@ -139,7 +139,7 @@ export const MovieDetailPage = () => {
         ) : null}
       />
 
-      <main className="mx-auto flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+      <main className="flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
 
         {similar.length ? (

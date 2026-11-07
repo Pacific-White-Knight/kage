@@ -13,6 +13,8 @@ export class Album {
   @Column('text', { nullable: true }) coverPath: string | null;
   @Column('text', { nullable: true }) providerJson: string | null;
   @Column('text', { nullable: true }) coverLookupError: string | null;
+  /** Dominant cover colour (#rrggbb) for tinting the app's Now Playing; '' when there's no cover. */
+  @Column('text', { nullable: true }) coverColor: string | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
 
   @ManyToOne(() => Artist, (artist) => artist.albums, { onDelete: 'CASCADE' })

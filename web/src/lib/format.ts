@@ -48,6 +48,42 @@ export const sizeLabel = (bytes: number) => {
   return `${Math.round(mb)} MB`;
 };
 
+export const bytesLabel = (bytes: number) => {
+  if (!bytes) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return sizeLabel(bytes) || `${bytes} B`;
+};
+
+export const relativeTimeLabel = (iso: string | null | undefined) => {
+  if (!iso) return '';
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+  const sec = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (sec < 45) return 'just now';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours} h ago`;
+  if (hours < 48) return 'yesterday';
+  return `${Math.floor(hours / 24)} d ago`;
+};
+
+export const etaLabel = (seconds: number | null | undefined) => {
+  if (!seconds || seconds <= 0) return '';
+  if (seconds >= 3600) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.max(1, Math.ceil((seconds % 3600) / 60));
+    return `About ${h} h ${m} min left`;
+  }
+  return `About ${Math.max(1, Math.ceil(seconds / 60))} min left`;
+};
+
+export const speedLabel = (bytesPerSecond: number) => {
+  if (!bytesPerSecond || bytesPerSecond < 512) return 'Idle';
+  return `${bytesLabel(bytesPerSecond)}/s`;
+};
+
 export const qualityFromHeight = (height: number | null | undefined) => {
   if (!height) return null;
   if (height >= 2160) return '4K';

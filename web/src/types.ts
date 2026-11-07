@@ -5,6 +5,7 @@ declare global {
     mediaNinja?: {
       isDesktop: true;
       pickFolder: () => Promise<string | null>;
+      onClipboardUrls?: (cb: (urls: string[]) => void) => () => void;
       window?: {
         minimize: () => Promise<void>;
         maximize: () => Promise<void>;

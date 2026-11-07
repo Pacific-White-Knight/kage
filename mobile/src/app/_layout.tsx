@@ -5,8 +5,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { ConnectionProvider } from '@/lib/connection';
 import { PlayerProvider } from '@/lib/player';
 import { SessionProvider, useSession } from '@/lib/session';
+import { UiProvider } from '@/lib/ui';
 import { colors } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync();
@@ -55,8 +57,12 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <SessionProvider>
             <PlayerProvider>
-              <StatusBar style="light" />
-              <RootStack />
+              <UiProvider>
+                <ConnectionProvider>
+                  <StatusBar style="light" />
+                  <RootStack />
+                </ConnectionProvider>
+              </UiProvider>
             </PlayerProvider>
           </SessionProvider>
         </QueryClientProvider>

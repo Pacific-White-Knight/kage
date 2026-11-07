@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSession } from '@/lib/session';
-import { colors } from '@/theme';
+import { colors, fonts } from '@/theme';
 
 const LOGO = require('../../assets/images/splash-icon.png');
 
@@ -46,7 +46,7 @@ export default function ConnectScreen() {
       <KeyboardAvoidingView behavior="padding" style={styles.screen}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Image source={LOGO} style={styles.logo} contentFit="contain" />
-          <Text style={styles.title}>Media Ninja</Text>
+          <Text style={styles.title}>KageAmp</Text>
           <Text style={styles.subtitle}>Connect to your server to play your music.</Text>
 
           <View style={styles.form}>
@@ -118,8 +118,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 8 },
   logo: { width: 88, height: 88, alignSelf: 'center', marginBottom: 12 },
-  title: { color: colors.text1, fontSize: 30, fontWeight: '700', textAlign: 'center', letterSpacing: -0.5 },
-  subtitle: { color: colors.text2, fontSize: 15, textAlign: 'center', marginBottom: 20 },
+  title: { color: colors.text1, fontSize: 32, fontFamily: fonts.display, textAlign: 'center', letterSpacing: -0.6 },
+  subtitle: { color: colors.text2, fontSize: 15, fontFamily: fonts.ui, textAlign: 'center', marginBottom: 20 },
   form: { gap: 6 },
   label: { color: colors.text2, fontSize: 13, fontWeight: '600', marginTop: 10 },
   input: {

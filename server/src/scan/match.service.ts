@@ -12,6 +12,8 @@ import {
 } from '../entities';
 import { dataDirEnsure } from '../config/data-dir';
 import { mediaPathParse } from '../metadata/filename-parser';
+import { trackArtStore } from '../music/cover-art';
+import { genreClean } from '../music/genre';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { TmdbService } from '../metadata/tmdb.service';
 import { isJobCancelled, LibraryJobService } from './library-job.service';
@@ -227,7 +229,7 @@ export class MatchService {
     if (file.damageError) return;
     const tags = await this.musicTagsRead(file);
     if (!tags) return;
-    const { title, artistName, albumTitle, year, trackNumber, discNumber, duration, picture } = tags;
+    const { title, artistName, albumTitle, year, trackNumber, discNumber, duration, picture, genre } = tags;
 
     let artist = await this.artists.findOne({ where: { name: artistName } });
     if (!artist) {
@@ -259,7 +261,18 @@ export class MatchService {
         trackNumber,
         discNumber,
         duration,
+        genre,
       });
+      await this.tracks.save(track);
+    } else if (track.genre == null) {
+      track.genre = genre;
+      await this.tracks.save(track);
+    }
+    if (track.coverPath == null) {
+      // Songs can carry their own picture (singles, compilations): keep it when it isn't the album's.
+      const art = await trackArtStore(picture, album.coverPath).catch(() => null);
+      track.coverPath = art?.coverPath ?? '';
+      track.coverColor = art?.coverColor || null;
       await this.tracks.save(track);
     }
     file.trackId = track.id;
@@ -364,6 +377,7 @@ export class MatchService {
       trackNumber: meta.common.track?.no || null,
       discNumber: meta.common.disk?.no || null,
       duration: meta.format.duration || null,
+      genre: genreClean(meta.common.genre?.[0]),
       picture: pic?.data ? Buffer.from(pic.data) : null,
     };
   }
@@ -391,6 +405,7 @@ export class MatchService {
       trackNumber: trackRaw ? Number(trackRaw.split('/')[0]) || null : null,
       discNumber: discRaw ? Number(discRaw.split('/')[0]) || null : null,
       duration: Number.isFinite(probeDuration) ? probeDuration : duration,
+      genre: genreClean(pick('genre')),
       picture: null as Buffer | null,
     };
   }

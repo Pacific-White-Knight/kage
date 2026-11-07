@@ -1,4 +1,4 @@
-# Media Ninja — Android music app
+# KageAmp — Android music app
 
 Plexamp-style music player for the Media Ninja server. React Native + Expo for the UI, with a
 native Kotlin audio engine on AndroidX Media3 (`modules/audio-engine`). See [PLAN.md](PLAN.md)
@@ -21,7 +21,7 @@ npm install
 npm run build:apk          # add -- --clean after changing app.json or native modules
 ```
 
-The APK lands in `mobile/dist/media-ninja-music-<version>.apk`. Copy it to the phone and open it
+The APK lands in `mobile/dist/kageamp-<version>.apk`. Copy it to the phone and open it
 (allow installing from that source when Android asks).
 
 ## Connect
@@ -42,8 +42,22 @@ From the emulator, the PC's server is `10.0.2.2:18470`.
 
 ## Layout
 
-- `src/app/`: screens (Expo Router). `connect`, `(app)/index` (albums), `(app)/album/[id]`, `(app)/settings`.
-- `src/lib/session.tsx`: server + token (SecureStore), handed to the native engine.
-- `src/lib/player.tsx`: React mirror of the native player (events in, commands out).
-- `modules/audio-engine/`: `PlaybackService` (Media3 `MediaLibraryService`: queue, notification,
-  lock screen, Bluetooth, and Android Auto from phase 1) and `AudioEngineModule` (JS bridge).
+- `src/app/`: screens (Expo Router). `connect`, and under `(app)/` one stack: the tab roots
+  `index` (Home), `library`, `search`, `downloads`, plus `album/[id]`, `artist/[id]`,
+  `playlist/[id]`. `(app)/_layout.tsx` adds the mini player, tab bar, Now Playing, sheets and toasts
+  as overlays.
+- `src/components/`: design pieces (`ui.tsx`, `rows.tsx`, `chrome.tsx`, `sheets.tsx`,
+  `NowPlaying.tsx`, `DetailPage.tsx`, `Icon.tsx`).
+- `src/lib/`: `session` (server + token, handed to the engine), `player` (React mirror of the
+  native player), `ui` (sheets, toasts, Now Playing), `library` (likes, query keys), `nav`,
+  `connection` (server reachability), `tone` (the design's gradient placeholders).
+- `modules/audio-engine/`: `PlaybackService` (Media3 `MediaLibraryService`: queue, shuffle/repeat,
+  saved queue, notification, lock screen, Bluetooth, Android Auto via `AutoLibrary`),
+  `ArtworkProvider` (covers for System UI and Auto), `PlayReporter` (listens to the server),
+  `AudioEngineModule` (JS bridge).
+
+## Android Auto
+
+Sideloaded apps are hidden in Android Auto until you enable its developer settings (tap the
+version number 10 times) and turn on **Unknown sources**. For development, the Desktop Head Unit
+(`sdkmanager "extras;google;auto"`) shows the car UI on the PC.

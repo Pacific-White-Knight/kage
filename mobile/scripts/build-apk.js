@@ -56,6 +56,6 @@ const version = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'))
 const apk = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
 const outDir = path.join(root, 'dist');
 fs.mkdirSync(outDir, { recursive: true });
-const dest = path.join(outDir, `media-ninja-music-${version}.apk`);
+const dest = path.join(outDir, `kageamp-${version}.apk`);
 fs.copyFileSync(apk, dest);
 console.log(`\nAPK: ${dest} (${(fs.statSync(dest).size / 1024 / 1024).toFixed(1)} MB)`);

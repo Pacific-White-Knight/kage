@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'reac
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
+import { DownloaderSettings } from '../components/DownloaderSettings';
 import { Menu } from '../components/Menu';
 import { Toggle } from '../components/Toggle';
 import { DamagedSection } from '../components/DamagedSection';
@@ -10,7 +11,7 @@ import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
 
-type SettingsTab = 'libraries' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'downloader' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
@@ -19,6 +20,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'tasks', label: 'Scheduled tasks' },
   { id: 'activity', label: 'Activity log' },
   { id: 'metadata', label: 'Metadata sources' },
+  { id: 'downloader', label: 'Downloader' },
   { id: 'server', label: 'Server' },
   { id: 'accounts', label: 'Accounts' },
 ];
@@ -454,7 +456,7 @@ export const SettingsPage = () => {
   const hours = useMemo(() => Array.from({ length: 24 }, (_, hour) => hour), []);
 
   return (
-    <div className="settings-page mx-auto max-w-[1440px] px-10 pb-24 pt-10">
+    <div className="settings-page px-10 pb-24 pt-10">
       <h1 className="mb-10 font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Settings</h1>
       <div className="flex flex-wrap items-start gap-14">
         <nav className="sticky top-24 flex w-[200px] shrink-0 flex-col gap-0.5">
@@ -883,6 +885,8 @@ export const SettingsPage = () => {
               {keyMessage ? <p className="mt-3 text-sm text-text-2">{keyMessage}</p> : null}
             </section>
           ) : null}
+
+          {tab === 'downloader' ? <DownloaderSettings /> : null}
 
           {tab === 'server' ? (
             <section>

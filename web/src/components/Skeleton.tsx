@@ -76,7 +76,7 @@ export const LibrarySkeleton = ({ title }: { title: string }) => (
 export const HomeSkeleton = () => (
   <div aria-busy="true" aria-label="Loading">
     <section className="relative overflow-hidden" style={{ minHeight: 320, height: 'min(44vh, 420px)', background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
-      <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-9">
+      <div className="relative flex h-full flex-col justify-end px-10 pb-9">
         <Bone className="mb-4 h-3 w-32" />
         <Bone className="mb-4 h-16 w-[min(520px,70%)] rounded-lg" />
         <Bone className="mb-6 h-3 w-48" />
@@ -86,7 +86,7 @@ export const HomeSkeleton = () => (
         </div>
       </div>
     </section>
-    <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-6">
+    <main className="flex flex-col gap-12 px-10 pb-24 pt-6">
       {range(2).map((row) => (
         <div key={row}>
           <Bone className="mb-5 h-5 w-44" />
@@ -108,7 +108,7 @@ export const HomeSkeleton = () => (
 export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' }) => (
   <div aria-busy="true" aria-label="Loading">
     <section className="title-hero relative overflow-hidden" style={{ background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
-      <div className="relative mx-auto flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
+      <div className="relative flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <Bone className="relative flex w-full items-center justify-center rounded-[10px]" style={{ aspectRatio: '2 / 3' }}>
             <img src="/assets/medianinja-mark.png" alt="" className="h-auto w-[72px] opacity-[0.08] grayscale" />
@@ -145,7 +145,7 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
         </div>
       </div>
     </section>
-    <main className="mx-auto flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+    <main className="flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
       {kind === 'tv' ? (
         <section>
           <div className="mb-5 flex gap-1 border-b border-surface-2">
@@ -206,7 +206,7 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
 );
 
 export const AlbumDetailSkeleton = () => (
-  <main className="mx-auto max-w-[1440px] px-10 pb-24 pt-10" aria-busy="true" aria-label="Loading">
+  <main className="px-10 pb-24 pt-10" aria-busy="true" aria-label="Loading">
     <div className="flex flex-col gap-8 lg:flex-row">
       <Bone className="relative flex h-64 w-64 shrink-0 items-center justify-center rounded-md">
         <img src="/assets/medianinja-mark.png" alt="" className="h-auto w-14 opacity-[0.08] grayscale" />

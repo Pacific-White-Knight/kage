@@ -350,7 +350,7 @@ export const MusicPlayer = () => {
       {barClosed ? null : (
       <>
       <div className="mn-no-drag fixed inset-x-0 bottom-0 z-30 border-t border-surface-2 bg-[#0B0B0Df2] backdrop-blur-[16px]">
-        <div className="mx-auto grid h-[88px] max-w-[1440px] grid-cols-[minmax(0,1fr)_minmax(280px,680px)_minmax(0,1fr)] items-center gap-6 px-10">
+        <div className="grid h-[88px] grid-cols-[minmax(0,1fr)_minmax(280px,680px)_minmax(0,1fr)] items-center gap-6 px-10">
           <div className="flex min-w-0 items-center gap-3.5">
             {cover('h-[52px] w-[52px]')}
             <div className="flex min-w-0 flex-col gap-0.5">

@@ -197,7 +197,7 @@ export const HomePage = () => {
             className="absolute inset-0"
             style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dcc 32%,#0B0B0D00 65%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 40%)' }}
           />
-          <div className="relative mx-auto flex h-full max-w-[1440px] flex-col justify-end px-10 pb-9">
+          <div className="relative flex h-full flex-col justify-end px-10 pb-9">
             <div className="mb-3.5 font-mono text-xs uppercase tracking-[0.08em] text-accent">Continue watching</div>
             <h1 className="mb-3.5 font-display text-[clamp(44px,6vw,76px)] font-bold leading-[0.95] tracking-[-0.03em]">{hero.title}</h1>
             <div className="mb-1.5 text-base text-text-1">{heroSubtitle(hero)}</div>
@@ -228,7 +228,7 @@ export const HomePage = () => {
         </section>
       ) : null}
 
-      <main className="mx-auto flex max-w-[1440px] flex-col gap-12 px-10 pb-24 pt-6">
+      <main className="flex flex-col gap-12 px-10 pb-24 pt-6">
         {watching.length ? (
           <Row title="Continue watching" count={watching.length}>
             {watching.map((item) => (

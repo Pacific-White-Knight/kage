@@ -6,12 +6,14 @@ import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { dataDirEnsure } from './config/data-dir';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState,
-  ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, Session, Track,
-  TranscodeSession, User,
+  Album, Artist, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
+  MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series,
+  Session, Track, TrackLike, TranscodeSession, User,
 } from './entities';
+import { DownloadModule } from './download/download.module';
 import { LibraryModule } from './library/library.module';
 import { MetadataModule } from './metadata/metadata.module';
+import { MusicModule } from './music/music.module';
 import { PlaybackModule } from './playback/playback.module';
 import { ScanModule } from './scan/scan.module';
 import { TaskModule } from './tasks/task.module';
@@ -28,6 +30,8 @@ import { TaskModule } from './tasks/task.module';
             User, Session, LibraryRoot, Movie, Series, Season, Episode,
             Artist, Album, Track, MediaFile, PlaybackState, TranscodeSession,
             MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings,
+            TrackLike, MusicPlay, Playlist, PlaylistTrack,
+            DownloadPackage, DownloadPart, DownloadIntake,
           ],
           synchronize: true,
           enableWAL: true,
@@ -39,8 +43,10 @@ import { TaskModule } from './tasks/task.module';
     MetadataModule,
     ScanModule,
     LibraryModule,
+    MusicModule,
     PlaybackModule,
     TaskModule,
+    DownloadModule,
   ],
   controllers: [AppController],
 })

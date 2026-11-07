@@ -4,7 +4,7 @@ import { useMusic } from '../store/music';
 export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => {
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   return (
-    <main className={`mx-auto max-w-[1440px] px-10 pt-10 ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
+    <main className={`px-10 pt-10 ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
   );
 };
 

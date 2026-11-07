@@ -12,6 +12,7 @@ import { MoviesPage } from './pages/MoviesPage';
 import { MusicPage } from './pages/MusicPage';
 import { SearchPage } from './pages/SearchPage';
 import { SeriesDetailPage } from './pages/SeriesDetailPage';
+import { DownloadsPage } from './pages/DownloadsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { TvPage } from './pages/TvPage';
@@ -45,6 +46,7 @@ export const App = () => {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/play/:fileId" element={<VideoPlayerPage />} />
         {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}
+        {admin ? <Route path="/downloads" element={<DownloadsPage />} /> : null}
         {admin ? <Route path="/settings" element={<SettingsPage />} /> : null}
         {admin ? <Route path="/settings/accounts" element={<Navigate to="/settings#accounts" replace />} /> : null}
         <Route path="*" element={<Navigate to="/" replace />} />

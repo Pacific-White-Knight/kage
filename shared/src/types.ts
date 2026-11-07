@@ -213,6 +213,8 @@ export interface IAlbumCard {
   artistName: string;
   artistId?: string;
   coverUrl: string | null;
+  /** Dominant cover colour (#rrggbb), used to tint the app's Now Playing. */
+  coverColor?: string | null;
   trackCount?: number;
   albumKind?: AlbumKind;
   createdAt?: string;
@@ -228,6 +230,12 @@ export interface ITrack {
   discNumber: number | null;
   duration: number | null;
   artistName?: string;
+  artistId?: string;
+  albumId?: string;
+  genre?: string | null;
+  /** The track's own embedded art when it has one, else the album cover. */
+  coverUrl?: string | null;
+  coverColor?: string | null;
   files: IMediaFile[];
   playback: IPlayback;
 }
@@ -247,6 +255,112 @@ export interface IMusicAlbumsPage {
   total: number;
   offset: number;
   limit: number;
+}
+
+// ---- Music app (/api/music/*) ----
+
+/** A playable track with enough album/artist context to queue it from any list. */
+export interface IMusicTrack {
+  id: string;
+  title: string;
+  duration: number | null;
+  trackNumber: number | null;
+  discNumber: number | null;
+  genre: string | null;
+  albumId: string;
+  albumTitle: string;
+  artistId: string;
+  artistName: string;
+  coverUrl: string | null;
+  coverColor: string | null;
+}
+
+export interface IMusicArtist {
+  id: string;
+  name: string;
+  /** Most common genre across the artist's tracks. */
+  genre: string | null;
+  albumCount: number;
+  trackCount: number;
+}
+
+export interface IMusicPage<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+/** GET /api/music/artists/:id */
+export interface IMusicArtistDetail extends IMusicArtist {
+  albums: IAlbumCard[];
+  /** Most played by this user; falls back to opening tracks. */
+  popular: IMusicTrack[];
+}
+
+/** GET /api/music/search?q= (matches names, titles and genres) */
+export interface IMusicSearchResult {
+  artists: IMusicArtist[];
+  albums: IAlbumCard[];
+  tracks: IMusicTrack[];
+}
+
+export interface IMusicGenre {
+  name: string;
+  trackCount: number;
+}
+
+export type MusicStationKey = 'library' | 'deep-cuts' | 'rediscover' | 'sonic-journey';
+
+export interface IMusicStation {
+  key: MusicStationKey;
+  name: string;
+  sub: string;
+  /** False while there's nothing to play yet (or the feature isn't built yet). */
+  available: boolean;
+  unavailableReason?: string;
+}
+
+/** GET /api/music/home */
+export interface IMusicHome {
+  /** Albums by most recent listen (this user). */
+  recentlyPlayed: IAlbumCard[];
+  recentlyAdded: IAlbumCard[];
+  /** For the mixes row: most played artists, or the biggest ones before there's history. */
+  topArtists: IMusicArtist[];
+  stations: IMusicStation[];
+}
+
+/** GET /api/music/stations/:key */
+export interface IMusicStationTracks {
+  key: MusicStationKey;
+  name: string;
+  tracks: IMusicTrack[];
+}
+
+export type MusicPlaylistKind = 'liked' | 'user';
+
+export interface IMusicPlaylist {
+  /** 'liked' for the built-in Liked tracks playlist. */
+  id: string;
+  kind: MusicPlaylistKind;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  durationSeconds: number;
+}
+
+export interface IMusicPlaylistDetail extends IMusicPlaylist {
+  tracks: IMusicTrack[];
+}
+
+/** POST /api/music/plays: one listen, sent by the app's audio engine. */
+export interface IMusicPlayReport {
+  trackId: string;
+  /** ISO time the listen started. */
+  playedAt: string;
+  playedSeconds: number;
+  completed: boolean;
 }
 
 /** POST /api/auth/login with `client: 'app'` returns the session token for a Bearer header. */
@@ -342,4 +456,149 @@ export interface ITasksConfig {
   running: boolean;
   progress: IScanProgress;
   tasks: IScheduledTask[];
+}
+
+export type DownloadSource = 'paste' | 'clipboard';
+
+export type DownloadPackageStatus =
+  | 'checking'
+  | 'incomplete'
+  | 'collected'
+  | 'queued'
+  | 'downloading'
+  | 'extracting'
+  | 'extracted'
+  | 'needs_password'
+  | 'failed';
+
+export type DownloadPartAvailability = 'checking' | 'online' | 'offline' | 'unsupported' | 'unchecked';
+
+export type DownloadPartStatus = 'queued' | 'downloading' | 'done' | 'failed';
+
+export type DownloadIntakeStatus = 'pending' | 'review' | 'moving' | 'copied' | 'unmatched' | 'skipped' | 'failed';
+
+export type DownloadIntakeKind = 'movie' | 'episode' | 'music' | 'other';
+
+export interface IHostUrl {
+  url: string;
+  hostId: string | null;
+  fileId: string | null;
+}
+
+export interface IDownloadPart {
+  id: string;
+  packageId: string;
+  url: string;
+  hostId: string | null;
+  hostLabel: string;
+  hostFileId: string | null;
+  fileName: string | null;
+  size: number | null;
+  availability: DownloadPartAvailability;
+  availabilityError: string | null;
+  bytesDone: number;
+  bytesTotal: number;
+  status: DownloadPartStatus;
+  percent: number;
+}
+
+export interface IDownloadPackage {
+  id: string;
+  name: string;
+  source: DownloadSource;
+  status: DownloadPackageStatus;
+  destDir: string | null;
+  error: string | null;
+  extractPercent: number;
+  archivePasswordSet: boolean;
+  passwordTriedCount: number;
+  onlineCount: number;
+  offlineCount: number;
+  unsupportedCount: number;
+  checkingCount: number;
+  uncheckedCount: number;
+  parts: IDownloadPart[];
+  createdAt: string;
+}
+
+export interface IDownloadOverall {
+  bytesDone: number;
+  bytesTotal: number;
+  percent: number;
+  bytesPerSecond: number;
+  waitingChunks: number;
+  etaSeconds: number | null;
+  activePackages: number;
+  activeChunks: number;
+  packageLimit: number;
+  chunkLimit: number;
+}
+
+export interface IDownloadProgress {
+  overall: IDownloadOverall;
+  packages: IDownloadPackage[];
+  intake?: IDownloadIntake[];
+}
+
+export interface IDownloadHostInfo {
+  id: string;
+  label: string;
+}
+
+export interface IDownloadHostAccount {
+  hostId: string;
+  label: string;
+  username: string;
+  passwordMasked: string | null;
+  configured: boolean;
+}
+
+export interface IDownloadAccountTest {
+  ok: boolean;
+  message: string;
+  needsCode?: boolean;
+  premium?: boolean;
+  premiumUntil?: string | null;
+  trafficLeft?: number | null;
+}
+
+export interface IDownloadArchivePassword {
+  password: string;
+  lastUsedAt: string | null;
+  openCount: number;
+}
+
+export interface IDownloadSettings {
+  downloadDir: string;
+  defaultDownloadDir: string;
+  moviesDir: string;
+  tvDir: string;
+  musicDir: string;
+  packageLimit: number;
+  chunkLimit: number;
+  sevenZipPath: string;
+  sevenZipFound: boolean;
+  sevenZipVersion: string | null;
+  accounts: IDownloadHostAccount[];
+  archivePasswords: IDownloadArchivePassword[];
+  hosts: IDownloadHostInfo[];
+}
+
+export interface IDownloadIntake {
+  id: string;
+  sourcePath: string;
+  destPath: string | null;
+  proposedPath: string | null;
+  status: DownloadIntakeStatus;
+  kind: DownloadIntakeKind | null;
+  title: string | null;
+  error: string | null;
+  filePercent: number;
+  createdAt: string;
+}
+
+export interface IDownloadSnapshot {
+  packages: IDownloadPackage[];
+  progress: IDownloadProgress;
+  intake: IDownloadIntake[];
 }

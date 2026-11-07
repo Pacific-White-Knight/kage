@@ -7,9 +7,40 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
   <application>
+    <!-- Android Auto: this is a media app; the car browses PlaybackService's library. -->
+    <meta-data
+      android:name="com.google.android.gms.car.application"
+      android:resource="@xml/automotive_app_desc" />
+
+    <!--
+      Album covers for System UI and Android Auto, which load artwork themselves and can't send
+      the server's Bearer token. Read-only, /api/images/ paths only.
+    -->
+    <provider
+      android:name="expo.modules.audioengine.ArtworkProvider"
+      android:authorities="${applicationId}.artwork"
+      android:exported="true" />
+
+    <!--
+      Voice: "play X on KageAmp" from Google Assistant / Gemini (phone and Android Auto). Android
+      Auto only passes voice requests to media apps that declare this intent filter.
+    -->
+    <activity
+      android:name="expo.modules.audioengine.VoiceSearchActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
     <!--
       One long-lived Media3 session for the phone UI, notification, lock screen, Bluetooth and
-      (from phase 1) Android Auto. MediaBrowserService keeps legacy controllers (older Auto,
+      Android Auto. MediaBrowserService keeps legacy controllers (older Auto,
       some head units) working.
     -->
     <service

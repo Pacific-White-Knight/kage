@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Tray, nativeImage } from 'electron';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -139,6 +139,7 @@ app.whenReady().then(async () => {
 
   await serverStartIfNeeded();
   createWindow();
+  clipboardWatch();
 
   tray = new Tray(nativeImage.createFromPath(iconPng));
   tray.setToolTip('Media Ninja');
@@ -155,6 +156,25 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+const HOST_FILE = /https?:\/\/(?:www\.)?(?:rapidgator\.net|rg\.to)\/file\/[a-zA-Z0-9]+/gi;
+
+const hostUrlsFromClipboard = (text: string): string[] => {
+  const found = [...text.matchAll(HOST_FILE)].map((match) => match[0].replace(/[.,;:!?)]+$/, ''));
+  return [...new Set(found)];
+};
+
+const clipboardWatch = () => {
+  let lastText = '';
+  setInterval(() => {
+    const text = clipboard.readText();
+    if (text === lastText) return;
+    lastText = text;
+    const urls = hostUrlsFromClipboard(text);
+    if (!urls.length || !mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('clipboard-urls', urls);
+  }, 1000);
+};
 
 app.on('before-quit', () => {
   if (serverChild) {

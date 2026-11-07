@@ -1,177 +1,203 @@
-import { Ionicons } from '@expo/vector-icons';
-import { IAlbumCard, MusicAlbumSort } from '@media-ninja/shared';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, useWindowDimensions, View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { IMusicStation } from '@media-ninja/shared';
+import { useQuery } from '@tanstack/react-query';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Artwork } from '@/components/Artwork';
-import { usePlayer } from '@/lib/player';
+import { OfflineBanner } from '@/components/chrome';
+import { Icon } from '@/components/Icon';
+import { AlbumTile } from '@/components/rows';
+import { Shelf } from '@/components/Shelf';
+import { Art, Chip, Eq, IconButton, ToneBox } from '@/components/ui';
+import { keys } from '@/lib/library';
+import { useNav } from '@/lib/nav';
+import { trackItem, usePlayer } from '@/lib/player';
 import { useApi } from '@/lib/session';
-import { colors, MINI_PLAYER_HEIGHT, space } from '@/theme';
+import { hueFor } from '@/lib/tone';
+import { SOON, useUi } from '@/lib/ui';
+import { CHROME_BOTTOM, colors, fonts } from '@/theme';
 
-const PAGE_SIZE = 60;
+const MOODS = ['Chill', 'Focus', 'Energetic', 'Late night', 'Melancholy', 'Feel-good'];
 
-const SORTS: { id: MusicAlbumSort; label: string }[] = [
-  { id: 'added', label: 'Recently added' },
-  { id: 'title', label: 'A–Z' },
-  { id: 'artist', label: 'Artist' },
-  { id: 'year', label: 'Year' },
-];
+const STATION_HUES: Record<string, number> = { library: 75, 'deep-cuts': 285, rediscover: 160, 'sonic-journey': 205 };
 
-/** The album library: server-paged grid with search and sort. */
-export default function AlbumsScreen() {
+const greeting = () => {
+  const hour = new Date().getHours();
+  if (hour < 5) return 'Good night';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+};
+
+export default function HomeScreen() {
   const api = useApi();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const nav = useNav();
   const player = usePlayer();
-  const { width } = useWindowDimensions();
-  const [sort, setSort] = useState<MusicAlbumSort>('added');
-  const [text, setText] = useState('');
-  const [q, setQ] = useState('');
+  const { flash, openSheet } = useUi();
+  const home = useQuery({ queryKey: keys.home, queryFn: () => api.musicHome() });
 
-  useEffect(() => {
-    const timer = setTimeout(() => setQ(text.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [text]);
+  const playStation = async (station: IMusicStation) => {
+    if (!station.available) {
+      flash(station.unavailableReason || 'Not available yet');
+      return;
+    }
+    try {
+      const result = await api.station(station.key);
+      if (!result.tracks.length) {
+        flash('Nothing to play yet');
+        return;
+      }
+      await player.playTracks(result.tracks.map(trackItem), 0, { kind: 'Station', name: result.name, nav: null });
+      flash(`Starting ${result.name}`);
+    } catch {
+      flash('Couldn’t reach your server');
+    }
+  };
 
-  const columns = width >= 900 ? 5 : width >= 600 ? 3 : 2;
-  const tile = (width - space.page * 2 - space.gap * (columns - 1)) / columns;
-
-  const query = useInfiniteQuery({
-    queryKey: ['albums', api.baseUrl, sort, q],
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.albums({ offset: pageParam, limit: PAGE_SIZE, sort, q }),
-    getNextPageParam: (last) => (last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined),
-  });
-
-  const albums = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const total = query.data?.pages[0]?.total ?? 0;
-  const bottomPad = insets.bottom + (player.track ? MINI_PLAYER_HEIGHT : 0) + 24;
-
-  const header = (
-    <View style={{ paddingTop: insets.top + 12, gap: 14, marginBottom: 14 }}>
-      <View style={styles.titleRow}>
-        <Text style={styles.title}>Music</Text>
-        <Pressable onPress={() => router.push('/settings')} hitSlop={10} accessibilityLabel="Settings">
-          <Ionicons name="settings-outline" size={22} color={colors.text2} />
-        </Pressable>
-      </View>
-      <View style={styles.search}>
-        <Ionicons name="search" size={18} color={colors.text3} />
-        <TextInput
-          style={styles.searchInput}
-          value={text}
-          onChangeText={setText}
-          placeholder="Search albums and artists"
-          placeholderTextColor={colors.text3}
-          autoCorrect={false}
-          returnKeyType="search"
-          clearButtonMode="while-editing"
-        />
-        {text ? (
-          <Pressable onPress={() => setText('')} hitSlop={10} accessibilityLabel="Clear search">
-            <Ionicons name="close-circle" size={18} color={colors.text3} />
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={styles.chips}>
-        {SORTS.map((option) => (
-          <Pressable
-            key={option.id}
-            onPress={() => setSort(option.id)}
-            style={[styles.chip, sort === option.id && styles.chipActive]}
-          >
-            <Text style={[styles.chipText, sort === option.id && styles.chipTextActive]}>{option.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      {query.isSuccess ? (
-        <Text style={styles.count}>{total.toLocaleString()} {total === 1 ? 'album' : 'albums'}{q ? ` matching "${q}"` : ''}</Text>
-      ) : null}
-    </View>
-  );
+  const data = home.data;
+  const jump = data?.recentlyPlayed ?? [];
 
   return (
-    <FlatList
-      key={columns}
-      style={styles.screen}
-      data={albums}
-      numColumns={columns}
-      keyExtractor={(album) => album.id}
-      columnWrapperStyle={{ gap: space.gap }}
-      contentContainerStyle={{ paddingHorizontal: space.page, paddingBottom: bottomPad, gap: 20 }}
-      ListHeaderComponent={header}
-      renderItem={({ item }) => (
-        <AlbumTile album={item} size={tile} onPress={() => router.push({ pathname: '/album/[id]', params: { id: item.id } })} />
-      )}
-      onEndReachedThreshold={1.5}
-      onEndReached={() => { if (query.hasNextPage && !query.isFetchingNextPage) void query.fetchNextPage(); }}
-      refreshControl={(
-        <RefreshControl
-          refreshing={query.isRefetching && !query.isFetchingNextPage}
-          onRefresh={() => void query.refetch()}
-          tintColor={colors.accent}
-          colors={[colors.accent]}
-          progressBackgroundColor={colors.surface2}
-        />
-      )}
-      ListEmptyComponent={query.isPending ? (
-        <ActivityIndicator color={colors.accent} style={{ marginTop: 40 }} />
-      ) : query.isError ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyText}>{query.error instanceof Error ? query.error.message : 'Could not load albums'}</Text>
-          <Pressable onPress={() => void query.refetch()} style={styles.retry}><Text style={styles.retryText}>Try again</Text></Pressable>
+    <SafeAreaView style={styles.screen} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: CHROME_BOTTOM + 16 }}
+        refreshControl={<RefreshControl refreshing={home.isRefetching} onRefresh={() => void home.refetch()} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.surface2} />}
+      >
+        <OfflineBanner />
+        <View style={styles.header}>
+          <Text style={styles.h1}>{greeting()}</Text>
+          <IconButton onPress={() => openSheet({ kind: 'settings' })} label="Playback settings">
+            <Icon name="sliders" size={20} color={colors.text2} />
+          </IconButton>
         </View>
-      ) : (
-        <Text style={styles.emptyText}>{q ? 'No albums match that search.' : 'No music in the library yet.'}</Text>
-      )}
-      ListFooterComponent={query.isFetchingNextPage ? <ActivityIndicator color={colors.accent} style={{ marginTop: 8 }} /> : undefined}
-      removeClippedSubviews
-      windowSize={7}
-    />
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moods}>
+          {MOODS.map((mood) => <Chip key={mood} label={mood} active={false} onPress={() => flash(SOON.moods)} />)}
+        </ScrollView>
+
+        {!data && home.isLoading ? <ActivityIndicator color={colors.accent} style={{ marginTop: 48 }} /> : null}
+        {!data && home.error ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{home.error.message}</Text>
+            <Pressable onPress={() => void home.refetch()} hitSlop={8}><Text style={styles.link}>Try again</Text></Pressable>
+          </View>
+        ) : null}
+
+        {jump.length ? (
+          <View style={styles.jumpGrid}>
+            {jump.slice(0, 6).map((album) => {
+              const playing = player.source?.nav?.type === 'album' && player.source.nav.id === album.id;
+              return (
+                <Pressable key={album.id} onPress={() => nav.openAlbum(album.id)} style={({ pressed }) => [styles.jump, pressed && { backgroundColor: colors.surface3 }]}>
+                  <Art url={album.coverUrl} size={56} radius={0} title={album.title} seed={album.id}>
+                    {playing ? <View style={styles.eqCenter}><Eq size={14} playing={player.isPlaying} /></View> : null}
+                  </Art>
+                  <Text style={styles.jumpTitle} numberOfLines={2}>{album.title}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {data ? (
+          <>
+            <Shelf title="Stations" right={<Text style={styles.aside}>Built from your library</Text>}>
+              {data.stations.map((station) => {
+                const active = player.source?.kind === 'Station' && player.source.name === station.name;
+                return (
+                  <Pressable key={station.key} onPress={() => void playStation(station)}>
+                    <ToneBox
+                      hue={STATION_HUES[station.key] ?? hueFor(station.key)}
+                      l={0.4}
+                      c={0.1}
+                      style={[styles.station, active && styles.stationActive, !station.available && { opacity: 0.45 }]}
+                    >
+                      <View style={styles.stationTop}>
+                        <View style={styles.stationIcon}><Icon name="radio" size={18} /></View>
+                        {active ? (
+                          <View style={styles.onAir}><Eq size={9} playing={player.isPlaying} /><Text style={styles.onAirText}>ON AIR</Text></View>
+                        ) : null}
+                      </View>
+                      <View style={{ gap: 4 }}>
+                        <Text style={styles.stationName}>{station.name}</Text>
+                        <Text style={styles.stationSub}>{station.available ? station.sub : station.unavailableReason?.includes('soon') ? 'Coming soon' : station.sub}</Text>
+                      </View>
+                    </ToneBox>
+                  </Pressable>
+                );
+              })}
+            </Shelf>
+
+            {data.topArtists.length ? (
+              <Shelf title="Your mixes">
+                {data.topArtists.map((artist) => (
+                  <Pressable key={artist.id} onPress={() => flash(SOON.mixes)} style={{ width: 140 }}>
+                    <ToneBox hue={hueFor(artist.id)} l={0.4} c={0.1} style={styles.mix}>
+                      <Text style={styles.mixKicker}>MIX</Text>
+                      <Text style={styles.mixName} numberOfLines={3}>{artist.name}</Text>
+                    </ToneBox>
+                    <Text style={styles.tileTitle} numberOfLines={1}>{artist.name} mix</Text>
+                    <Text style={styles.tileSub}>Coming soon</Text>
+                  </Pressable>
+                ))}
+              </Shelf>
+            ) : null}
+
+            <Shelf
+              title="Recently added"
+              right={<Pressable onPress={() => nav.goTab('library')} hitSlop={8}><Text style={styles.link}>See all</Text></Pressable>}
+            >
+              {data.recentlyAdded.slice(0, 8).map((album) => (
+                <AlbumTile key={album.id} album={album} width={140} onPress={() => nav.openAlbum(album.id)} />
+              ))}
+            </Shelf>
+          </>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
-const AlbumTile = ({ album, size, onPress }: { album: IAlbumCard; size: number; onPress: () => void }) => (
-  <Pressable onPress={onPress} style={({ pressed }) => [{ width: size }, pressed && { opacity: 0.75 }]}>
-    <Artwork url={album.coverUrl} size={size} title={album.title} />
-    <Text style={styles.albumTitle} numberOfLines={1}>{album.title}</Text>
-    <Text style={styles.albumArtist} numberOfLines={1}>
-      {[album.artistName, album.year].filter(Boolean).join(' · ')}
-    </Text>
-  </Pressable>
-);
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: colors.text1, fontSize: 32, fontWeight: '700', letterSpacing: -0.6 },
-  search: {
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: colors.surface1,
-    borderWidth: 1,
-    borderColor: colors.line,
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, height: 48, marginTop: 6 },
+  h1: { flex: 1, fontFamily: fonts.display, fontSize: 32, letterSpacing: -0.64, color: colors.text1 },
+  moods: { gap: 8, paddingHorizontal: 20, marginTop: 24 },
+  jumpGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20, marginTop: 24 },
+  jump: {
+    width: '48.6%',
+    height: 56,
+    borderRadius: 8,
+    backgroundColor: colors.surface2,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    gap: 8,
+    gap: 10,
+    overflow: 'hidden',
   },
-  searchInput: { flex: 1, color: colors.text1, fontSize: 15, paddingVertical: 0 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.surface1 },
-  chipActive: { backgroundColor: colors.surface3 },
-  chipText: { color: colors.text2, fontSize: 13 },
-  chipTextActive: { color: colors.text1, fontWeight: '600' },
-  count: { color: colors.text3, fontSize: 12 },
-  albumTitle: { color: colors.text1, fontSize: 14, fontWeight: '600', marginTop: 8 },
-  albumArtist: { color: colors.text2, fontSize: 12, marginTop: 2 },
-  empty: { alignItems: 'center', gap: 12, marginTop: 40 },
-  emptyText: { color: colors.text2, fontSize: 14, textAlign: 'center', marginTop: 24 },
-  retry: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: colors.surface2 },
-  retryText: { color: colors.text1, fontWeight: '600' },
+  jumpTitle: { flex: 1, fontFamily: fonts.uiSemi, fontSize: 13, lineHeight: 16, color: colors.text1, paddingRight: 8 },
+  eqCenter: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0B0D66' },
+  aside: { fontFamily: fonts.ui, fontSize: 13, color: colors.text3 },
+  station: {
+    width: 156,
+    height: 188,
+    borderRadius: 12,
+    padding: 14,
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: colors.outline,
+  },
+  stationActive: { borderWidth: 2, borderColor: colors.accent },
+  stationTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  stationIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#0B0B0D80', alignItems: 'center', justifyContent: 'center' },
+  onAir: { height: 22, paddingHorizontal: 7, borderRadius: 4, backgroundColor: '#0B0B0Dcc', flexDirection: 'row', alignItems: 'center', gap: 5 },
+  onAirText: { fontFamily: fonts.mono, fontSize: 9, letterSpacing: 0.5, color: colors.accent },
+  stationName: { fontFamily: fonts.display, fontSize: 20, lineHeight: 21, color: colors.white },
+  stationSub: { fontFamily: fonts.ui, fontSize: 12, lineHeight: 16, color: '#FFFFFFcc' },
+  mix: { width: 140, height: 140, borderRadius: 8, padding: 12, justifyContent: 'space-between', borderWidth: 1, borderColor: colors.outline },
+  mixKicker: { fontFamily: fonts.mono, fontSize: 10, letterSpacing: 1.2, color: '#FFFFFFcc' },
+  mixName: { fontFamily: fonts.display, fontSize: 17, lineHeight: 18, color: colors.white },
+  tileTitle: { fontFamily: fonts.uiMedium, fontSize: 14, color: colors.text1, marginTop: 8 },
+  tileSub: { fontFamily: fonts.ui, fontSize: 12, lineHeight: 16, color: colors.text3, marginTop: 2 },
+  link: { fontFamily: fonts.ui, fontSize: 13, color: colors.accent },
+  errorBox: { alignItems: 'center', gap: 10, marginTop: 48, paddingHorizontal: 32 },
+  errorText: { fontFamily: fonts.ui, fontSize: 15, color: colors.text2, textAlign: 'center' },
 });
