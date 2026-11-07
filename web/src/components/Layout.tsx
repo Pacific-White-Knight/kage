@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useMusic } from '../store/music';
+import { AudioSessionButton } from './AudioSessionButton';
 import { GlobalSearch } from './GlobalSearch';
 import { MusicPlayer } from './MusicPlayer';
 import { ScanStatus } from './ScanStatus';
@@ -22,6 +23,7 @@ export const Layout = () => {
   const location = useLocation();
   const desktop = Boolean(window.mediaNinja);
   const playing = location.pathname.startsWith('/play/');
+  const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const ownsSlash = location.pathname === '/movies' || location.pathname === '/tv' || location.pathname === '/music' || location.pathname === '/search';
   const [hist, setHist] = useState({ keys: [location.key], index: 0 });
   const canBack = hist.index > 0;
@@ -45,7 +47,7 @@ export const Layout = () => {
   }, [location.key]);
 
   const chrome = desktop ? (
-    <div className="min-h-screen bg-bg pb-32">
+    <div className={`min-h-screen bg-bg ${barOn ? 'pb-32' : 'pb-16'}`}>
       <header className="mn-drag sticky top-0 z-40 select-none border-b border-surface-2 bg-bg">
         <div className="grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-4 pl-4">
           <div className="flex min-w-0 items-center gap-3.5">
@@ -81,6 +83,7 @@ export const Layout = () => {
           </nav>
           <div className="flex min-w-0 items-center justify-end gap-2">
             <GlobalSearch compact slashShortcut={!ownsSlash} />
+            <AudioSessionButton />
             <ScanStatus />
             <UserMenu />
             <WindowControls />
@@ -94,7 +97,7 @@ export const Layout = () => {
       <MusicPlayer />
     </div>
   ) : (
-    <div className="min-h-screen bg-bg pb-32">
+    <div className={`min-h-screen bg-bg ${barOn ? 'pb-32' : 'pb-16'}`}>
       <header className="sticky top-0 z-40 border-b border-surface-2 bg-[#0B0B0Dee] backdrop-blur-[12px]">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-8 px-10">
           <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
@@ -108,6 +111,7 @@ export const Layout = () => {
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
             <GlobalSearch slashShortcut={!ownsSlash} />
+            <AudioSessionButton />
             <ScanStatus />
             <UserMenu />
           </div>

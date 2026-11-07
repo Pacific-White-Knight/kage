@@ -44,7 +44,7 @@ export const MusicPage = () => {
   const [type, setType] = useState<TypeKey>('all');
   const searchRef = useRef<HTMLInputElement>(null);
   const playAlbum = useMusic((s) => s.playAlbum);
-  const currentAlbumId = useMusic((s) => s.queue[s.index]?.album.id);
+  const currentAlbumId = useMusic((s) => s.ended ? undefined : s.queue[s.index]?.album.id);
   const closeSort = useCallback(() => setSortOpen(false), []);
 
   useEffect(() => {

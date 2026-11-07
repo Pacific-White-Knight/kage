@@ -33,7 +33,7 @@ export const AlbumDetailPage = () => {
   const queueAppend = useMusic((s) => s.queueAppend);
   const flash = useMusic((s) => s.flash);
   const toggleLike = useMusic((s) => s.toggleLike);
-  const current = useMusic((s) => s.queue[s.index] || null);
+  const current = useMusic((s) => s.ended ? null : s.queue[s.index] || null);
   const playing = useMusic((s) => s.playing);
   const liked = useMusic((s) => s.liked);
   const idRef = useRef(id);

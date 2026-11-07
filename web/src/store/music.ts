@@ -20,6 +20,8 @@ interface IMusicState {
   muted: boolean;
   expanded: boolean;
   queueOpen: boolean;
+  barClosed: boolean;
+  ended: boolean;
   liked: Record<string, boolean>;
   position: number;
   duration: number;
@@ -40,6 +42,9 @@ interface IMusicState {
   setMuted: (muted: boolean) => void;
   setExpanded: (expanded: boolean) => void;
   setQueueOpen: (open: boolean) => void;
+  hideBar: () => void;
+  toggleBar: () => void;
+  endSession: () => void;
   toggleLike: (trackId: string) => void;
   setProgress: (position: number, duration: number) => void;
   seek: (position: number) => void;
@@ -105,6 +110,8 @@ export const useMusic = create<IMusicState>((set, get) => ({
   muted: false,
   expanded: false,
   queueOpen: false,
+  barClosed: false,
+  ended: false,
   liked: likedLoad(),
   position: 0,
   duration: 0,
@@ -120,12 +127,14 @@ export const useMusic = create<IMusicState>((set, get) => ({
       shuffle,
       position: 0,
       seekTo: 0,
+      barClosed: false,
+      ended: false,
     });
   },
   playQueueAt: (index) => {
     const { queue } = get();
     if (index < 0 || index >= queue.length) return;
-    set({ index, playing: true, position: 0, seekTo: 0 });
+    set({ index, playing: true, position: 0, seekTo: 0, barClosed: false, ended: false });
   },
   queueNext: (items) => {
     if (!items.length) return;
@@ -184,6 +193,20 @@ export const useMusic = create<IMusicState>((set, get) => ({
   setMuted: (muted) => set({ muted }),
   setExpanded: (expanded) => set({ expanded, queueOpen: expanded ? false : get().queueOpen }),
   setQueueOpen: (queueOpen) => set({ queueOpen, expanded: queueOpen ? false : get().expanded }),
+  hideBar: () => set({ barClosed: true, queueOpen: false, expanded: false }),
+  toggleBar: () => {
+    const { barClosed } = get();
+    set({ barClosed: !barClosed, queueOpen: false, expanded: false });
+  },
+  endSession: () => set({
+    ended: true,
+    playing: false,
+    barClosed: true,
+    queueOpen: false,
+    expanded: false,
+    position: 0,
+    seekTo: 0,
+  }),
   toggleLike: (trackId) => {
     const liked = { ...get().liked, [trackId]: !get().liked[trackId] };
     localStorage.setItem(likedKey, JSON.stringify(liked));

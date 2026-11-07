@@ -1,4 +1,4 @@
-import { MouseEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { MouseEvent, PointerEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { putJson } from '../api';
 import { posterTone, timeLabel } from '../lib/format';
@@ -53,7 +53,6 @@ const IconBtn = ({
 export const MusicPlayer = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const navigate = useNavigate();
-  const desktop = Boolean(window.mediaNinja);
   const queue = useMusic((s) => s.queue);
   const index = useMusic((s) => s.index);
   const playing = useMusic((s) => s.playing);
@@ -62,8 +61,9 @@ export const MusicPlayer = () => {
   const repeat = useMusic((s) => s.repeat);
   const volume = useMusic((s) => s.volume);
   const muted = useMusic((s) => s.muted);
-  const expanded = useMusic((s) => s.expanded);
   const queueOpen = useMusic((s) => s.queueOpen);
+  const barClosed = useMusic((s) => s.barClosed);
+  const ended = useMusic((s) => s.ended);
   const liked = useMusic((s) => s.liked);
   const position = useMusic((s) => s.position);
   const duration = useMusic((s) => s.duration);
@@ -77,7 +77,6 @@ export const MusicPlayer = () => {
   const cycleRepeat = useMusic((s) => s.cycleRepeat);
   const setVolume = useMusic((s) => s.setVolume);
   const setMuted = useMusic((s) => s.setMuted);
-  const setExpanded = useMusic((s) => s.setExpanded);
   const setQueueOpen = useMusic((s) => s.setQueueOpen);
   const toggleLike = useMusic((s) => s.toggleLike);
   const setProgress = useMusic((s) => s.setProgress);
@@ -85,11 +84,16 @@ export const MusicPlayer = () => {
   const consumeSeek = useMusic((s) => s.consumeSeek);
   const playQueueAt = useMusic((s) => s.playQueueAt);
   const clearUpNext = useMusic((s) => s.clearUpNext);
+  const hideBar = useMusic((s) => s.hideBar);
+  const endSession = useMusic((s) => s.endSession);
   const flash = useMusic((s) => s.flash);
   const current = queue[index];
   const [qualOpen, setQualOpen] = useState(false);
   const [volOpen, setVolOpen] = useState(false);
   const volT = useRef(0);
+  const volBarRef = useRef<HTMLDivElement | null>(null);
+  const volWrapRef = useRef<HTMLDivElement | null>(null);
+  const volDrag = useRef(false);
   const upNext = queue.slice(index + 1);
   const heart = Boolean(current && liked[current.track.id]);
   const codec = (current?.track.files?.[0]?.audioCodecs?.[0] || '').toUpperCase();
@@ -147,20 +151,19 @@ export const MusicPlayer = () => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (event.key === 'Escape') {
-        setExpanded(false);
         setQueueOpen(false);
         setQualOpen(false);
       }
-      if (event.key === ' ' && current) {
+      if (event.key === ' ' && current && !ended) {
         event.preventDefault();
         setPlaying(!playing);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [current, playing, setExpanded, setPlaying, setQueueOpen]);
+  }, [current, ended, playing, setPlaying, setQueueOpen]);
 
-  if (!current) return null;
+  if (!current || ended) return null;
 
   const lengthOf = (el: HTMLAudioElement | null) => {
     if (el && Number.isFinite(el.duration) && el.duration > 0) return el.duration;
@@ -170,7 +173,6 @@ export const MusicPlayer = () => {
   const length = lengthOf(audioRef.current);
   const pct = length > 0 ? Math.min(1, position / length) : 0;
   const openAlbum = () => {
-    setExpanded(false);
     navigate(`/music/albums/${current.album.id}`);
   };
   const applySeek = (nextPos: number) => {
@@ -207,20 +209,20 @@ export const MusicPlayer = () => {
       </div>
     </button>
   );
-  const volAt = (event: MouseEvent<HTMLDivElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
+  const volAt = (event: PointerEvent<HTMLDivElement>) => {
+    const box = (volBarRef.current || event.currentTarget).getBoundingClientRect();
     setVolume(Math.max(0, Math.min(1, (box.bottom - event.clientY) / box.height)));
     setMuted(false);
   };
   const volOn = muted ? 0 : volume;
   const qual = QUAL.find((row) => row.id === quality) || QUAL[0];
-  const cover = (size: string, onClick?: () => void) => (
+  const cover = (size: string) => (
     <button
       type="button"
-      title={onClick ? 'Now playing' : 'Go to album'}
+      title="Go to album"
       className={`${size} shrink-0 overflow-hidden rounded-md`}
       style={{ background: current.album.coverUrl ? '#141417' : posterTone(current.album.title) }}
-      onClick={onClick || openAlbum}
+      onClick={openAlbum}
     >
       {current.album.coverUrl ? <img src={current.album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : null}
     </button>
@@ -271,9 +273,12 @@ export const MusicPlayer = () => {
       <div className="flex items-baseline gap-2.5 border-b border-line px-[18px] pb-3 pt-4">
         <span className="font-display text-lg font-medium">Queue</span>
         <span className="font-mono text-xs text-text-3">{upNext.length} {upNext.length === 1 ? 'track' : 'tracks'}</span>
-        {upNext.length ? (
-          <button type="button" className="ml-auto text-[13px] text-accent" onClick={clearUpNext}>Clear</button>
-        ) : null}
+        <span className="ml-auto flex gap-3.5">
+          {upNext.length ? (
+            <button type="button" className="text-[13px] text-accent" onClick={clearUpNext}>Clear</button>
+          ) : null}
+          <button type="button" className="text-[13px] text-text-2 hover:text-[#FF6369]" onClick={endSession}>Stop</button>
+        </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         <div className="px-2.5 py-1.5 font-mono text-[11px] tracking-[0.08em] text-text-3">NOW PLAYING</div>
@@ -342,19 +347,18 @@ export const MusicPlayer = () => {
         }}
       />
 
+      {barClosed ? null : (
+      <>
       <div className="mn-no-drag fixed inset-x-0 bottom-0 z-30 border-t border-surface-2 bg-[#0B0B0Df2] backdrop-blur-[16px]">
         <div className="mx-auto grid h-[88px] max-w-[1440px] grid-cols-[minmax(0,1fr)_minmax(280px,680px)_minmax(0,1fr)] items-center gap-6 px-10">
           <div className="flex min-w-0 items-center gap-3.5">
-            {cover('h-[52px] w-[52px]', () => setExpanded(true))}
+            {cover('h-[52px] w-[52px]')}
             <div className="flex min-w-0 flex-col gap-0.5">
               <button type="button" className="truncate text-left text-[15px] font-semibold text-text-1" onClick={openAlbum}>{current.track.title}</button>
               <button type="button" className="truncate text-left text-[13px] text-text-2 hover:text-text-1" onClick={openAlbum}>
                 {current.track.artistName || current.album.artistName} · {current.album.title}
               </button>
             </div>
-            <IconBtn title={heart ? 'Remove from liked' : 'Like'} on={heart} onClick={() => toggleLike(current.track.id)}>
-              <Heart on={heart} />
-            </IconBtn>
           </div>
 
           <div className="flex min-w-0 flex-col items-stretch gap-0.5">
@@ -367,6 +371,9 @@ export const MusicPlayer = () => {
           </div>
 
           <div className="relative flex items-center justify-end gap-1">
+            <IconBtn title={heart ? 'Remove from liked' : 'Like'} on={heart} onClick={() => toggleLike(current.track.id)}>
+              <Heart on={heart} />
+            </IconBtn>
             <div className="relative">
               <IconBtn
                 title={`Stream quality · ${qual.chip}${codec && quality === 'original' ? ` · ${codec}` : ''}`}
@@ -411,15 +418,42 @@ export const MusicPlayer = () => {
               </svg>
             </IconBtn>
             <div
+              ref={volWrapRef}
               className="relative shrink-0"
               onMouseEnter={() => { window.clearTimeout(volT.current); setVolOpen(true); }}
-              onMouseLeave={() => { volT.current = window.setTimeout(() => setVolOpen(false), 250); }}
+              onMouseLeave={() => {
+                if (volDrag.current) return;
+                volT.current = window.setTimeout(() => setVolOpen(false), 250);
+              }}
             >
               {volOpen ? (
                 <div className="absolute bottom-10 left-1/2 z-[22] -translate-x-1/2 pb-[18px] pt-3.5">
                   <div className="flex w-11 flex-col items-center gap-2.5 rounded-[22px] border border-line bg-surface-2 py-3.5 shadow-[0_16px_40px_#00000099]">
                     <span className="font-mono text-[10px] text-text-2">{Math.round(volOn * 100)}</span>
-                    <div className="flex h-28 w-6 cursor-pointer justify-center" onClick={volAt}>
+                    <div
+                      ref={volBarRef}
+                      className="flex h-28 w-6 cursor-pointer justify-center select-none"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        volDrag.current = true;
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        volAt(event);
+                      }}
+                      onPointerMove={(event) => {
+                        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                        volAt(event);
+                      }}
+                      onPointerUp={(event) => {
+                        volDrag.current = false;
+                        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                          event.currentTarget.releasePointerCapture(event.pointerId);
+                        }
+                        const node = document.elementFromPoint(event.clientX, event.clientY);
+                        if (!node || !volWrapRef.current?.contains(node)) {
+                          volT.current = window.setTimeout(() => setVolOpen(false), 250);
+                        }
+                      }}
+                    >
                       <div className="relative h-full w-1 rounded-sm bg-white/20">
                         <div className="absolute inset-x-0 bottom-0 rounded-sm bg-text-1" style={{ height: `${volOn * 100}%` }} />
                         <div className="absolute left-1/2 h-3 w-3 -translate-x-1/2 rounded-full bg-text-1" style={{ bottom: `${volOn * 100}%`, marginBottom: -6 }} />
@@ -435,16 +469,22 @@ export const MusicPlayer = () => {
                 </svg>
               </IconBtn>
             </div>
-            <IconBtn title="Now playing" active={expanded} onClick={() => setExpanded(true)}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+            <div className="mx-1 h-5 w-px shrink-0 bg-line" />
+            <button
+              type="button"
+              title="Hide player"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-2 hover:text-text-1"
+              onClick={() => { setQualOpen(false); setVolOpen(false); hideBar(); }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
+                <path d="M6 6l12 12M18 6L6 18" />
               </svg>
-            </IconBtn>
+            </button>
           </div>
         </div>
       </div>
 
-      {queueOpen && !expanded ? (
+      {queueOpen ? (
         <>
           <button type="button" className="fixed inset-0 z-[18]" aria-label="Close queue" onClick={() => setQueueOpen(false)} />
           <aside className="fixed bottom-[100px] right-6 z-[19] flex max-h-[min(560px,calc(100vh-180px))] w-[380px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-xl border border-line bg-[#141417f7] shadow-[0_24px_60px_#000000b3] backdrop-blur-[16px]">
@@ -453,45 +493,8 @@ export const MusicPlayer = () => {
         </>
       ) : null}
 
-      {expanded ? (
-        <div className={`fixed inset-x-0 bottom-0 z-[35] bg-bg ${desktop ? 'top-12' : 'top-16'}`}>
-          <button type="button" className="absolute left-10 top-6 text-sm text-text-2 hover:text-text-1" onClick={() => setExpanded(false)}>
-            Close
-          </button>
-          <div className="mx-auto flex h-full max-w-[1440px] gap-16 overflow-auto px-10 pb-8 pt-16">
-            <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-8">
-              <div
-                className="aspect-square w-full max-w-[480px] overflow-hidden rounded-xl shadow-[0_30px_70px_#000000b3]"
-                style={{ background: current.album.coverUrl ? '#141417' : posterTone(current.album.title) }}
-              >
-                {current.album.coverUrl ? <img src={current.album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : null}
-              </div>
-              <div className="flex w-full max-w-[480px] items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-display text-[28px] font-bold leading-none">{current.track.title}</div>
-                  <button type="button" className="mt-2 truncate text-[15px] text-text-2 hover:text-text-1" onClick={openAlbum}>
-                    {current.track.artistName || current.album.artistName}
-                  </button>
-                </div>
-                <IconBtn title={heart ? 'Remove from liked' : 'Like'} on={heart} onClick={() => toggleLike(current.track.id)}>
-                  <Heart on={heart} size={20} />
-                </IconBtn>
-              </div>
-              <div className="w-full max-w-[480px]">
-                {transport}
-                <div className="mt-3 flex items-center gap-2.5 font-mono text-[11px] text-text-3">
-                  <span className="w-[34px] text-right">{timeLabel(position)}</span>
-                  {seekBar}
-                  <span className="w-[34px]">{length ? timeLabel(length) : ''}</span>
-                </div>
-              </div>
-            </div>
-            <aside className="hidden h-full w-[380px] shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-surface-1 lg:flex">
-              {queueList}
-            </aside>
-          </div>
-        </div>
-      ) : null}
+      </>
+      )}
 
       {toast ? (
         <div className="pointer-events-none fixed bottom-[104px] left-1/2 z-40 -translate-x-1/2 rounded-lg bg-text-1 px-[18px] py-3 text-sm font-medium text-bg shadow-[0_12px_32px_#00000080]">

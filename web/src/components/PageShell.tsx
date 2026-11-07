@@ -1,8 +1,12 @@
 import { ReactNode } from 'react';
+import { useMusic } from '../store/music';
 
-export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => (
-  <main className={`mx-auto max-w-[1440px] px-10 pb-36 pt-10 ${className}`}>{children}</main>
-);
+export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => {
+  const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
+  return (
+    <main className={`mx-auto max-w-[1440px] px-10 pt-10 ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
+  );
+};
 
 export const PageTitle = ({ title, meta }: { title: string; meta?: string }) => (
   <div className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4">
