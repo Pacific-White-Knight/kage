@@ -1,0 +1,277 @@
+# mobile — Android music app, Plexamp style (plan)
+
+A music-only Android app in the monorepo, talking to the same Media Ninja server.
+No video. The target feel is Plexamp: fast library browsing, a beautiful now-playing
+screen, gapless playback, smart crossfades, loudness levelling, radios/mixes, offline
+downloads, and it works well in the background, on Bluetooth, on the lock screen and in the car.
+
+## How Plexamp is built (and what we copy)
+
+Plexamp's app layer is **React Native + Expo**. Its audio engine is **native**: a custom
+player library (TREBLE) on top of a low-level audio engine. The UI is JS; everything that
+has to be sample-accurate or keep running in the background is native.
+
+We do the same:
+
+| Layer | Choice | Why |
+|---|---|---|
+| App / UI | **React Native + Expo** (dev build, not Expo Go), TypeScript | Same language and React patterns as `web/`; Expo handles builds, updates and native modules cleanly. |
+| Styling | **NativeWind** (Tailwind for RN) | Reuse the web app's colour/spacing tokens and class habits. |
+| Navigation | Expo Router | File-based, like the web pages. |
+| Data | TanStack Query + a small SQLite cache (`expo-sqlite`) | Instant library browsing, works offline. |
+| Audio engine | **Custom Expo native module in Kotlin on AndroidX Media3** (ExoPlayer + `MediaLibraryService`) | Background playback, notification, lock screen, Bluetooth, Android Auto and audio focus come with Media3. A custom module (instead of `react-native-track-player`) leaves room for crossfade, loudness levelling and a visualizer, which need control of the PCM pipeline. |
+| Secure storage | `expo-secure-store` | Session token. |
+
+## Monorepo layout
+
+```
+mobile/                       # Expo app (npm workspace)
+  app/                        # Expo Router screens
+    (auth)/connect.tsx        # server URL(s) + login
+    (tabs)/home.tsx           # recently played/added, mixes
+    (tabs)/library.tsx        # artists / albums / tracks / genres / playlists
+    (tabs)/search.tsx
+    (tabs)/downloads.tsx
+    artist/[id].tsx, album/[id].tsx, playlist/[id].tsx
+    now-playing.tsx           # full-screen player (modal)
+  src/components/, src/hooks/, src/theme/
+  modules/audio-engine/       # Expo module (Kotlin): Media3 service + JS API
+    android/src/main/java/…/AudioEngineModule.kt
+    android/src/main/java/…/PlaybackService.kt     # MediaLibraryService
+    android/src/main/java/…/processors/            # loudness, crossfade, FFT tap
+    src/index.ts                                   # typed JS API + events
+  app.json / eas.json
+shared/                       # new workspace: API types + typed client, used by web and mobile
+  src/types.ts                # moved from web/src/types.ts (web re-exports it)
+  src/api.ts                  # fetch wrapper: base URL + Bearer token
+```
+
+**Monorepo risk:** `web/` is on React 18; current Expo uses React 19. With npm workspaces,
+two React versions get hoisted badly. Options, in order of preference:
+1. Upgrade `web/` to React 19 first (small app, mostly mechanical), then share one React.
+2. Keep `mobile/` out of the root workspaces (own `package-lock.json`) and consume
+   `shared/` as a `file:` dependency.
+
+## Server work
+
+The music side of the server is thin today (albums list without paging, album detail,
+`/api/audio/:trackId` with MP3 transcodes). The app needs:
+
+1. **Token auth for apps**: `POST /api/auth/login` with `{ client: 'mobile', deviceName }`
+   returns the session token in the body (cookies stay for the web). The server already
+   accepts `Authorization: Bearer`. Add a "Devices" list in Settings to revoke tokens.
+2. **Paged music APIs** (same pattern as `/api/movies/browse`):
+   `GET /api/music/artists`, `/albums` (sort: added, played, year, title; filters: genre,
+   decade), `/artists/:id` (albums, top tracks, appears-on), `/albums/:id`,
+   `/tracks?ids=…`, `/genres`, `/recent` (played/added).
+3. **Playlists**: entity + CRUD, plus smart "liked tracks". **Ratings/likes** per track/album.
+4. **Play history / scrobbles**: `POST /api/music/plays` (track, startedAt, playedSeconds,
+   completed), batched and sent later when offline. Feeds "recently played", top tracks and radios.
+5. **Audio formats**: keep direct play for what Android decodes (FLAC, MP3, AAC, Opus,
+   Vorbis, WAV). Add **Opus and AAC transcodes** (better than MP3 per bit) at
+   96/128/192/256 kbps, cached like the MP3 cache. Return codec, bitrate, sample rate and
+   bit depth per track so the app can choose original vs transcode.
+6. **Loudness analysis** (scheduled task, like intro detection): EBU R128 integrated
+   loudness + true peak per track, plus album gain, via ffmpeg `ebur128`. Read ReplayGain
+   tags if present. Store on the track. This drives loudness levelling and smart fades.
+7. **Image sizes**: `GET /api/images/...?w=300` resized and cached (e.g. with `sharp`).
+   Phones shouldn't download full-size covers.
+8. **Sync manifest** for downloads: `GET /api/music/sync?since=…` (changed/removed ids).
+9. **Lyrics** (later): fetch synced lyrics from LRCLIB (free, no key), cache per track.
+10. **Radios / mixes** (later): server-side queue generators. Start rule-based (same
+    artist, related artists from MusicBrainz, genre, era, play history), then sonic
+    similarity (see phase 5).
+
+Remote access: on Wi-Fi the phone reaches `http://<pc-ip>:3840` (the server already listens
+on `0.0.0.0`). Away from home, use **Tailscale** rather than port-forwarding. The app keeps a
+list of server URLs (LAN, Tailscale) and picks the first that answers `/api/health`, like Plex.
+
+## Audio engine (Kotlin, Media3)
+
+- `PlaybackService : MediaLibraryService`: owns ExoPlayer, the media session, the notification
+  and the browse tree for Android Auto.
+- Queue = ExoPlayer playlist. **Gapless** comes from ExoPlayer for FLAC/Opus and for MP3/AAC with
+  encoder delay/padding metadata.
+- **Loudness levelling**: an `AudioProcessor` applying per-track (or album, when playing an album
+  in order) gain from the server's R128 data, with a true-peak limiter.
+- **Smart crossfade ("sweet fades")**: two ExoPlayer instances overlapping, with fade length chosen
+  from loudness data. Never on gapless album playback.
+- **Visualizer**: an `AudioProcessor` PCM tap → FFT → throttled events to JS (no microphone
+  permission, unlike Android's `Visualizer`).
+- Streaming: `DataSource` with the Bearer header; `CacheDataSource` for recent tracks; downloads
+  via Media3 `DownloadManager` (survives app restarts, Wi-Fi-only option).
+- JS API: `load(queue, startIndex, position)`, `play/pause/seek/skip`, `setQueue/insertNext/append`,
+  `setRepeat/shuffle`, `setCrossfade`, `setLevelling`, events (`state`, `position`, `track`,
+  `queue`, `fft`, `error`). Position events throttled; the UI interpolates.
+- Reports plays to JS, and JS batches them to the server.
+
+### Background playback and lock-screen continuity (hard requirement)
+
+The web player bug (in emulation-ninja `providers/audioPlayerProvider.tsx`): Android Chrome
+removes the media notification/lock-screen player the moment nothing on the page is playing,
+and swapping `<audio>.src` between tracks creates that moment. That app fixed it with a looping
+silent `<audio>` covering the gap, ignoring `pause` events during the swap, and reloading the
+source after a load failed while the screen was off.
+
+The native engine avoids the gap by design, and these rules keep it that way:
+
+1. **The queue lives in the native player, not in JS.** The whole queue is ExoPlayer's playlist.
+   When a track ends, ExoPlayer advances by itself (already buffered, gapless). JS is never asked
+   to "load the next track". With the screen off, JS may be throttled or suspended; native playback
+   doesn't care.
+2. **One long-lived player and session.** The `MediaSession` and its player are created once in
+   `PlaybackService` and never released, stopped or emptied between tracks. Replacing the queue
+   (play another album) is one atomic `setMediaItems(items, startIndex, position)`. No
+   `stop()`/`clearMediaItems()` first, so the session never reports idle, and the notification
+   updates in place instead of disappearing and reappearing.
+3. **Crossfade uses the same trick as the silent track, natively.** Two ExoPlayers overlap during a
+   fade, but the session is bound to a single facade player (`ForwardingPlayer` over whichever
+   instance is "current"). The lock screen only ever sees one continuously playing player, whose
+   metadata changes at the handover. The second player is internal.
+4. **Foreground service done right**: `foregroundServiceType="mediaPlayback"` (Android 14+),
+   `POST_NOTIFICATIONS` (13+). Media3's `MediaSessionService` promotes/demotes the service itself.
+   While paused, the notification stays (dismissible), and play from the lock screen resumes.
+5. **Screen-off networking**: `setWakeMode(C.WAKE_MODE_NETWORK)` (wake + Wi-Fi lock), a
+   `LoadErrorHandlingPolicy` that retries with backoff, and skip-on-unrecoverable-error inside the
+   service. This is the native version of the "load failed while the screen was off" recovery.
+   Nothing waits for the app to come to the foreground.
+6. **Never report pause during a transition**: track changes are `onMediaItemTransition` with
+   `isPlaying` staying true. JS UI listens to events; it never drives the session's playback state.
+7. **OEM battery killers** (Samsung, Xiaomi): an optional prompt to set the app's battery usage to
+   "Unrestricted", shown only if the service was killed during playback.
+
+**Acceptance test (phase 0 and every release):** screen off, play a 10-track album from the server
+over Wi-Fi. The lock-screen player must never disappear, flash "paused" or lose artwork between
+tracks. Also test: skip from the lock screen, Bluetooth next/previous, pause for 10 min then resume
+from the lock screen, a server outage mid-track (retry, then skip), and the app swiped away from
+recents (playback continues).
+
+## Android Auto (essential, built from phase 1)
+
+Android Auto shows media apps with a car-safe UI drawn by the car/phone, not by us. The app
+supplies a **browse tree, search and a session**. Media3's `MediaLibraryService` is exactly that
+interface, so the same `PlaybackService` serves the phone, the lock screen and the car.
+
+**The big architectural rule: Auto must work without React.** The car can start the service cold
+(phone in a pocket, app never opened), and the JS runtime may not be running. So the browse tree,
+search, artwork and playback are all native:
+
+- **Native API client** (OkHttp) using the token. On login, JS hands the token and server URLs to
+  the module, which stores them in its own encrypted prefs (Keystore-backed).
+- **Native library cache**: one SQLite database, owned by the native module and also read by the
+  React UI through the module (or the same `expo-sqlite` file). Auto browsing is instant and works
+  with no signal (downloaded items only).
+- **Artwork**: the car fetches artwork itself and can't send our auth header. Serve covers through
+  a `ContentProvider` (`content://…/artwork/<albumId>`) that reads the local cache or fetches with
+  the token.
+
+**Browse tree** (top tabs max 4, per Auto guidelines):
+
+```
+Home        → Continue (last queue), Recently played, Recently added, Mixes/radios
+Library     → Artists → albums → tracks · Albums · Playlists · Genres · Liked
+Downloads   → everything playable offline
+Radios      → Library radio, artist radios for top artists, decade radios
+```
+
+- Content style hints: grid for albums/artists/playlists, list for tracks. Playable + browsable
+  flags on albums/playlists ("play all" from the folder).
+- Paging (`onGetChildren` with page/pageSize). Auto limits list lengths while driving, so
+  surface "recent/top" lists first.
+- **Search**: `onSearch` / `onGetSearchResult`, using the server's quick search (music group),
+  falling back to the local cache offline.
+- **Voice**: "Hey Google, play <artist/album/song> on Media Ninja" arrives as a play-from-search
+  request (`onAddMediaItems` / `onSetMediaItems` with a search query). Resolve with the same search,
+  play the best match (artist → artist radio/shuffle, album → album, track → track + radio after),
+  and an empty query means "resume last queue or library radio".
+- Custom session commands as Auto buttons: like/unlike, shuffle, repeat, start radio from the
+  current track.
+- Error states the car can show: "Sign in on your phone", "Server unreachable, showing downloads".
+
+**Installing for Auto.** Android Auto hides sideloaded apps by default. Either:
+- turn on Android Auto developer settings → "Unknown sources" on the phone (fine for personal use), or
+- ship through a Play Console **internal testing** track (installs count as Play installs; no public
+  listing).
+
+**Testing**: the Desktop Head Unit (DHU) from the Android SDK on the PC for daily development, plus
+a real car before each release. Add an Auto checklist to the acceptance test: cold start from the
+car with the app closed, browse each tab, voice play an artist/album/song, lose signal mid-drive
+(downloads still browsable/playable), phone call interruption and resume.
+
+Out of scope for now: **Android Automotive OS** (Google built into the car, no phone). It's a
+separate build target that reuses the same service, so it can be added later.
+
+## Phases
+
+### Phase 0 — skeleton that plays music (~3–4 days)
+- Prerequisite: scan a music library into the server (current DB has 0 albums/tracks).
+- `shared/` package (types + client); web switched to it.
+- Server: token login for apps, paged albums, image resize.
+- Expo app: connect/login, album grid, album screen, tap a track → native module plays it with
+  notification + lock-screen controls, background playback. Test on a real phone over Wi-Fi.
+- Pass the lock-screen acceptance test above before moving on.
+
+### Phase 1 — a real player
+- Queue (play next, add to queue, reorder), shuffle/repeat, gapless, resume after app kill,
+  Bluetooth/headset buttons, audio focus (calls, other apps).
+- Mini player + full now-playing (artwork, scrubber, queue sheet, artwork colour theming).
+- Play history sent to the server.
+- **Android Auto, first version**: native API client + token handover, artwork `ContentProvider`,
+  browse tree with Home (Continue, Recently played/added) and Library → Albums. Works on DHU from a
+  cold start with the app closed.
+
+### Phase 2 — library
+- Artists, albums, tracks, genres, playlists, likes; search (reuse `/api/search/quick` music group);
+  home (recently played/added, top this month).
+- Native SQLite cache shared by the UI and Auto: library browsing is instant and works offline.
+- **Android Auto, complete**: full browse tree, search, voice "play X on Media Ninja", like/shuffle/
+  repeat/radio buttons, error states. Test in a real car.
+
+### Phase 3 — offline
+- Download album/playlist/artist, auto-download liked tracks, "keep recently played".
+- Quality settings per network: original on Wi-Fi, Opus 128/192 on mobile data; download quality.
+- Storage view and cleanup. Offline mode: only downloaded items are playable, plays sync later.
+
+### Phase 4 — the Plexamp feel
+- Loudness levelling (server task + engine processor).
+- Smart crossfade.
+- Visualizer on the now-playing screen.
+- Synced lyrics.
+- Rule-based radios: artist radio, library radio, decade/"time travel" radio, "more like this album".
+
+### Phase 5 — smarts
+- Auto: add Downloads and Radios tabs (needs phases 3–4).
+- Sonic similarity: server task computing audio embeddings per track (an ML audio model run
+  offline on the PC), giving "sounds like" radios and better mixes.
+
+### Phase 6 — release
+- Local release builds (`eas build --local` or Gradle), signed APK sideloaded; optionally a Play
+  Console internal-testing track. OTA JS updates via EAS Update (optional).
+
+## Tooling needed
+
+- Android Studio (SDK, platform tools, emulator), JDK 17.
+- Node 20+ (already), Expo CLI via `npx expo`.
+- A real Android phone with USB debugging for audio testing (emulators are poor for audio,
+  Bluetooth and Auto).
+- Android Auto Desktop Head Unit (DHU), from the SDK Manager → SDK Tools, for car testing on the PC.
+
+## Risks / things to know
+
+- **React 18 vs 19 in one workspace**: see the monorepo note. Decide before phase 0.
+- **Crossfade vs gapless** is the trickiest engine work. Ship gapless first; crossfade later.
+- **Music metadata is basic** (artist/album/track, MusicBrainz ids). Genres, album artists vs
+  track artists, compilations and artist images will need scanner work for a Plexamp-quality library.
+- **Auto needs native-first code**: anything Auto shows (browse, search, artwork, auth) can't
+  live only in React. Keep data access in the native module, with React as a client of it.
+- **Sideloaded apps are hidden in Android Auto** unless "Unknown sources" is enabled in Auto's
+  developer settings, or the app comes from a Play internal-testing track.
+- **Remote access** depends on networking (Tailscale recommended). No public exposure planned.
+- **Formats Android doesn't decode** (e.g. ALAC on some devices, DSD) go through server transcodes.
+
+## Reference
+
+- Plexamp v3 write-up (React Native + Expo, TREBLE engine).
+- AndroidX Media3: `ExoPlayer`, `MediaLibraryService`, `DownloadManager`, `AudioProcessor`.
+- Expo Modules API (Kotlin), NativeWind, Expo Router.
+- LRCLIB (lyrics), EBU R128 / ffmpeg `ebur128`.

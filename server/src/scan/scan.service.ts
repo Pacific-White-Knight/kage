@@ -131,6 +131,7 @@ export class ScanService {
     let height: number | null = null;
     let hdrKind = HdrKind.NONE;
     let ffprobeJson: string | null = null;
+    let probeError: string | null = null;
 
     try {
       await this.ffmpeg.resolve();
@@ -143,7 +144,8 @@ export class ScanService {
       hdrKind = probe.hdrKind;
       ffprobeJson = JSON.stringify(probe.raw);
     } catch (err) {
-      this.logger.warn(`ffprobe failed for ${filePath}: ${err instanceof Error ? err.message : err}`);
+      probeError = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 500);
+      this.logger.warn(`ffprobe failed for ${filePath}: ${probeError}`);
     }
 
     const payload = {
@@ -158,6 +160,9 @@ export class ScanService {
       height,
       hdrKind,
       ffprobeJson,
+      damageKind: probeError ? 'probe' : null,
+      damageError: probeError,
+      damagedAt: probeError ? new Date() : null,
       updatedAt: new Date(),
     };
 

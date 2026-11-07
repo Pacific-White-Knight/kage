@@ -3,8 +3,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import fs from 'fs';
 import path from 'path';
 import { In, IsNull, Repository } from 'typeorm';
-import { parseFile } from 'music-metadata';
+import { IAudioMetadata, parseFile } from 'music-metadata';
 import { AUDIO_EXTENSIONS, LibraryKind } from '../common/enums';
+import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { mapPool } from '../common/limit';
 import {
   Album, Artist, Episode, LibraryRoot, MediaFile, Movie, Season, Series, Track,
@@ -48,6 +49,7 @@ export class MatchService {
     private readonly jobs: LibraryJobService,
     private readonly tmdb: TmdbService,
     private readonly musicbrainz: MusicBrainzService,
+    private readonly ffmpeg: FfmpegService,
     private readonly movieMatcher: MovieMatcher,
     private readonly tvMatcher: TvMatcher,
   ) {}
@@ -222,28 +224,10 @@ export class MatchService {
   }
 
   async musicIdentify(file: MediaFile) {
-    let title = path.parse(file.path).name;
-    let artistName = 'Unknown Artist';
-    let albumTitle = 'Unknown Album';
-    let year: number | null = null;
-    let trackNumber: number | null = null;
-    let discNumber: number | null = null;
-    let duration = file.duration;
-    let picture: Buffer | null = null;
-    try {
-      const meta = await parseFile(file.path, { duration: false });
-      title = meta.common.title || title;
-      artistName = meta.common.albumartist || meta.common.artist || artistName;
-      albumTitle = meta.common.album || albumTitle;
-      year = meta.common.year || null;
-      trackNumber = meta.common.track?.no || null;
-      discNumber = meta.common.disk?.no || null;
-      if (meta.format.duration) duration = meta.format.duration;
-      const pic = meta.common.picture?.[0];
-      if (pic?.data) picture = Buffer.from(pic.data);
-    } catch (err) {
-      this.logger.warn(`tags failed ${file.path}: ${err instanceof Error ? err.message : err}`);
-    }
+    if (file.damageError) return;
+    const tags = await this.musicTagsRead(file);
+    if (!tags) return;
+    const { title, artistName, albumTitle, year, trackNumber, discNumber, duration, picture } = tags;
 
     let artist = await this.artists.findOne({ where: { name: artistName } });
     if (!artist) {
@@ -254,25 +238,17 @@ export class MatchService {
     if (!album) {
       album = this.albums.create({ artistId: artist.id, title: albumTitle, year });
       await this.albums.save(album);
-      if (picture) {
-        const destRelative = `albums/${album.id}/cover.jpg`;
-        const dest = path.join(dataDirEnsure(), 'images', destRelative);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, picture);
-        album.coverPath = destRelative;
-        await this.albums.save(album);
-      } else {
-        try {
-          const hits = await this.musicbrainz.searchRelease(artistName, albumTitle);
-          if (hits[0]) {
-            album.musicbrainzId = hits[0].id;
-            album.coverPath = await this.musicbrainz.coverDownload(hits[0].id, `albums/${album.id}/cover.jpg`);
-            await this.albums.save(album);
-          }
-        } catch (err) {
-          this.logger.warn(`MusicBrainz ${albumTitle}: ${err instanceof Error ? err.message : err}`);
-        }
-      }
+    }
+    if (picture && !album.coverPath) {
+      const destRelative = `albums/${album.id}/cover.jpg`;
+      const dest = path.join(dataDirEnsure(), 'images', destRelative);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, picture);
+      album.coverPath = destRelative;
+      album.coverLookupError = null;
+      await this.albums.save(album);
+    } else if (!album.coverPath) {
+      await this.albumCoverLookup(album, artistName);
     }
     let track = await this.tracks.findOne({ where: { albumId: album.id, title } });
     if (!track) {
@@ -289,7 +265,177 @@ export class MatchService {
     file.trackId = track.id;
     file.movieId = null;
     file.episodeId = null;
+    file.damageKind = null;
+    file.damageError = null;
+    file.damagedAt = null;
     if (duration) file.duration = duration;
+    await this.files.save(file);
+  }
+
+  async coverRetryStart(): Promise<boolean> {
+    return this.jobs.run(() => this.coverRetryRun());
+  }
+
+  async coverRetryCount() {
+    return this.coverRetryQuery().getCount();
+  }
+
+  private coverRetryQuery() {
+    return this.albums.createQueryBuilder('album')
+      .leftJoinAndSelect('album.artist', 'artist')
+      .where('album.coverPath IS NULL')
+      .andWhere(`(
+        album.coverLookupError IS NULL
+        OR album.coverLookupError LIKE :busy
+        OR album.coverLookupError LIKE :rate
+        OR album.coverLookupError LIKE :server
+        OR album.coverLookupError LIKE :net
+        OR album.coverLookupError = :old404
+      )`, {
+        busy: '%503%',
+        rate: '%429%',
+        server: '%500%',
+        net: '%fetch failed%',
+        old404: 'No cover on Cover Art Archive',
+      });
+  }
+
+  private async coverRetryRun() {
+    const unique = await this.coverRetryQuery().getMany();
+    if (!unique.length) {
+      this.jobs.emit('done', 0, 0, 'No albums waiting on MusicBrainz');
+      return;
+    }
+    let done = 0;
+    let recovered = 0;
+    for (const album of unique) {
+      this.jobs.throwIfCancelled();
+      done += 1;
+      this.jobs.emit('matching', done, unique.length, `Cover ${album.title}`);
+      const artistName = album.artist?.name || '';
+      const before = album.coverPath;
+      await this.albumCoverLookup(album, artistName);
+      if (album.coverPath && album.coverPath !== before) recovered += 1;
+    }
+    this.jobs.emit('done', unique.length, unique.length, recovered
+      ? `Fetched covers for ${recovered} album${recovered === 1 ? '' : 's'}`
+      : `Tried ${unique.length} album${unique.length === 1 ? '' : 's'}, no new covers`);
+  }
+
+  private async albumCoverLookup(album: Album, artistName: string) {
+    try {
+      const hits = await this.musicbrainz.searchRelease(artistName, album.title);
+      const ordered = hits.filter((hit) => hit.id !== album.musicbrainzId);
+      if (album.musicbrainzId) {
+        const known = hits.find((hit) => hit.id === album.musicbrainzId);
+        ordered.unshift(known || {
+          id: album.musicbrainzId,
+          title: album.title,
+          artist: artistName,
+          year: album.year,
+          releaseGroupId: null,
+        });
+      }
+      const found = await this.musicbrainz.coverDownloadBest(ordered, `albums/${album.id}/cover.jpg`);
+      if (found) {
+        album.coverPath = found.path;
+        album.musicbrainzId = found.releaseId;
+        album.coverLookupError = null;
+      } else {
+        if (!album.musicbrainzId && hits[0]) album.musicbrainzId = hits[0].id;
+        album.coverLookupError = ordered.length ? 'No cover after trying releases' : 'No MusicBrainz release';
+      }
+      await this.albums.save(album);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`MusicBrainz ${album.title}: ${message}`);
+      album.coverLookupError = message;
+      await this.albums.save(album);
+    }
+  }
+
+  private applyAudioMeta(meta: IAudioMetadata, fallbackTitle: string) {
+    const pic = meta.common.picture?.[0];
+    return {
+      title: meta.common.title || fallbackTitle,
+      artistName: meta.common.albumartist || meta.common.artist || 'Unknown Artist',
+      albumTitle: meta.common.album || 'Unknown Album',
+      year: meta.common.year || null,
+      trackNumber: meta.common.track?.no || null,
+      discNumber: meta.common.disk?.no || null,
+      duration: meta.format.duration || null,
+      picture: pic?.data ? Buffer.from(pic.data) : null,
+    };
+  }
+
+  private tagsFromProbeRaw(raw: unknown, fallbackTitle: string, duration: number | null) {
+    const format = raw && typeof raw === 'object' && 'format' in raw
+      ? (raw as { format?: { tags?: Record<string, unknown>; duration?: string } }).format
+      : undefined;
+    const tags = format?.tags || {};
+    const pick = (...keys: string[]) => {
+      const found = Object.entries(tags).find(([name]) => keys.includes(name.toLowerCase()));
+      const value = found?.[1];
+      return typeof value === 'string' && value.trim() ? value.trim() : null;
+    };
+    const yearRaw = pick('date', 'year');
+    const year = yearRaw ? Number(yearRaw.slice(0, 4)) : NaN;
+    const trackRaw = pick('track');
+    const discRaw = pick('disc');
+    const probeDuration = format?.duration ? Number(format.duration) : duration;
+    return {
+      title: pick('title') || fallbackTitle,
+      artistName: pick('album_artist', 'albumartist', 'artist') || 'Unknown Artist',
+      albumTitle: pick('album') || 'Unknown Album',
+      year: Number.isFinite(year) && year > 1900 ? year : null,
+      trackNumber: trackRaw ? Number(trackRaw.split('/')[0]) || null : null,
+      discNumber: discRaw ? Number(discRaw.split('/')[0]) || null : null,
+      duration: Number.isFinite(probeDuration) ? probeDuration : duration,
+      picture: null as Buffer | null,
+    };
+  }
+
+  private async musicTagsRead(file: MediaFile) {
+    const fallbackTitle = path.parse(file.path).name;
+    try {
+      const meta = await parseFile(file.path, { duration: false, skipCovers: true });
+      const tags = this.applyAudioMeta(meta, fallbackTitle);
+      try {
+        const art = await parseFile(file.path, { duration: false, skipCovers: false });
+        const pic = art.common.picture?.[0];
+        if (pic?.data) tags.picture = Buffer.from(pic.data);
+      } catch {
+        /* cover frame is optional */
+      }
+      return tags;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`tags failed ${file.path}: ${message}`);
+      try {
+        let raw: unknown = null;
+        if (file.ffprobeJson) {
+          try { raw = JSON.parse(file.ffprobeJson); } catch { raw = null; }
+        }
+        if (!raw) {
+          const probe = await this.ffmpeg.probe(file.path);
+          raw = probe.raw;
+          file.ffprobeJson = JSON.stringify(probe.raw);
+          file.duration = probe.duration;
+          file.audioCodecs = JSON.stringify(probe.audioCodecs);
+        }
+        return this.tagsFromProbeRaw(raw, fallbackTitle, file.duration);
+      } catch (probeErr) {
+        const probeMessage = probeErr instanceof Error ? probeErr.message : String(probeErr);
+        await this.fileMarkDamaged(file, 'format', message || probeMessage);
+        return null;
+      }
+    }
+  }
+
+  private async fileMarkDamaged(file: MediaFile, kind: string, error: string) {
+    file.damageKind = kind;
+    file.damageError = error.replace(/\s+/g, ' ').trim().slice(0, 500);
+    file.damagedAt = new Date();
     await this.files.save(file);
   }
 
@@ -310,7 +456,8 @@ export class MatchService {
         musicbrainzId: hit.id,
       });
       await this.albums.save(album);
-      album.coverPath = await this.musicbrainz.coverDownload(hit.id, `albums/${album.id}/cover.jpg`);
+      const cover = await this.musicbrainz.coverDownloadBest([hit], `albums/${album.id}/cover.jpg`);
+      album.coverPath = cover?.path || null;
       await this.albums.save(album);
     }
     const title = titleHint || path.parse(file.path).name;
@@ -512,6 +659,7 @@ export class MatchService {
       movieId: IsNull(),
       episodeId: IsNull(),
       trackId: IsNull(),
+      damageError: IsNull(),
     };
     if (opts.fileIds?.length) {
       const chunks: MediaFile[] = [];

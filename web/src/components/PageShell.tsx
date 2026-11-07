@@ -1,7 +1,7 @@
 import { ReactNode } from 'react';
 
 export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => (
-  <main className={`mx-auto max-w-[1440px] px-10 pb-24 pt-10 ${className}`}>{children}</main>
+  <main className={`mx-auto max-w-[1440px] px-10 pb-36 pt-10 ${className}`}>{children}</main>
 );
 
 export const PageTitle = ({ title, meta }: { title: string; meta?: string }) => (

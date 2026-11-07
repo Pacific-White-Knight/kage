@@ -45,6 +45,8 @@ async function bootstrap() {
       }
       res.sendFile(path.join(webDist, 'index.html'));
     });
+  } else {
+    Logger.warn(`UI bundle missing at ${webDist}. Run npm run build -w web, then restart the backend.`, 'Bootstrap');
   }
 
   await app.listen(config.port, '0.0.0.0');

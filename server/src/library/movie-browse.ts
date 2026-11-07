@@ -14,6 +14,7 @@ export interface MovieBrowseQuery {
   decades?: number[];
   ratings?: string[];
   quality?: string[];
+  letters?: string[];
   sort?: MovieBrowseSort;
   dir?: 'asc' | 'desc';
   offset?: number;
@@ -49,6 +50,7 @@ export interface IMovieBrowseFacets {
   decades: IFacetCount[];
   ratings: IFacetCount[];
   quality: IFacetCount[];
+  letters: IFacetCount[];
 }
 
 export const MOVIE_BROWSE_MAX_LIMIT = 200;
@@ -57,6 +59,15 @@ const SORT_DEFAULT_DIR: Record<MovieBrowseSort, 'asc' | 'desc'> = {
   added: 'desc', title: 'asc', year: 'desc', score: 'desc', runtime: 'asc',
 };
 const QUALITY_ORDER = ['4K', '1080p', '720p', 'SD'];
+const TITLE_LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
+
+/** Strip leading English articles so "The Dark Knight" sorts / filters as D. */
+export const titleSortKey = (title: string) => title.replace(/^(the|a|an)\s+/i, '');
+
+export const titleLetter = (title: string) => {
+  const c = (titleSortKey(title)[0] || '').toUpperCase();
+  return /[A-Z]/.test(c) ? c : '#';
+};
 
 /**
  * Resolution class from the largest file dimensions. Width counts too: scope releases crop the
@@ -78,7 +89,7 @@ export const movieInProgress = (row: Pick<IMovieIndexRow, 'watched' | 'positionS
 
 const decadeOf = (year: number | null) => (year ? Math.floor(year / 10) * 10 : 0);
 
-type FacetKey = 'status' | 'genres' | 'decades' | 'ratings' | 'quality';
+type FacetKey = 'status' | 'genres' | 'decades' | 'ratings' | 'quality' | 'letters';
 
 /** True when the row passes every active filter except `skip` (used for facet counts). */
 const matches = (row: IMovieIndexRow, query: MovieBrowseQuery, needle: string, skip?: FacetKey) => {
@@ -92,6 +103,7 @@ const matches = (row: IMovieIndexRow, query: MovieBrowseQuery, needle: string, s
   if (skip !== 'decades' && query.decades?.length && !query.decades.includes(decadeOf(row.year))) return false;
   if (skip !== 'ratings' && query.ratings?.length && !query.ratings.includes(row.rating || 'NR')) return false;
   if (skip !== 'quality' && query.quality?.length && !query.quality.includes(row.quality || '')) return false;
+  if (skip !== 'letters' && query.letters?.length && !query.letters.includes(titleLetter(row.title))) return false;
   if (needle && !row.title.toLowerCase().includes(needle)) return false;
   return true;
 };
@@ -136,6 +148,13 @@ const facetsBuild = (all: IMovieIndexRow[], query: MovieBrowseQuery, needle: str
       (row) => (row.quality ? [row.quality] : []),
       (a, b) => QUALITY_ORDER.indexOf(a) - QUALITY_ORDER.indexOf(b),
     ),
+    letters: (() => {
+      const counts = countBy(
+        all.filter((row) => matches(row, query, needle, 'letters')),
+        (row) => [titleLetter(row.title)],
+      );
+      return TITLE_LETTERS.map((value) => ({ value, n: counts.get(value) || 0 }));
+    })(),
   };
 };
 
@@ -177,7 +196,7 @@ export const moviesBrowseRun = (all: IMovieIndexRow[], query: MovieBrowseQuery) 
 };
 
 /** Movies sharing the most genres with `id` (same rule the detail page used client-side). */
-export const moviesSimilarRun = (all: IMovieIndexRow[], id: string, limit = 7) => {
+export const moviesSimilarRun = (all: IMovieIndexRow[], id: string, limit = 12) => {
   const mine = new Set(all.find((row) => row.id === id)?.genres || []);
   if (!mine.size) return [];
   return all
@@ -207,6 +226,9 @@ export const movieBrowseQueryParse = (raw: Record<string, unknown>): MovieBrowse
     decades: listParam(raw.decades).map(Number).filter(Number.isFinite),
     ratings: listParam(raw.ratings),
     quality: listParam(raw.quality),
+    letters: listParam(raw.letters)
+      .map((item) => (item === '#' ? '#' : item.toUpperCase()))
+      .filter((item) => item === '#' || /^[A-Z]$/.test(item)),
     sort: sort in SORT_DEFAULT_DIR ? sort : 'added',
     dir,
     offset: Number(raw.offset) || 0,

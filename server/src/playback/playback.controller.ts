@@ -232,6 +232,7 @@ export class PlaybackController {
     @Param('trackId') trackId: string,
     @Query('bitrate') bitrateRaw: string,
     @Query('start') startRaw: string,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
     const track = await this.tracks.findOne({ where: { id: trackId }, relations: ['files'] });
@@ -241,8 +242,7 @@ export class PlaybackController {
     const bitrate = [128, 192, 256, 320].includes(Number(bitrateRaw)) ? Number(bitrateRaw) : 0;
     const start = Number(startRaw) || 0;
     if (!bitrate && start < 1 && DIRECT_AUDIO_EXT.has(ext) && fs.existsSync(file.path)) {
-      res.setHeader('Content-Type', mimeFor(file.path));
-      fs.createReadStream(file.path).pipe(res);
+      sendRangedFile(file.path, req, res);
       return;
     }
     const useBitrate = bitrate || 320;
@@ -250,8 +250,7 @@ export class PlaybackController {
       const cached = this.transcode.cachedMp3Path(track.id, useBitrate);
       try {
         await this.transcode.mp3CacheBuild(file.path, cached, useBitrate);
-        res.setHeader('Content-Type', 'audio/mpeg');
-        fs.createReadStream(cached).pipe(res);
+        sendRangedFile(cached, req, res);
         return;
       } catch {
         /* live encode */
@@ -299,4 +298,29 @@ const mimeFor = (filePath: string): string => {
     '.wav': 'audio/wav',
   };
   return map[ext] || 'application/octet-stream';
+};
+
+const sendRangedFile = (filePath: string, req: Request, res: Response) => {
+  const stat = fs.statSync(filePath);
+  const mime = mimeFor(filePath);
+  const range = req.headers.range;
+  if (!range) {
+    res.setHeader('Content-Length', stat.size);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+  const match = /bytes=(\d+)-(\d*)/.exec(range);
+  const start = match ? Number(match[1]) : 0;
+  const end = match && match[2] ? Number(match[2]) : stat.size - 1;
+  const last = Math.max(stat.size - 1, 0);
+  const from = Math.max(0, Math.min(start, last));
+  const to = Math.max(from, Math.min(end, last));
+  res.status(206);
+  res.setHeader('Content-Range', `bytes ${from}-${to}/${stat.size}`);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Length', to - from + 1);
+  res.setHeader('Content-Type', mime);
+  fs.createReadStream(filePath, { start: from, end: to }).pipe(res);
 };

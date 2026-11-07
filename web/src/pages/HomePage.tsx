@@ -292,6 +292,8 @@ export const HomePage = () => {
                 title={album.title}
                 artist={album.artistName}
                 imageUrl={album.coverUrl}
+                albumKind={album.albumKind}
+                trackCount={album.trackCount}
               />
             ))}
           </Row>

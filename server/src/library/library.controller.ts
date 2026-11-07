@@ -164,6 +164,18 @@ export class LibraryController {
     return this.library.history(user.id);
   }
 
+  /** Top-bar search: grouped, ranked results (movies, shows, episodes, music, people). */
+  @Get('search/quick')
+  searchQuick(@Query('q') q: string) {
+    return this.library.searchQuick(q);
+  }
+
+  /** Titles for one person (target of a People result). */
+  @Get('search/person')
+  searchPerson(@Query('name') name: string, @CurrentUser() user: IAuthUser) {
+    return this.library.searchPerson(name, user.id);
+  }
+
   @Delete('history/:id')
   historyClear(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
     return this.library.historyClear(user.id, id);
@@ -189,6 +201,20 @@ export class LibraryController {
   @UseGuards(AdminGuard)
   unmatched(@Query('kind') kind?: MatchKind) {
     return this.library.unmatched(kind);
+  }
+
+  @Get('damaged')
+  @UseGuards(AdminGuard)
+  damaged() {
+    return this.library.damagedList();
+  }
+
+  @Post('library/covers/retry')
+  @UseGuards(AdminGuard)
+  coverRetry() {
+    if (this.jobs.isRunning()) throw new ConflictException('A library job is already running');
+    void this.matchJob.coverRetryStart();
+    return { ok: true };
   }
 
   @Get('files/:id')
@@ -220,6 +246,18 @@ export class LibraryController {
   @UseGuards(AdminGuard)
   unmatch(@Param('id') id: string) {
     return this.library.fileUnmatch(id);
+  }
+
+  @Post('files/:id/diagnose')
+  @UseGuards(AdminGuard)
+  diagnose(@Param('id') id: string) {
+    return this.library.fileDiagnose(id);
+  }
+
+  @Post('files/:id/open')
+  @UseGuards(AdminGuard)
+  fileOpen(@Param('id') id: string) {
+    return this.library.fileOpen(id);
   }
 
   @Post('movies/:id/refresh')

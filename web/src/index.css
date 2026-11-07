@@ -23,6 +23,12 @@ html.mn-desktop .mn-player-top {
   padding-right: 118px;
 }
 
+html.mn-desktop .mn-titlebar-space {
+  height: 3rem;
+  flex-shrink: 0;
+  -webkit-app-region: drag;
+}
+
 .boot-screen {
   min-height: 100vh;
   display: flex;

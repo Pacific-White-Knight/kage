@@ -2,10 +2,42 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Build Web",
+      "type": "npm",
+      "script": "build",
+      "path": "web/",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Watch Web",
+      "type": "npm",
+      "script": "build:watch",
+      "path": "web/",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vite",
+        "pattern": { "regexp": "^$" },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "build started|building for production",
+          "endsPattern": "built in"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
       "label": "Start Backend",
       "type": "npm",
       "script": "start:dev",
       "path": "server/",
+      "dependsOn": ["Build Web"],
       "isBackground": true,
       "problemMatcher": {
         "owner": "nestjs",
@@ -18,8 +50,7 @@
       },
       "presentation": {
         "reveal": "always",
-        "panel": "dedicated",
-        "group": "dev"
+        "panel": "dedicated"
       }
     },
     {
@@ -39,8 +70,7 @@
       },
       "presentation": {
         "reveal": "always",
-        "panel": "dedicated",
-        "group": "dev"
+        "panel": "dedicated"
       }
     },
     {

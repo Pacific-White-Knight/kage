@@ -3,12 +3,39 @@
  * Shared by the full detail card (LibraryService.providerPublic) and the denormalized list
  * columns on Movie, so both always agree.
  */
+export interface IProviderPerson {
+  name: string;
+  job: 'Actor' | 'Director' | 'Creator';
+}
+
 export interface IProviderListFields {
   genres: string[];
   runtime: number | null;
   rating: string | null;
   score: number | null;
+  /** Top-billed cast plus directors/creators, for people search. */
+  people: IProviderPerson[];
 }
+
+const PEOPLE_CAST_LIMIT = 10;
+
+const peopleFromRaw = (raw: Record<string, any>): IProviderPerson[] => {
+  const out: IProviderPerson[] = [];
+  const seen = new Set<string>();
+  const add = (name: unknown, job: IProviderPerson['job']) => {
+    if (typeof name !== 'string' || !name.trim()) return;
+    const key = `${job}:${name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ name: name.trim(), job });
+  };
+  const crew: Array<{ job?: string; name?: string }> = raw.credits?.crew || [];
+  crew.filter((row) => row.job === 'Director').forEach((row) => add(row.name, 'Director'));
+  (Array.isArray(raw.created_by) ? raw.created_by : []).forEach((row: { name?: string }) => add(row.name, 'Creator'));
+  const cast: Array<{ name?: string }> = raw.credits?.cast || raw.aggregate_credits?.cast || [];
+  cast.slice(0, PEOPLE_CAST_LIMIT).forEach((row) => add(row.name, 'Actor'));
+  return out;
+};
 
 export const providerListFieldsFromRaw = (raw: Record<string, any>): IProviderListFields => {
   const genres = Array.isArray(raw.genres)
@@ -24,14 +51,16 @@ export const providerListFieldsFromRaw = (raw: Record<string, any>): IProviderLi
       ?.find((row) => row.iso_3166_1 === 'US');
     rating = tv?.rating || null;
   }
-  return { genres, runtime, rating, score };
+  return { genres, runtime, rating, score, people: peopleFromRaw(raw) };
 };
 
+const EMPTY: IProviderListFields = { genres: [], runtime: null, rating: null, score: null, people: [] };
+
 export const providerListFields = (json: string | null | undefined): IProviderListFields => {
-  if (!json) return { genres: [], runtime: null, rating: null, score: null };
+  if (!json) return { ...EMPTY };
   try {
     return providerListFieldsFromRaw(JSON.parse(json) as Record<string, any>);
   } catch {
-    return { genres: [], runtime: null, rating: null, score: null };
+    return { ...EMPTY };
   }
 };

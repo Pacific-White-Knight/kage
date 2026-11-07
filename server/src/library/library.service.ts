@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { In, IsNull, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
 import { dataDirEnsure, fingerprintsDirGet } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
@@ -19,7 +20,10 @@ import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../m
 import { MatchKind, MatchService } from '../scan/match.service';
 import { autostartStatus, productionMode } from './autostart-status';
 import { IMovieIndexRow, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
-import { providerListFields, providerListFieldsFromRaw } from './provider-fields';
+import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
+import {
+  IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
+} from './global-search';
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { folderPickNative } from './folder-picker';
 
@@ -110,11 +114,12 @@ export class LibraryService implements OnModuleInit {
     await this.emptyTitlesSweep();
     const rows = await this.roots.find({ order: { createdAt: 'ASC' } });
     const files = await this.files.find({
-      select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'updatedAt'],
+      select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'damageError', 'updatedAt'],
     });
     return rows.map((root) => {
       const mine = files.filter((file) => file.libraryRootId === root.id);
-      const unmatchedCount = mine.filter((file) => !file.movieId && !file.episodeId && !file.trackId).length;
+      const unmatchedCount = mine.filter((file) => !file.movieId && !file.episodeId && !file.trackId && !file.damageError).length;
+      const damagedCount = mine.filter((file) => file.damageError).length;
       const matched = new Set(mine.map((file) => file.movieId || file.episodeId || file.trackId).filter(Boolean));
       const last = mine.reduce((acc, file) => {
         const stamp = new Date(file.updatedAt).getTime();
@@ -127,6 +132,7 @@ export class LibraryService implements OnModuleInit {
         itemCount: matched.size || mine.length,
         fileCount: mine.length,
         unmatchedCount,
+        damagedCount,
         lastScanAt: last ? new Date(last).toISOString() : null,
       };
     });
@@ -170,6 +176,7 @@ export class LibraryService implements OnModuleInit {
     const movies = await this.movies.find({ relations: ['files'], order: { createdAt: 'DESC' }, take: 40 });
     const series = await this.series.find({ order: { createdAt: 'DESC' }, take: 40 });
     const albums = await this.albums.find({ relations: ['artist'], order: { createdAt: 'DESC' }, take: 40 });
+    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id));
     const states = await this.states.find({ where: { userId } });
     const stateMap = new Map(states.map((row) => [`${row.itemKind}:${row.itemId}`, row]));
     const seriesById = new Map((await this.seriesList(userId)).map((row) => [row.id, row]));
@@ -178,7 +185,7 @@ export class LibraryService implements OnModuleInit {
       recentlyAdded: {
         movies: movies.map((movie) => this.movieCard(movie, stateMap.get(`${ItemKind.MOVIE}:${movie.id}`))),
         series: series.map((row) => seriesById.get(row.id) || this.seriesCard(row)),
-        albums: albums.map((album) => this.albumCard(album)),
+        albums: albums.map((album) => this.albumCard(album, albumCounts.get(album.id) || 0)),
       },
     };
   }
@@ -206,6 +213,7 @@ export class LibraryService implements OnModuleInit {
           listRuntime: fields.runtime,
           listRating: fields.rating,
           listScore: fields.score,
+          listPeople: JSON.stringify(fields.people),
           listVersion: MOVIE_LIST_FIELDS_VERSION,
         });
       }
@@ -286,8 +294,158 @@ export class LibraryService implements OnModuleInit {
     };
   }
 
-  async moviesSimilar(id: string, userId: string, limit = 7) {
+  async moviesSimilar(id: string, userId: string, limit = 12) {
     return moviesSimilarRun(await this.movieIndex(userId), id, limit).map((row) => this.movieIndexCard(row));
+  }
+
+  /** Top-bar search: ranked, grouped results across every library (see global-search.ts). */
+  async searchQuick(raw: unknown): Promise<ISearchQuickResult> {
+    const needle = searchNeedle(raw);
+    const empty = { total: 0, items: [] };
+    if (!needle) return { q: '', movies: empty, shows: empty, episodes: empty, music: empty, people: empty };
+    const like = likePattern(needle);
+    const sql = <T>(query: string, params: unknown[]) => this.movies.query(query, params) as Promise<T[]>;
+
+    const [movies, shows, episodes, albums, artists, tracks, moviePeople, showPeople] = await Promise.all([
+      sql<Record<string, any>>(
+        `SELECT m.id, m.title, m.year, m.posterPath, m.listRuntime, size.maxWidth, size.maxHeight
+           FROM movies m
+           LEFT JOIN (SELECT movieId, MAX(width) AS maxWidth, MAX(height) AS maxHeight
+                        FROM media_files WHERE movieId IS NOT NULL GROUP BY movieId) size ON size.movieId = m.id
+          WHERE m.title LIKE ? ESCAPE '\\'`, [like]),
+      sql<Record<string, any>>(
+        `SELECT s.id, s.title, s.year, s.posterPath,
+                (SELECT COUNT(*) FROM seasons se WHERE se.seriesId = s.id) AS seasonCount
+           FROM series s WHERE s.title LIKE ? ESCAPE '\\'`, [like]),
+      sql<Record<string, any>>(
+        `SELECT e.id, e.title, e.episodeNumber, e.stillPath, e.seriesId, se.seasonNumber, s.title AS seriesTitle,
+                (SELECT f.id FROM media_files f WHERE f.episodeId = e.id LIMIT 1) AS fileId
+           FROM episodes e
+           JOIN seasons se ON se.id = e.seasonId
+           JOIN series s ON s.id = e.seriesId
+          WHERE e.title LIKE ? ESCAPE '\\' LIMIT 500`, [like]),
+      sql<Record<string, any>>(
+        `SELECT a.id, a.title, a.year, a.coverPath, ar.name AS artistName
+           FROM albums a JOIN artists ar ON ar.id = a.artistId
+          WHERE a.title LIKE ? ESCAPE '\\' OR ar.name LIKE ? ESCAPE '\\'`, [like, like]),
+      sql<Record<string, any>>(
+        `SELECT ar.id, ar.name,
+                (SELECT COUNT(*) FROM albums a WHERE a.artistId = ar.id) AS albumCount,
+                (SELECT a.coverPath FROM albums a WHERE a.artistId = ar.id AND a.coverPath IS NOT NULL LIMIT 1) AS coverPath
+           FROM artists ar WHERE ar.name LIKE ? ESCAPE '\\'`, [like]),
+      sql<Record<string, any>>(
+        `SELECT t.id, t.title, ar.name AS artistName, al.id AS albumId, al.title AS albumTitle, al.coverPath
+           FROM tracks t JOIN artists ar ON ar.id = t.artistId JOIN albums al ON al.id = t.albumId
+          WHERE t.title LIKE ? ESCAPE '\\' LIMIT 500`, [like]),
+      sql<Record<string, any>>(
+        `SELECT id, title, year, listPeople FROM movies WHERE listPeople LIKE ? ESCAPE '\\'`, [like]),
+      sql<Record<string, any>>(
+        `SELECT id, title, year, providerJson FROM series WHERE providerJson LIKE ? ESCAPE '\\'`, [like]),
+    ]);
+
+    const movieGroup = rankGroup(movies, needle, (row) => row.title, (row) => ({
+      kind: 'movie' as const,
+      id: row.id,
+      title: row.title,
+      meta: [row.year, runtimeText(row.listRuntime), qualityFromSize(row.maxWidth, row.maxHeight) === '4K' ? '4K' : '']
+        .filter(Boolean).join(' · '),
+      imageUrl: this.imageUrl(row.posterPath),
+      href: `/movies/${row.id}`,
+    }));
+    const showGroup = rankGroup(shows, needle, (row) => row.title, (row) => ({
+      kind: 'show' as const,
+      id: row.id,
+      title: row.title,
+      meta: [`${row.seasonCount || 0} season${row.seasonCount === 1 ? '' : 's'}`, row.year].filter(Boolean).join(' · '),
+      imageUrl: this.imageUrl(row.posterPath),
+      href: `/tv/${row.id}`,
+    }));
+    const episodeGroup = rankGroup(episodes, needle, (row) => row.title, (row) => ({
+      kind: 'episode' as const,
+      id: row.id,
+      title: row.title,
+      meta: `${row.seriesTitle} · S${row.seasonNumber} · E${row.episodeNumber}`,
+      imageUrl: this.imageUrl(row.stillPath),
+      href: row.fileId ? `/play/${row.fileId}` : `/tv/${row.seriesId}`,
+    }));
+
+    type MusicRow = { kind: 'album' | 'artist' | 'track'; row: Record<string, any> };
+    const musicRows: MusicRow[] = [
+      ...albums.map((row) => ({ kind: 'album' as const, row })),
+      ...artists.map((row) => ({ kind: 'artist' as const, row })),
+      ...tracks.map((row) => ({ kind: 'track' as const, row })),
+    ];
+    const musicGroup = rankGroup(musicRows, needle, ({ row, kind }) => (kind === 'artist' ? row.name : row.title), ({ kind, row }) => {
+      if (kind === 'artist') {
+        return {
+          kind, id: row.id, title: row.name,
+          meta: `Artist · ${row.albumCount || 0} album${row.albumCount === 1 ? '' : 's'}`,
+          imageUrl: this.imageUrl(row.coverPath),
+          href: `/search?q=${encodeURIComponent(row.name)}`,
+        };
+      }
+      if (kind === 'track') {
+        return {
+          kind, id: row.id, title: row.title,
+          meta: `Track · ${row.artistName} · ${row.albumTitle}`,
+          imageUrl: this.imageUrl(row.coverPath),
+          href: `/music/albums/${row.albumId}`,
+        };
+      }
+      return {
+        kind, id: row.id, title: row.title,
+        meta: ['Album', row.artistName, row.year].filter(Boolean).join(' · '),
+        imageUrl: this.imageUrl(row.coverPath),
+        href: `/music/albums/${row.id}`,
+      };
+    }, { metaText: ({ row, kind }) => (kind === 'album' ? row.artistName || '' : '') });
+
+    const credits: IPersonCredit[] = [];
+    for (const row of moviePeople) {
+      let people: IProviderPerson[] = [];
+      try { people = row.listPeople ? JSON.parse(row.listPeople) : []; } catch { people = []; }
+      for (const person of people) credits.push({ ...person, titleId: row.id, title: row.title, year: row.year, kind: 'movie' });
+    }
+    for (const row of showPeople) {
+      for (const person of providerListFields(row.providerJson).people) {
+        credits.push({ ...person, titleId: row.id, title: row.title, year: row.year, kind: 'show' });
+      }
+    }
+
+    return {
+      q: needle,
+      movies: movieGroup,
+      shows: showGroup,
+      episodes: episodeGroup,
+      music: musicGroup,
+      people: peopleGroup(credits, needle),
+    };
+  }
+
+  /** Titles a person directed, created or starred in (target of a People search result). */
+  async searchPerson(rawName: unknown, userId: string) {
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 200) : '';
+    if (!name) return { name: '', movies: [], series: [] };
+    const like = likePattern(name.toLowerCase());
+    const hasPerson = (people: IProviderPerson[]) => people.some((person) => person.name === name);
+    const movieRows: Array<{ id: string; listPeople: string | null }> = await this.movies.query(
+      `SELECT id, listPeople FROM movies WHERE listPeople LIKE ? ESCAPE '\\'`, [like],
+    );
+    const movieIds = new Set(movieRows.filter((row) => {
+      try { return hasPerson(row.listPeople ? JSON.parse(row.listPeople) : []); } catch { return false; }
+    }).map((row) => row.id));
+    const movies = (await this.movieIndex(userId))
+      .filter((row) => movieIds.has(row.id))
+      .sort((a, b) => (b.year || 0) - (a.year || 0))
+      .map((row) => this.movieIndexCard(row));
+    const seriesRows = await this.series.createQueryBuilder('s')
+      .where(`s.providerJson LIKE :like ESCAPE '\\'`, { like })
+      .getMany();
+    const series = seriesRows
+      .filter((row) => hasPerson(providerListFields(row.providerJson).people))
+      .sort((a, b) => (b.year || 0) - (a.year || 0))
+      .map((row) => this.seriesCard(row));
+    return { name, movies, series };
   }
 
   async moviesList(userId: string, unwatched?: boolean) {
@@ -382,23 +540,38 @@ export class LibraryService implements OnModuleInit {
 
   async albumsList() {
     const rows = await this.albums.find({ relations: ['artist'], order: { title: 'ASC' } });
-    return rows.map((album) => this.albumCard(album));
+    const countMap = await this.albumTrackCounts(rows.map((row) => row.id));
+    return rows.map((album) => this.albumCard(album, countMap.get(album.id) || 0));
   }
 
   async albumGet(id: string, userId: string) {
-    const album = await this.albums.findOne({ where: { id }, relations: ['artist', 'tracks', 'tracks.files'] });
+    const album = await this.albums.findOne({
+      where: { id },
+      relations: ['artist', 'tracks', 'tracks.files', 'tracks.artist'],
+    });
     if (!album) throw new NotFoundException('Album not found');
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.TRACK } });
     const map = new Map(states.map((s) => [s.itemId, s]));
     const tracks = [...(album.tracks || [])].sort((a, b) => (a.discNumber || 0) - (b.discNumber || 0) || (a.trackNumber || 0) - (b.trackNumber || 0));
+    const siblings = await this.albums.find({
+      where: { artistId: album.artistId, id: Not(id) },
+      relations: ['artist'],
+      order: { year: 'DESC' },
+      take: 12,
+    });
+    const firstFile = tracks.find((track) => track.files?.length)?.files?.[0];
+    const siblingCounts = await this.albumTrackCounts(siblings.map((row) => row.id));
     return {
-      ...this.albumCard(album),
+      ...this.albumCard(album, tracks.length),
+      audioSummary: this.albumAudioSummary(firstFile),
+      moreBy: siblings.map((row) => this.albumCard(row, siblingCounts.get(row.id) || 0)),
       tracks: tracks.map((track) => ({
         id: track.id,
         title: track.title,
         trackNumber: track.trackNumber,
         discNumber: track.discNumber,
         duration: track.duration,
+        artistName: track.artist?.name || album.artist?.name || '',
         files: (track.files || []).map((file) => this.filePublic(file)),
         playback: this.playbackPublic(map.get(track.id)),
       })),
@@ -462,7 +635,7 @@ export class LibraryService implements OnModuleInit {
 
   async unmatched(kind?: MatchKind) {
     const files = await this.files.find({
-      where: { movieId: IsNull(), episodeId: IsNull(), trackId: IsNull() },
+      where: { movieId: IsNull(), episodeId: IsNull(), trackId: IsNull(), damageError: IsNull() },
       relations: ['libraryRoot'],
       order: { path: 'ASC' },
     });
@@ -473,6 +646,61 @@ export class LibraryService implements OnModuleInit {
         libraryKind: file.libraryRoot?.kind || null,
         matchHint: this.matchHint(file),
       }));
+  }
+
+  async damagedList() {
+    const unmarked = await this.files.find({
+      where: { damageError: IsNull(), ffprobeJson: IsNull(), duration: IsNull(), videoCodec: IsNull() },
+    });
+    if (unmarked.length) {
+      const now = new Date();
+      for (const file of unmarked) {
+        file.damageKind = 'probe';
+        file.damageError = 'ffprobe could not read this file';
+        file.damagedAt = now;
+      }
+      await this.files.save(unmarked);
+    }
+    const files = await this.files.find({
+      where: { damageError: Not(IsNull()) },
+      relations: ['libraryRoot'],
+      order: { path: 'ASC' },
+    });
+    const coverRetryCount = await this.match.coverRetryCount();
+    return {
+      files: files.map((file) => ({
+        ...this.filePublic(file, true),
+        libraryKind: file.libraryRoot?.kind || null,
+      })),
+      coverRetryCount,
+    };
+  }
+
+  async fileDiagnose(id: string) {
+    const file = await this.files.findOne({ where: { id } });
+    if (!file) throw new NotFoundException('File not found');
+    const exists = fs.existsSync(file.path);
+    const result = exists
+      ? await this.ffmpeg.probeDiagnose(file.path)
+      : { ok: false, command: '', stdout: '', stderr: '', parsed: null, error: 'File is missing on disk' };
+    const format = result.parsed && typeof result.parsed === 'object' && 'format' in result.parsed
+      ? (result.parsed as { format?: Record<string, unknown> }).format
+      : undefined;
+    return {
+      ...this.filePublic(file, true),
+      exists,
+      ...result,
+      formatName: typeof format?.format_name === 'string' ? format.format_name : null,
+      formatDuration: format?.duration != null ? String(format.duration) : null,
+    };
+  }
+
+  async fileOpen(id: string) {
+    const file = await this.files.findOne({ where: { id } });
+    if (!file) throw new NotFoundException('File not found');
+    if (!fs.existsSync(file.path)) throw new NotFoundException('File is missing on disk');
+    spawn('cmd.exe', ['/c', 'start', '', file.path], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    return { ok: true };
   }
 
   async fileGet(id: string) {
@@ -691,10 +919,11 @@ export class LibraryService implements OnModuleInit {
       .getMany();
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.MOVIE } });
     const map = new Map(states.map((row) => [row.itemId, row]));
+    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id));
     return {
       movies: movies.map((movie) => this.movieCard(movie, map.get(movie.id))),
       series: series.map((row) => this.seriesCard(row)),
-      albums: albums.map((album) => this.albumCard(album)),
+      albums: albums.map((album) => this.albumCard(album, albumCounts.get(album.id) || 0)),
     };
   }
 
@@ -706,13 +935,13 @@ export class LibraryService implements OnModuleInit {
 
   private async continueWatching(userId: string) {
     const rows = await this.states.find({
-      where: { userId, watched: false },
+      where: { userId, watched: false, itemKind: Not(ItemKind.TRACK) },
       order: { updatedAt: 'DESC' },
       take: 24,
     });
     const items: Array<Record<string, unknown>> = [];
     for (const row of rows) {
-      if (row.positionSeconds < 8) continue;
+      if (row.itemKind === ItemKind.TRACK || row.positionSeconds < 8) continue;
       const hydrated = await this.historyItemHydrate(row);
       if (hydrated) items.push(hydrated);
     }
@@ -936,14 +1165,39 @@ export class LibraryService implements OnModuleInit {
     }
   }
 
-  private albumCard(album: Album) {
+  private async albumTrackCounts(albumIds: string[]) {
+    if (!albumIds.length) return new Map<string, number>();
+    const counts = await this.tracks.createQueryBuilder('t')
+      .select('t.albumId', 'albumId')
+      .addSelect('COUNT(*)', 'n')
+      .where('t.albumId IN (:...ids)', { ids: albumIds })
+      .groupBy('t.albumId')
+      .getRawMany<{ albumId: string; n: string }>();
+    return new Map(counts.map((row) => [row.albumId, Number(row.n)]));
+  }
+
+  private albumCard(album: Album, trackCount = 0) {
+    const artistName = album.artist?.name || '';
     return {
       id: album.id,
       title: album.title,
       year: album.year,
-      artistName: album.artist?.name || '',
+      artistName,
+      artistId: album.artistId,
       coverUrl: this.imageUrl(album.coverPath),
+      trackCount,
+      albumKind: albumKindInfer(album.title, artistName, trackCount),
+      createdAt: album.createdAt ? new Date(album.createdAt).toISOString() : undefined,
     };
+  }
+
+  private albumAudioSummary(file?: MediaFile | null) {
+    if (!file) return null;
+    let codecs: string[] = [];
+    try { codecs = file.audioCodecs ? JSON.parse(file.audioCodecs) : []; } catch { codecs = []; }
+    const codec = (codecs[0] || path.extname(file.path).replace('.', '') || 'audio').toUpperCase();
+    const mb = file.size ? Math.max(1, Math.round(file.size / (1024 * 1024))) : null;
+    return mb ? `${codec} · ${mb} MB` : codec;
   }
 
   private imageUrl(relative: string | null | undefined): string | null {
@@ -984,6 +1238,9 @@ export class LibraryService implements OnModuleInit {
       movieId: file.movieId,
       episodeId: file.episodeId,
       trackId: file.trackId,
+      damageKind: file.damageKind,
+      damageError: file.damageError,
+      damagedAt: file.damagedAt,
     };
   }
 
@@ -1127,3 +1384,12 @@ export class LibraryService implements OnModuleInit {
     return out;
   }
 }
+
+const albumKindInfer = (title: string, artist: string, _trackCount: number): 'album' | 'single' | 'compilation' => {
+  const who = artist.trim().toLowerCase();
+  const name = title.toLowerCase();
+  if (who === 'various' || who === 'various artists' || who.startsWith('various artists')) return 'compilation';
+  if (/\b(compilation|greatest hits|best of|anthology)\b/.test(name)) return 'compilation';
+  if (/^\(cdm\)|\b(single|promo)\b|\b e\.?p\.?\b|\bep\b/.test(name)) return 'single';
+  return 'album';
+};

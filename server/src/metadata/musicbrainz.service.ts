@@ -12,6 +12,7 @@ export interface IMbReleaseHit {
   title: string;
   artist: string;
   year: number | null;
+  releaseGroupId: string | null;
 }
 
 @Injectable()
@@ -27,7 +28,7 @@ export class MusicBrainzService {
 
   async releaseGet(releaseId: string): Promise<IMbReleaseHit | null> {
     try {
-      const row = await this.get<any>(`/release/${encodeURIComponent(releaseId)}?fmt=json&inc=artist-credits`);
+      const row = await this.get<any>(`/release/${encodeURIComponent(releaseId)}?fmt=json&inc=artist-credits+release-groups`);
       return this.releaseHit(row, '');
     } catch {
       return null;
@@ -50,23 +51,58 @@ export class MusicBrainzService {
     }));
   }
 
-  async coverDownload(releaseId: string, destRelative: string): Promise<string | null> {
-    await this.throttle();
+  async coverDownload(
+    mbid: string,
+    destRelative: string,
+    kind: 'release' | 'release-group' = 'release',
+  ): Promise<string | null> {
     const dest = path.join(dataDirEnsure(), 'images', destRelative);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    try {
-      const res = await fetch(`${COVER}/release/${releaseId}/front-500`, {
-        headers: { 'User-Agent': USER_AGENT },
-        redirect: 'follow',
-      });
-      if (!res.ok) return null;
-      const buffer = Buffer.from(await res.arrayBuffer());
-      fs.writeFileSync(dest, buffer);
-      return destRelative;
-    } catch (err) {
-      this.logger.warn(`Cover Art Archive failed for ${releaseId}: ${String(err)}`);
-      return null;
+    const maxTries = 4;
+    for (let attempt = 0; attempt < maxTries; attempt += 1) {
+      await this.throttle();
+      try {
+        const res = await fetch(`${COVER}/${kind}/${mbid}/front-500`, {
+          headers: { 'User-Agent': USER_AGENT },
+          redirect: 'follow',
+        });
+        if (res.ok) {
+          const buffer = Buffer.from(await res.arrayBuffer());
+          fs.writeFileSync(dest, buffer);
+          return destRelative;
+        }
+        if (res.status === 404) return null;
+        const lastError = `Cover Art Archive ${res.status}`;
+        if (res.status !== 503 && res.status !== 429 && res.status !== 500) {
+          this.logger.warn(`Cover Art Archive failed for ${mbid}: ${lastError}`);
+          return null;
+        }
+        if (attempt < maxTries - 1) {
+          this.logger.warn(`${lastError}, retry ${attempt + 1}/${maxTries - 1}`);
+          await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
+        }
+      } catch (err) {
+        this.logger.warn(`Cover Art Archive failed for ${mbid}: ${String(err)}`);
+        if (attempt < maxTries - 1) await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
+      }
     }
+    return null;
+  }
+
+  async coverDownloadBest(hits: IMbReleaseHit[], destRelative: string): Promise<{ path: string; releaseId: string } | null> {
+    const seen = new Set<string>();
+    for (const hit of hits) {
+      if (!hit.id || seen.has(`release:${hit.id}`)) continue;
+      seen.add(`release:${hit.id}`);
+      const fromRelease = await this.coverDownload(hit.id, destRelative, 'release');
+      if (fromRelease) return { path: fromRelease, releaseId: hit.id };
+      if (hit.releaseGroupId && !seen.has(`group:${hit.releaseGroupId}`)) {
+        seen.add(`group:${hit.releaseGroupId}`);
+        const fromGroup = await this.coverDownload(hit.releaseGroupId, destRelative, 'release-group');
+        if (fromGroup) return { path: fromGroup, releaseId: hit.id };
+      }
+    }
+    return null;
   }
 
   private releaseHit(row: any, fallbackArtist: string): IMbReleaseHit {
@@ -75,6 +111,7 @@ export class MusicBrainzService {
       title: row.title,
       artist: row['artist-credit']?.[0]?.name || fallbackArtist,
       year: row.date ? Number(String(row.date).slice(0, 4)) : null,
+      releaseGroupId: row['release-group']?.id || null,
     };
   }
 
@@ -83,10 +120,21 @@ export class MusicBrainzService {
   }
 
   private async get<T>(pathname: string): Promise<T> {
-    await this.throttle();
-    const res = await fetch(`${MB}${pathname}`, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
-    return res.json() as Promise<T>;
+    const maxTries = 4;
+    let lastError = 'MusicBrainz request failed';
+    for (let attempt = 0; attempt < maxTries; attempt += 1) {
+      await this.throttle();
+      const res = await fetch(`${MB}${pathname}`, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } });
+      if (res.ok) return res.json() as Promise<T>;
+      lastError = `MusicBrainz ${res.status}`;
+      if (res.status !== 503 && res.status !== 429) throw new Error(lastError);
+      if (attempt < maxTries - 1) {
+        const wait = 1000 * (2 ** attempt);
+        this.logger.warn(`${lastError}, retry ${attempt + 1}/${maxTries - 1} in ${wait}ms`);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+    throw new Error(lastError);
   }
 
   private async throttle() {

@@ -4,7 +4,7 @@ import { providerListFields } from '../library/provider-fields';
 import { MediaFile } from './media-file.entity';
 
 /** Bump when the list-field derivation changes so existing rows are recomputed at startup. */
-export const MOVIE_LIST_FIELDS_VERSION = 1;
+export const MOVIE_LIST_FIELDS_VERSION = 2;
 
 @Entity('movies')
 export class Movie {
@@ -25,6 +25,8 @@ export class Movie {
   @Column('integer', { nullable: true }) listRuntime: number | null;
   @Column('text', { nullable: true }) listRating: string | null;
   @Column('real', { nullable: true }) listScore: number | null;
+  /** JSON [{ name, job }] of directors and top cast, for people search. */
+  @Column('text', { nullable: true }) listPeople: string | null;
   @Column('integer', { default: 0 }) listVersion: number;
 
   @OneToMany(() => MediaFile, (file) => file.movie) files: MediaFile[];
@@ -43,6 +45,7 @@ export class Movie {
     this.listRuntime = fields.runtime;
     this.listRating = fields.rating;
     this.listScore = fields.score;
+    this.listPeople = JSON.stringify(fields.people);
     this.listVersion = MOVIE_LIST_FIELDS_VERSION;
   }
 }

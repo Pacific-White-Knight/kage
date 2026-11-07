@@ -188,6 +188,31 @@ export class FfmpegService {
     };
   }
 
+  async probeDiagnose(filePath: string) {
+    await this.resolve();
+    const ffprobe = this.ffprobeGet();
+    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath];
+    const command = `${ffprobe} ${args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')}`;
+    try {
+      const { stdout, stderr } = await execFileAsync(ffprobe, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+      let parsed: Record<string, unknown> | null = null;
+      try { parsed = stdout.trim() ? JSON.parse(stdout) as Record<string, unknown> : null; } catch { parsed = null; }
+      return { ok: true, command, stdout: stdout || '', stderr: stderr || '', parsed };
+    } catch (err) {
+      const failed = err as { message?: string; stdout?: string; stderr?: string };
+      let parsed: Record<string, unknown> | null = null;
+      try { parsed = failed.stdout?.trim() ? JSON.parse(failed.stdout) as Record<string, unknown> : null; } catch { parsed = null; }
+      return {
+        ok: false,
+        command,
+        stdout: failed.stdout || '',
+        stderr: failed.stderr || '',
+        parsed,
+        error: failed.message || String(err),
+      };
+    }
+  }
+
   audioTracksFromRaw(raw: unknown): IAudioTrack[] {
     const streams = (raw && typeof raw === 'object' && 'streams' in raw
       ? (raw as { streams?: Array<Record<string, unknown>> }).streams

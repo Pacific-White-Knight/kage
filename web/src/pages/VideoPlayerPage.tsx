@@ -3,8 +3,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Hls from 'hls.js';
 import { getJson, putJson } from '../api';
 import { NinjaEqLoader } from '../components/NinjaEqLoader';
-import { audioLabel, audioTrackLabel, audioTrackSub, codecLabel, posterTone, qualityFromHeight, runtimeLabel, timeLabel } from '../lib/format';
-import { IAudioTrack, IEpisode, IMediaFile, IMediaSegment, ISeriesCard } from '../types';
+import { PlayerSwitch } from '../components/PlayerSwitch';
+import { IPostPlayRow, PostPlayScreen } from '../components/PostPlayScreen';
+import {
+  audioLabel, audioTrackLabel, audioTrackSub, codecLabel, posterTone, preferredFileId,
+  qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
+} from '../lib/format';
+import { IAudioTrack, IEpisode, IMediaFile, IMediaSegment, IMovieCard, ISeriesCard } from '../types';
 
 interface IPlaybackSession {
   mode: 'direct' | 'hls';
@@ -81,6 +86,31 @@ const bufferedAhead = (video: HTMLVideoElement) => {
   }
   return ranges.length ? Math.max(0, ranges.end(0) - ranges.start(0)) : 0;
 };
+
+const AP_EP_KEY = 'mn-autoplay-episode';
+const AP_SUGGEST_KEY = 'mn-autoplay-suggestions';
+const COUNT_S = 10;
+const CREDITS_FALLBACK = 25;
+
+const flagLoad = (key: string, fallback: boolean) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch { /* ignore */ }
+  return fallback;
+};
+
+const flagSave = (key: string, value: boolean) => {
+  try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* ignore */ }
+};
+
+const episodeMinutes = (episode?: IEpisode | null) => {
+  const duration = episode?.files[0]?.duration;
+  return duration ? Math.max(1, Math.round(duration / 60)) : null;
+};
+
+const episodeFileId = (episode?: IEpisode | null) => preferredFileId(episode?.files) || episode?.files[0]?.id || '';
 
 const fileHasAudio = (file: IMediaFile) => Array.isArray(file.audioCodecs) && file.audioCodecs.length > 0;
 
@@ -188,12 +218,28 @@ export const VideoPlayerPage = () => {
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
-  const [upNextLeft, setUpNextLeft] = useState(10);
+  const [postPlay, setPostPlay] = useState(false);
+  const [ppCount, setPpCount] = useState(COUNT_S);
+  const [autoplayEp, setAutoplayEp] = useState(() => flagLoad(AP_EP_KEY, true));
+  const [autoplaySuggest, setAutoplaySuggest] = useState(() => flagLoad(AP_SUGGEST_KEY, false));
+  const [similarMovies, setSimilarMovies] = useState<IMovieCard[]>([]);
+  const [featuredMovie, setFeaturedMovie] = useState<IMovieCard | null>(null);
+  const [similarShows, setSimilarShows] = useState<ISeriesCard[]>([]);
+  const [featuredShow, setFeaturedShow] = useState<ISeriesCard | null>(null);
+  const postPlayRef = useRef(false);
+  postPlayRef.current = postPlay;
 
   useEffect(() => {
     setSeekStart(urlStart);
     setPanel(null);
     setUpNextDismissed(false);
+    postPlayRef.current = false;
+    setPostPlay(false);
+    setPpCount(COUNT_S);
+    setSimilarMovies([]);
+    setFeaturedMovie(null);
+    setSimilarShows([]);
+    setFeaturedShow(null);
     setSeries(null);
     setHasFreeze(false);
     setAudioIndex(0);
@@ -366,10 +412,10 @@ export const VideoPlayerPage = () => {
     });
   };
 
-  const flash = (text: string) => {
+  const flash = (text: string, ms = 700) => {
     setToast(text);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 700);
+    toastTimer.current = window.setTimeout(() => setToast(''), ms);
   };
 
   const seekTo = (absolute: number, label?: string) => {
@@ -485,7 +531,7 @@ export const VideoPlayerPage = () => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement) return;
       const key = event.key.toLowerCase();
-      if (event.code === 'Space' || key === 'k') { event.preventDefault(); togglePlay(); }
+      if (event.code === 'Space' || key === 'k') { event.preventDefault(); if (!postPlay) togglePlay(); }
       if (event.key === 'ArrowRight') seekTo(currentRef.current + 30, '+30s');
       if (event.key === 'ArrowLeft') seekTo(currentRef.current - 10, '−10s');
       if (key === 'f') toggleFullscreen();
@@ -508,14 +554,39 @@ export const VideoPlayerPage = () => {
   });
 
   const shown = scrub ?? current;
+  const remaining = Math.max(0, duration - shown);
   const playedPct = duration ? (shown / duration) * 100 : 0;
   const readyPct = duration ? (readyEnd / duration) * 100 : 0;
   const readyLeft = duration ? (startRef.current / duration) * 100 : 0;
   const intro = info?.segments?.find((segment) => segment.kind === 'intro');
   const credits = info?.segments?.find((segment) => segment.kind === 'credits');
   const inIntro = Boolean(intro && shown >= intro.startSeconds && shown < intro.endSeconds);
-  const inCredits = Boolean(credits && shown >= credits.startSeconds && shown < credits.endSeconds);
-  const showUpNext = inCredits && Boolean(info?.nextFileId) && !upNextDismissed;
+  const creditsStart = credits?.startSeconds ?? (duration > CREDITS_FALLBACK ? duration - CREDITS_FALLBACK : null);
+  const inCredits = Boolean(
+    !postPlay
+    && !upNextDismissed
+    && duration > 0
+    && creditsStart != null
+    && shown >= creditsStart
+    && shown < duration - 0.05,
+  );
+  const isMovie = Boolean(info?.file.movieId);
+  const locateEpisode = (id?: string | null) => {
+    if (!id || !series?.seasons) return null;
+    for (const season of series.seasons) {
+      const episode = season.episodes.find((row) => row.files.some((file) => file.id === id));
+      if (episode) return { season, episode };
+    }
+    return null;
+  };
+  const currentLoc = locateEpisode(fileId);
+  const nextLoc = locateEpisode(info?.nextFileId);
+  const seasonFinale = Boolean(currentLoc && nextLoc && nextLoc.season.seasonNumber !== currentLoc.season.seasonNumber);
+  const seriesFinale = Boolean(info?.file.episodeId && !info.nextFileId);
+  const suggestMode = isMovie || seriesFinale;
+  const autoplayOn = suggestMode ? autoplaySuggest : autoplayEp;
+  const showUpNext = inCredits && !suggestMode && Boolean(info?.nextFileId);
+  const showMovieCredits = inCredits && suggestMode;
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null;
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
@@ -531,10 +602,10 @@ export const VideoPlayerPage = () => {
   const chapterMarks = [intro?.startSeconds, intro?.endSeconds, credits?.startSeconds]
     .filter((value): value is number => typeof value === 'number' && duration > 0)
     .map((value) => (value / duration) * 100);
-  const currentSeason = series?.seasons?.find((season) => season.seasonNumber === info?.seasonNumber)
+  const currentSeason = currentLoc?.season
+    || series?.seasons?.find((season) => season.seasonNumber === info?.seasonNumber)
     || series?.seasons?.[0];
-  const nextEpisode: IEpisode | undefined = currentSeason?.episodes.find((episode) => episode.files[0]?.id === info?.nextFileId)
-    || currentSeason?.episodes.find((episode) => (episode.episodeNumber || 0) === (info?.episodeNumber || 0) + 1);
+  const nextEpisode = nextLoc?.episode;
   const audioTracks = info?.audioTracks?.length
     ? info.audioTracks
     : (info?.file.audioCodecs || []).map((codec, index) => ({
@@ -552,22 +623,296 @@ export const VideoPlayerPage = () => {
     ? audioTrackLabel(selectedAudio)
     : audioLabel(info?.file.audioCodecs || []) || 'Audio';
 
+  const laterEpisodes = (nextLoc?.season.episodes || []).filter((episode) => episode.episodeNumber > (nextLoc?.episode.episodeNumber || 0)).slice(0, 4);
+
+  const playEpisode = (episode?: IEpisode | null) => {
+    const id = episodeFileId(episode);
+    if (id) playFile(id);
+  };
+
+  const playMovieId = (id: string) => {
+    void getJson<IMovieCard>(`/api/movies/${id}`).then((movie) => {
+      const file = preferredFileId(movie.files);
+      if (file) playFile(file);
+      else navigate(`/movies/${id}`);
+    });
+  };
+
+  const playSeriesId = (id: string) => {
+    void getJson<ISeriesCard>(`/api/series/${id}`).then((show) => {
+      const episodes = (show.seasons || []).flatMap((season) => season.episodes);
+      const next = episodes.find((episode) => !episode.playback.watched && episodeFileId(episode)) || episodes.find((episode) => episodeFileId(episode));
+      const file = episodeFileId(next);
+      if (file) playFile(file);
+      else navigate(`/tv/${id}`);
+    });
+  };
+
+  const openPostPlay = useCallback(() => {
+    if (postPlayRef.current) return;
+    postPlayRef.current = true;
+    setPostPlay(true);
+    setPpCount(COUNT_S);
+    setPanel(null);
+    const video = videoRef.current;
+    if (video && !video.paused) video.pause();
+    if (itemId && duration) {
+      lastSaved.current = 0;
+      void putJson('/api/progress', {
+        itemKind,
+        itemId,
+        positionSeconds: duration,
+        durationSeconds: duration,
+        watched: true,
+      });
+    }
+  }, [duration, itemId, itemKind]);
+
+  const replay = () => {
+    postPlayRef.current = false;
+    setPostPlay(false);
+    setUpNextDismissed(false);
+    setPpCount(COUNT_S);
+    const video = videoRef.current;
+    seekTo(0);
+    if (video) {
+      const play = () => { void video.play().catch(() => undefined); };
+      video.addEventListener('seeked', play, { once: true });
+      if (!video.seeking) play();
+    }
+  };
+
+  const playNext = () => {
+    if (nextLoc) {
+      flash(`Now playing · ${nextLoc.episode.title}`, 1600);
+      playEpisode(nextLoc.episode);
+      return;
+    }
+    if (suggestMode && featuredMovie?.id) {
+      flash(`Now playing · ${featuredMovie.title}`, 1600);
+      playMovieId(featuredMovie.id);
+      return;
+    }
+    if (suggestMode && featuredShow?.id) {
+      flash(`Now playing · ${featuredShow.title}`, 1600);
+      playSeriesId(featuredShow.id);
+      return;
+    }
+  };
+
+  const toggleAutoplay = () => {
+    if (suggestMode) {
+      const next = !autoplaySuggest;
+      setAutoplaySuggest(next);
+      flagSave(AP_SUGGEST_KEY, next);
+    } else {
+      const next = !autoplayEp;
+      setAutoplayEp(next);
+      flagSave(AP_EP_KEY, next);
+    }
+    setPpCount(COUNT_S);
+  };
+
+  const upNextStarted = useRef(false);
   useEffect(() => {
-    const nextId = info?.nextFileId;
-    if (!showUpNext || !nextId) return;
-    setUpNextLeft(10);
+    if (!showUpNext) {
+      upNextStarted.current = false;
+      return;
+    }
+    if (scrub !== null || !autoplayEp || !info?.nextFileId || remaining > 15 || upNextStarted.current) return;
+    upNextStarted.current = true;
+    playFile(info.nextFileId);
+  }, [showUpNext, autoplayEp, info?.nextFileId, remaining, scrub]);
+
+  useEffect(() => {
+    if (!postPlay || !autoplayOn) return;
     const timer = window.setInterval(() => {
-      setUpNextLeft((left) => {
+      setPpCount((left) => {
         if (left <= 1) {
           window.clearInterval(timer);
-          playFile(nextId);
           return 0;
         }
         return left - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [showUpNext, info?.nextFileId, navigate]);
+  }, [postPlay, autoplayOn]);
+
+  const postPlayStarted = useRef(false);
+  useEffect(() => {
+    if (!postPlay) {
+      postPlayStarted.current = false;
+      return;
+    }
+    if (!autoplayOn || ppCount > 0 || postPlayStarted.current) return;
+    postPlayStarted.current = true;
+    playNext();
+  }, [postPlay, autoplayOn, ppCount]);
+
+  useEffect(() => {
+    const movieId = info?.file.movieId;
+    if (!movieId || !suggestMode) return;
+    let cancelled = false;
+    void getJson<IMovieCard[]>(`/api/movies/${movieId}/similar`).then((rows) => {
+      if (cancelled) return;
+      setSimilarMovies(rows);
+      const first = rows[0];
+      if (first) {
+        void getJson<IMovieCard>(`/api/movies/${first.id}`).then((full) => {
+          if (!cancelled) setFeaturedMovie(full);
+        }).catch(() => undefined);
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [info?.file.movieId, suggestMode]);
+
+  useEffect(() => {
+    if (!seriesFinale || !series) return;
+    let cancelled = false;
+    void getJson<ISeriesCard[]>('/api/series').then((rows) => {
+      if (cancelled) return;
+      const picks = similarByGenre(series, rows, 8);
+      setSimilarShows(picks);
+      const first = picks[0];
+      if (first) {
+        void getJson<ISeriesCard>(`/api/series/${first.id}`).then((full) => {
+          if (!cancelled) setFeaturedShow(full);
+        });
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [seriesFinale, series]);
+
+  const counting = postPlay && autoplayOn;
+  const apLabel = suggestMode ? 'Autoplay suggestions' : 'Autoplay next episode';
+  const apSub = autoplayOn ? 'On · starts after 10s' : 'Off';
+  const upNextTag = `${seasonFinale ? 'NEXT SEASON' : 'UP NEXT'}${autoplayEp ? ` · ${Math.max(0, Math.ceil(remaining - 15))}s` : ''}`;
+  const upNextFill = autoplayEp ? `${Math.min(100, (1 - Math.max(0, remaining - 15) / 10) * 100)}%` : '0%';
+  const upNextTitle = nextEpisode
+    ? (seasonFinale
+      ? `S${nextLoc?.season.seasonNumber} · E${nextEpisode.episodeNumber} — ${nextEpisode.title}`
+      : `E${nextEpisode.episodeNumber} — ${nextEpisode.title}`)
+    : (info?.nextTitle || 'Next episode');
+  const upNextMeta = [
+    seasonFinale ? (nextLoc?.season.title || `Season ${nextLoc?.season.seasonNumber}`) : null,
+    episodeMinutes(nextEpisode) ? `${episodeMinutes(nextEpisode)}m` : null,
+  ].filter(Boolean).join(' · ');
+
+  const seriesTitle = series?.title || heading;
+  const seasonN = currentLoc?.season.seasonNumber;
+  const nextSeasonN = nextLoc?.season.seasonNumber;
+  const seasonCount = currentLoc?.season.episodes.length || 0;
+  const seriesCount = series?.episodeCount || series?.seasons?.reduce((n, s) => n + s.episodes.length, 0) || 0;
+  const featuredMoviePick = featuredMovie || similarMovies[0] || null;
+  const featuredShowPick = featuredShow || similarShows[0] || null;
+  const episodeRows = (episodes: IEpisode[]): IPostPlayRow[] => episodes.map((episode) => ({
+    id: episode.id,
+    title: `E${episode.episodeNumber} — ${episode.title}`,
+    meta: episodeMinutes(episode) ? runtimeLabel(episodeMinutes(episode)) : '',
+    imageUrl: episode.stillUrl,
+    onPick: () => playEpisode(episode),
+  }));
+
+  let ppFinishedTag = '✓ FINISHED';
+  let ppFinishedLabel = heading;
+  let ppKicker = '';
+  let ppTitle = heading;
+  let ppMeta = '';
+  let ppSynopsis: string | null | undefined;
+  let ppImage: string | null | undefined;
+  let ppPlayStatic = '▶ Play';
+  let ppSecondary = 'Back';
+  let ppOnSecondary = exitPlayer;
+  let ppRowTitle = '';
+  let ppRows: IPostPlayRow[] = [];
+
+  if (isMovie) {
+    ppFinishedLabel = [info?.title || heading, info?.subtitle?.split(' · ')[0]].filter(Boolean).join(' · ');
+    ppKicker = `BECAUSE YOU WATCHED ${(info?.title || heading).toUpperCase()}`;
+    ppTitle = featuredMoviePick?.title || 'More like this';
+    ppMeta = [
+      featuredMoviePick?.year,
+      runtimeLabel(featuredMoviePick?.runtime),
+      qualityMeta(featuredMoviePick?.quality, featuredMoviePick?.hdr),
+      featuredMoviePick?.rating,
+    ].filter(Boolean).join(' · ');
+    ppSynopsis = featuredMoviePick?.overview;
+    ppImage = featuredMoviePick?.posterUrl || featuredMoviePick?.backdropUrl;
+    ppSecondary = 'Back to Movies';
+    ppOnSecondary = () => navigate('/movies');
+    ppRowTitle = 'More like this';
+    ppRows = similarMovies.filter((row) => row.id !== featuredMoviePick?.id).slice(0, 5).map((row) => ({
+      id: row.id,
+      title: row.title,
+      meta: row.year ? String(row.year) : '',
+      imageUrl: row.posterUrl,
+      to: `/movies/${row.id}`,
+      onPick: () => navigate(`/movies/${row.id}`),
+    }));
+  } else if (seriesFinale) {
+    const seasons = featuredShowPick?.seasonCount || featuredShowPick?.seasons?.length;
+    const eps = featuredShowPick?.episodeCount;
+    const firstSeason = featuredShowPick?.seasons?.[0];
+    const firstEp = firstSeason?.episodes.find((episode) => episodeFileId(episode));
+    ppFinishedTag = '✓ SERIES COMPLETE';
+    ppFinishedLabel = `${seriesTitle} · ${seriesCount} of ${seriesCount} episodes watched`;
+    ppKicker = `BECAUSE YOU WATCHED ${seriesTitle.toUpperCase()}`;
+    ppTitle = featuredShowPick?.title || 'More shows like this';
+    ppMeta = [
+      seasons ? `${seasons} season${seasons === 1 ? '' : 's'}` : null,
+      eps ? `${eps} episode${eps === 1 ? '' : 's'}` : null,
+      featuredShowPick?.studios?.[0],
+    ].filter(Boolean).join(' · ');
+    ppSynopsis = featuredShowPick?.overview;
+    ppImage = featuredShowPick?.backdropUrl || featuredShowPick?.posterUrl;
+    ppPlayStatic = firstSeason && firstEp
+      ? `▶ Play S${firstSeason.seasonNumber} E${firstEp.episodeNumber}`
+      : '▶ Play';
+    ppSecondary = 'Back to TV Shows';
+    ppOnSecondary = () => navigate('/tv');
+    ppRowTitle = 'More shows like this';
+    ppRows = similarShows.filter((row) => row.id !== featuredShowPick?.id).slice(0, 5).map((row) => ({
+      id: row.id,
+      title: row.title,
+      meta: row.seasonCount ? `${row.seasonCount} season${row.seasonCount === 1 ? '' : 's'}` : '',
+      imageUrl: row.backdropUrl || row.posterUrl,
+      onPick: () => navigate(`/tv/${row.id}`),
+    }));
+  } else if (seasonFinale && nextLoc && nextEpisode) {
+    ppFinishedTag = `✓ SEASON ${seasonN} COMPLETE`;
+    ppFinishedLabel = `${seriesTitle} · ${seasonCount} of ${seasonCount} episodes watched`;
+    ppKicker = `SEASON ${nextSeasonN} · E${nextEpisode.episodeNumber}`;
+    ppTitle = nextEpisode.title;
+    ppMeta = [
+      episodeMinutes(nextEpisode) ? runtimeLabel(episodeMinutes(nextEpisode)) : null,
+      nextEpisode.airDate?.slice(0, 4) || (series?.year ? String(series.year) : ''),
+      `${nextLoc.season.episodes.length} episodes in season`,
+    ].filter(Boolean).join(' · ');
+    ppSynopsis = nextEpisode.overview;
+    ppImage = nextEpisode.stillUrl;
+    ppPlayStatic = `▶ Start Season ${nextSeasonN}`;
+    ppSecondary = 'All seasons';
+    ppOnSecondary = () => { if (info?.seriesId) navigate(`/tv/${info.seriesId}`); };
+    ppRowTitle = nextLoc.season.title || `Season ${nextSeasonN}`;
+    ppRows = episodeRows(laterEpisodes);
+  } else if (nextLoc && nextEpisode) {
+    ppFinishedLabel = `${seriesTitle} · S${seasonN} E${currentLoc?.episode.episodeNumber} — ${currentLoc?.episode.title || heading}`;
+    ppKicker = `UP NEXT · S${nextLoc.season.seasonNumber} · E${nextEpisode.episodeNumber}`;
+    ppTitle = nextEpisode.title;
+    ppMeta = [
+      episodeMinutes(nextEpisode) ? runtimeLabel(episodeMinutes(nextEpisode)) : null,
+      nextEpisode.airDate?.slice(0, 4) || (series?.year ? String(series.year) : ''),
+    ].filter(Boolean).join(' · ');
+    ppSynopsis = nextEpisode.overview;
+    ppImage = nextEpisode.stillUrl;
+    ppPlayStatic = `▶ Play E${nextEpisode.episodeNumber}`;
+    ppSecondary = 'All episodes';
+    ppOnSecondary = () => { if (info?.seriesId) navigate(`/tv/${info.seriesId}`); };
+    ppRowTitle = `Later in Season ${nextLoc.season.seasonNumber}`;
+    ppRows = episodeRows(laterEpisodes);
+  }
+
+  const ppPlayLabel = counting ? `Playing in ${ppCount}s` : ppPlayStatic;
 
   const optionRow = (label: string, sub: string, selected: boolean, onPick: () => void) => (
     <button
@@ -588,7 +933,7 @@ export const VideoPlayerPage = () => {
   return (
     <div
       ref={shellRef}
-      className={`fixed inset-0 z-50 bg-black text-[#F2F0EB] outline-none ${chromeVisible ? 'cursor-default' : 'cursor-none'}`}
+      className={`fixed inset-0 z-50 bg-black text-[#F2F0EB] outline-none ${postPlay || chromeVisible ? 'cursor-default' : 'cursor-none'}`}
       tabIndex={0}
       onMouseMove={showChrome}
     >
@@ -620,7 +965,9 @@ export const VideoPlayerPage = () => {
           const buffered = el.buffered.length ? el.buffered.end(el.buffered.length - 1) : el.duration || 0;
           setReadyEnd(startRef.current + (Number.isFinite(buffered) ? buffered : 0));
           saveProgress(abs);
+          if (duration && abs >= duration - 0.35) openPostPlay();
         }}
+        onEnded={openPostPlay}
       />
       <canvas
         ref={freezeCanvasRef}
@@ -635,7 +982,7 @@ export const VideoPlayerPage = () => {
       ) : null}
       {error ? <p className="absolute inset-x-0 top-24 z-10 px-8 text-center text-red-400">{error}</p> : null}
 
-      <div className={`absolute inset-0 transition-opacity duration-300 ${chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+      <div className={`absolute inset-0 transition-opacity duration-300 ${!postPlay && chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
@@ -684,6 +1031,10 @@ export const VideoPlayerPage = () => {
             onPointerUp={(event) => {
               const next = barTime(event);
               setScrub(null);
+              if (duration && next >= duration - 1.25) {
+                openPostPlay();
+                return;
+              }
               seekTo(next);
             }}
           >
@@ -836,6 +1187,9 @@ export const VideoPlayerPage = () => {
                       {SPEEDS.map((value, index) => optionRow(SPEED_LABELS[index], '', speed === value, () => speedSet(value)))}
                     </div>
                   </div>
+                  <div className="border-t border-line px-5 py-3">
+                    <PlayerSwitch on={autoplayOn} label={apLabel} sub={apSub} onToggle={toggleAutoplay} />
+                  </div>
                   <div className="border-t border-line px-5 py-3 font-mono text-[11px] leading-relaxed text-text-3">
                     {info?.mode === 'direct' && qualityId === 'original'
                       ? `${codecLabel(info.file.videoCodec)} ${sourceQuality || ''} · ${audioName} · playing the original file`
@@ -854,14 +1208,12 @@ export const VideoPlayerPage = () => {
         <div className="absolute bottom-[150px] right-8 flex w-[380px] flex-col overflow-hidden rounded-xl border border-line bg-[#141417f2] shadow-[0_20px_50px_#000000b3] backdrop-blur-md">
           <div className="relative aspect-video outline outline-1 outline-offset-[-1px] outline-white/10" style={{ background: nextEpisode?.stillUrl ? '#141417' : posterTone(info.nextTitle || 'Next') }}>
             {nextEpisode?.stillUrl ? <img src={nextEpisode.stillUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
-            <span className="absolute left-3.5 top-3 font-mono text-[11px] tracking-[0.08em] text-accent">UP NEXT · {upNextLeft}s</span>
+            <span className="absolute left-3.5 top-3 font-mono text-[11px] tracking-[0.08em] text-accent">{upNextTag}</span>
           </div>
           <div className="flex flex-col gap-3.5 p-4">
             <div>
-              <div className="text-base font-semibold">{nextEpisode ? `E${nextEpisode.episodeNumber} — ${nextEpisode.title}` : info.nextTitle}</div>
-              {nextEpisode?.files[0]?.duration ? (
-                <div className="mt-1 font-mono text-xs text-text-3">{runtimeLabel(Math.max(1, Math.round((nextEpisode.files[0].duration || 0) / 60)))}</div>
-              ) : null}
+              <div className="text-base font-semibold">{upNextTitle}</div>
+              {upNextMeta ? <div className="mt-1 font-mono text-xs text-text-3">{upNextMeta}</div> : null}
             </div>
             <div className="flex gap-2">
               <button
@@ -869,7 +1221,7 @@ export const VideoPlayerPage = () => {
                 className="relative flex h-11 flex-1 items-center justify-center overflow-hidden rounded-lg bg-accent text-sm font-semibold text-accent-on hover:bg-accent-hover"
                 onClick={() => { if (info.nextFileId) playFile(info.nextFileId); }}
               >
-                <div className="absolute inset-y-0 left-0 bg-black/15" style={{ width: `${(1 - upNextLeft / 10) * 100}%` }} />
+                <div className="absolute inset-y-0 left-0 bg-black/15" style={{ width: upNextFill, transition: 'width 1s linear' }} />
                 <span className="relative">▶ Play now</span>
               </button>
               <button
@@ -877,10 +1229,33 @@ export const VideoPlayerPage = () => {
                 className="h-11 rounded-lg bg-white/[0.12] px-4 text-sm font-medium hover:bg-white/[0.18]"
                 onClick={() => setUpNextDismissed(true)}
               >
-                Cancel
+                Watch credits
               </button>
             </div>
+            <div className="border-t border-line pt-3">
+              <PlayerSwitch on={autoplayEp} label="Autoplay next episode" onToggle={toggleAutoplay} />
+            </div>
           </div>
+        </div>
+      ) : null}
+
+      {showMovieCredits ? (
+        <div className="absolute bottom-[150px] right-8 flex gap-2">
+          <button
+            type="button"
+            className="flex h-12 items-center rounded-lg border border-line bg-[#141417e6] px-5 text-[15px] font-medium backdrop-blur-md hover:bg-surface-2"
+            onClick={() => setUpNextDismissed(true)}
+          >
+            Watch credits
+          </button>
+          <button
+            type="button"
+            className="flex h-12 items-center gap-2.5 rounded-lg bg-[#F2F0EB] px-[22px] text-[15px] font-semibold text-[#0B0B0D] shadow-[0_12px_32px_#00000080] hover:bg-white"
+            onClick={openPostPlay}
+          >
+            More like this
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
+          </button>
         </div>
       ) : null}
 
@@ -937,8 +1312,35 @@ export const VideoPlayerPage = () => {
         </>
       ) : null}
 
+      {postPlay ? (
+        <PostPlayScreen
+          finishedTag={ppFinishedTag}
+          finishedLabel={ppFinishedLabel}
+          onBack={exitPlayer}
+          onReplay={replay}
+          kicker={ppKicker}
+          title={ppTitle}
+          meta={ppMeta}
+          synopsis={ppSynopsis}
+          imageUrl={ppImage}
+          playLabel={ppPlayLabel}
+          secondaryLabel={ppSecondary}
+          onSecondary={ppOnSecondary}
+          onPlay={playNext}
+          counting={counting}
+          countLeft={ppCount}
+          autoplayOn={autoplayOn}
+          autoplayLabel={apLabel}
+          autoplaySub={apSub}
+          onToggleAutoplay={toggleAutoplay}
+          rowTitle={ppRowTitle}
+          rows={ppRows}
+          posters={isMovie}
+        />
+      ) : null}
+
       {toast ? (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[10px] bg-[#0B0B0Dcc] px-5 py-3.5 font-mono text-base">{toast}</div>
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-[10px] bg-[#0B0B0Dcc] px-5 py-3.5 font-mono text-base">{toast}</div>
       ) : null}
     </div>
   );

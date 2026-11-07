@@ -4,16 +4,18 @@ import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
 import { Menu } from '../components/Menu';
 import { Toggle } from '../components/Toggle';
+import { DamagedSection } from '../components/DamagedSection';
 import { UnmatchedSection } from '../components/UnmatchedSection';
 import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
 
-type SettingsTab = 'libraries' | 'unmatched' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
   { id: 'unmatched', label: 'Unmatched' },
+  { id: 'damaged', label: 'Damaged' },
   { id: 'tasks', label: 'Scheduled tasks' },
   { id: 'activity', label: 'Activity log' },
   { id: 'metadata', label: 'Metadata sources' },
@@ -443,6 +445,7 @@ export const SettingsPage = () => {
   };
 
   const unmatchedTotal = roots.reduce((sum, root) => sum + (root.unmatchedCount || 0), 0);
+  const damagedTotal = roots.reduce((sum, root) => sum + (root.damagedCount || 0), 0);
   const running = Boolean(progress?.running);
   const scanLike = progress?.stage === 'starting' || progress?.stage === 'scanning' || progress?.stage === 'probing' || progress?.stage === 'matching';
   const libraryScanning = Boolean(running && (scanScope || scanLike));
@@ -465,7 +468,9 @@ export const SettingsPage = () => {
                   ? '● live'
                   : item.id === 'unmatched' && unmatchedTotal
                     ? String(unmatchedTotal)
-                    : '';
+                    : item.id === 'damaged' && damagedTotal
+                      ? String(damagedTotal)
+                      : '';
             return (
               <button
                 key={item.id}
@@ -504,6 +509,16 @@ export const SettingsPage = () => {
                     <span className="rounded-[9px] bg-accent px-[7px] py-px font-mono text-[11px] text-accent-on">{unmatchedTotal}</span>
                   ) : null}
                 </button>
+                {damagedTotal ? (
+                  <button
+                    type="button"
+                    className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
+                    onClick={() => go('damaged')}
+                  >
+                    Review damaged
+                    <span className="rounded-[9px] bg-danger px-[7px] py-px font-mono text-[11px] text-white">{damagedTotal}</span>
+                  </button>
+                ) : null}
                 {libraryScanning ? (
                   <button
                     type="button"
@@ -575,6 +590,11 @@ export const SettingsPage = () => {
                                 className="shrink-0 text-accent"
                               >
                                 {root.unmatchedCount} unmatched →
+                              </Link>
+                            ) : null}
+                            {root.damagedCount ? (
+                              <Link to="/settings#damaged" className="shrink-0 text-danger">
+                                {root.damagedCount} damaged →
                               </Link>
                             ) : null}
                           </div>
@@ -713,6 +733,15 @@ export const SettingsPage = () => {
               progress={progress}
               tmdbConfigured={Boolean(info?.tmdbConfigured)}
               onMatchJob={(body) => { void startJob('/api/library/match', body); }}
+              onChanged={load}
+            />
+          ) : null}
+
+          {tab === 'damaged' ? (
+            <DamagedSection
+              running={running}
+              progress={progress}
+              onCoverRetry={() => { void startJob('/api/library/covers/retry'); }}
               onChanged={load}
             />
           ) : null}

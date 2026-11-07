@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getJson } from '../api';
+import { getJson, postJson, putJson } from '../api';
+import { EditMetadataModal } from '../components/EditMetadataModal';
+import { MatchModal } from '../components/MatchModal';
 import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { PosterCard } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { progressRatio, runtimeLabel } from '../lib/format';
-import { IFacetCount, IMovieBrowseFacets, IMovieBrowsePage, IMovieCard, MovieBrowseStatus } from '../types';
+import { useAuth } from '../store/auth';
+import { IFacetCount, IMediaFile, IMovieBrowseFacets, IMovieBrowsePage, IMovieCard, MovieBrowseStatus } from '../types';
 
 type Status = MovieBrowseStatus;
 type SortKey = 'added' | 'title' | 'year' | 'score' | 'runtime';
@@ -40,6 +43,7 @@ interface IBrowseFilters {
   decades: number[];
   ratings: string[];
   res: string[];
+  letters: string[];
   sort: SortKey;
   dir: number;
 }
@@ -57,11 +61,13 @@ const browseUrl = (filters: IBrowseFilters, offset: number, withFacets: boolean)
   if (filters.decades.length) params.set('decades', filters.decades.join(','));
   if (filters.ratings.length) params.set('ratings', filters.ratings.join(','));
   if (filters.res.length) params.set('quality', filters.res.join(','));
+  if (filters.letters.length) params.set('letters', filters.letters.join(','));
   if (withFacets) params.set('facets', '1');
   return `/api/movies/browse?${params}`;
 };
 
 export const MoviesPage = () => {
+  const admin = useAuth((s) => s.user?.role === 'admin');
   const [items, setItems] = useState<IMovieCard[]>([]);
   const [total, setTotal] = useState(0);
   const [libraryTotal, setLibraryTotal] = useState(0);
@@ -75,17 +81,23 @@ export const MoviesPage = () => {
   const [decades, setDecades] = useState<number[]>([]);
   const [ratings, setRatings] = useState<string[]>([]);
   const [res, setRes] = useState<string[]>([]);
+  const [letters, setLetters] = useState<string[]>([]);
   const [sort, setSort] = useState<SortKey>('added');
   const [dir, setDir] = useState(-1);
   const [sortOpen, setSortOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [cardMenu, setCardMenu] = useState<string | null>(null);
+  const [editing, setEditing] = useState<IMovieCard | null>(null);
+  const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   // Bumped on every filter change so responses for an older query are dropped.
   const generation = useRef(0);
   const loadingRef = useRef(false);
 
-  const filters: IBrowseFilters = { q: qApplied, status, genres, decades, ratings, res, sort, dir };
+  const filters: IBrowseFilters = { q: qApplied, status, genres, decades, ratings, res, letters, sort, dir };
   const filtersKey = JSON.stringify(filters);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
@@ -160,7 +172,86 @@ export const MoviesPage = () => {
   const closeMenus = useCallback(() => {
     setSortOpen(false);
     setOpenMenu(null);
+    setCardMenu(null);
   }, []);
+
+  const flash = useCallback((message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2600);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const dropMovie = (id: string, fromLibrary = false) => {
+    setItems((prev) => prev.filter((row) => row.id !== id));
+    setTotal((n) => Math.max(0, n - 1));
+    if (fromLibrary) setLibraryTotal((n) => Math.max(0, n - 1));
+  };
+
+  const patchMovie = (id: string) => {
+    if (!id) return;
+    void getJson<IMovieCard>(`/api/movies/${id}`).then((full) => {
+      setItems((prev) => prev.map((row) => (
+        row.id === id
+          ? { ...row, title: full.title, year: full.year, posterUrl: full.posterUrl, rating: full.rating, watched: full.watched, runtime: full.runtime }
+          : row
+      )));
+    });
+  };
+
+  const openEdit = (movie: IMovieCard) => {
+    setCardMenu(null);
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then(setEditing).catch(() => flash('Could not load metadata'));
+  };
+
+  const toggleWatched = (movie: IMovieCard) => {
+    const watched = !movie.watched;
+    setCardMenu(null);
+    setItems((prev) => prev.map((row) => (row.id === movie.id ? { ...row, watched } : row)));
+    void putJson('/api/watched', { itemKind: 'movie', itemId: movie.id, watched }).then(() => {
+      if (status === 'unwatched' && watched) dropMovie(movie.id);
+      if (status === 'watched' && !watched) dropMovie(movie.id);
+      if (status === 'progress' && watched) dropMovie(movie.id);
+    }).catch(() => {
+      setItems((prev) => prev.map((row) => (row.id === movie.id ? { ...row, watched: movie.watched } : row)));
+    });
+  };
+
+  const openMatch = (movie: IMovieCard) => {
+    setCardMenu(null);
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then((full) => {
+      const file = full.files?.[0];
+      if (!file) {
+        flash('No file to rematch');
+        return;
+      }
+      setMatchFile(file);
+    }).catch(() => flash('Could not load files'));
+  };
+
+  const refreshMovie = (movie: IMovieCard) => {
+    setCardMenu(null);
+    void postJson(`/api/movies/${movie.id}/refresh`).then(() => {
+      patchMovie(movie.id);
+      flash('Metadata refreshed');
+    }).catch(() => flash('Refresh failed'));
+  };
+
+  const unmatchMovie = (movie: IMovieCard) => {
+    setCardMenu(null);
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then((full) => {
+      const file = full.files?.[0];
+      if (!file) {
+        flash('No file to unmatch');
+        return;
+      }
+      return postJson(`/api/files/${file.id}/unmatch`).then(() => {
+        dropMovie(movie.id, true);
+        flash(`Unmatched “${movie.title}”`);
+      });
+    }).catch(() => flash('Unmatch failed'));
+  };
 
   const toggle = (list: string[], value: string, set: (next: string[]) => void) => {
     set(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
@@ -188,12 +279,11 @@ export const MoviesPage = () => {
     })
   );
 
-  const facet = (key: string, label: string, selectedCount: number, list: ReturnType<typeof menuItems>) => {
+  const facet = (key: string, label: string, selectedCount: number, list: ReturnType<typeof menuItems>, align: 'left' | 'right' = 'left') => {
     const open = openMenu === key;
     const active = selectedCount > 0;
     return {
-      key, label, open, active,
-      btnLabel: active ? `${label} · ${selectedCount}` : label,
+      key, label, open, active, align, count: selectedCount,
       bg: active ? '#E8BC5A' : (open ? '#1C1C21' : 'transparent'),
       color: active ? '#1A1200' : '#F2F0EB',
       border: active ? '#E8BC5A' : '#2E2E36',
@@ -206,16 +296,10 @@ export const MoviesPage = () => {
     facet('decades', 'Decade', decades.length, menuItems(facets.decades, decades.map(String), (value) => `${value}s`)),
     ...(facets.ratings.length ? [facet('ratings', 'Rating', ratings.length, menuItems(facets.ratings, ratings))] : []),
     ...(facets.quality.length ? [facet('res', 'Quality', res.length, menuItems(facets.quality, res))] : []),
+    facet('letters', 'Letter', letters.length, menuItems(facets.letters || [], letters, (value) => value === '#' ? '# (0–9)' : value), 'right'),
   ] : [];
 
-  const chips: Array<{ label: string; remove: () => void }> = [];
-  if (status !== 'all') chips.push({ label: STATUS.find((row) => row[0] === status)?.[1] || status, remove: () => setStatus('all') });
-  genres.forEach((g) => chips.push({ label: g, remove: () => toggle(genres, g, setGenres) }));
-  decades.forEach((d) => chips.push({ label: `${d}s`, remove: () => toggleNum(decades, d, setDecades) }));
-  ratings.forEach((r) => chips.push({ label: r, remove: () => toggle(ratings, r, setRatings) }));
-  res.forEach((r) => chips.push({ label: r, remove: () => toggle(res, r, setRes) }));
-  if (q) chips.push({ label: `“${q}”`, remove: () => setQ('') });
-  const hasFilters = chips.length > 0;
+  const hasFilters = status !== 'all' || genres.length > 0 || decades.length > 0 || ratings.length > 0 || res.length > 0 || letters.length > 0 || !!q;
 
   const clearAll = () => {
     setStatus('all');
@@ -223,6 +307,7 @@ export const MoviesPage = () => {
     setDecades([]);
     setRatings([]);
     setRes([]);
+    setLetters([]);
     setQ('');
   };
 
@@ -230,6 +315,7 @@ export const MoviesPage = () => {
     if (key === 'genres') toggle(genres, value, setGenres);
     else if (key === 'decades') toggleNum(decades, Number(value), setDecades);
     else if (key === 'ratings') toggle(ratings, value, setRatings);
+    else if (key === 'letters') toggle(letters, value, setLetters);
     else toggle(res, value, setRes);
   };
 
@@ -237,6 +323,7 @@ export const MoviesPage = () => {
     if (key === 'genres') setGenres([]);
     else if (key === 'decades') setDecades([]);
     else if (key === 'ratings') setRatings([]);
+    else if (key === 'letters') setLetters([]);
     else setRes([]);
     setOpenMenu(null);
   };
@@ -275,7 +362,7 @@ export const MoviesPage = () => {
           <button
             type="button"
             className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-3.5 text-sm hover:bg-surface-1"
-            onClick={() => { setSortOpen((open) => !open); setOpenMenu(null); }}
+            onClick={() => { setSortOpen((open) => !open); setOpenMenu(null); setCardMenu(null); }}
           >
             <span className="text-text-3">Sort</span>
             <span>{sortLabel}</span>
@@ -328,13 +415,14 @@ export const MoviesPage = () => {
                 type="button"
                 className="flex h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium"
                 style={{ background: menu.bg, color: menu.color, borderColor: menu.border }}
-                onClick={() => { setOpenMenu(menu.open ? null : menu.key); setSortOpen(false); }}
+                onClick={() => { setOpenMenu(menu.open ? null : menu.key); setSortOpen(false); setCardMenu(null); }}
               >
-                {menu.btnLabel}
+                {menu.label}
+                <span className={`inline-block min-w-[2.75em] text-left tabular-nums ${menu.active ? '' : 'invisible'}`}> · {menu.count}</span>
                 <span className="text-[10px] opacity-70">▾</span>
               </button>
               {menu.open ? (
-                <div className="absolute left-0 top-11 z-[7] max-h-[380px] min-w-[230px] overflow-y-auto rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                <div className={`absolute ${menu.align === 'right' ? 'right-0' : 'left-0'} top-11 z-[7] w-[230px] max-h-[380px] overflow-y-auto rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]`}>
                   {menu.items.map((item) => (
                     <button
                       key={item.value}
@@ -353,28 +441,20 @@ export const MoviesPage = () => {
                       <span className="font-mono text-[11px] text-text-3">{item.n}</span>
                     </button>
                   ))}
-                  {menu.active ? (
-                    <button type="button" className="mt-1.5 w-full border-t border-line px-2.5 pb-1 pt-2.5 text-left text-[13px] text-accent" onClick={() => clearFacet(menu.key)}>
-                      Clear {menu.label.toLowerCase()}
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className={`mt-1.5 w-full border-t border-line px-2.5 pb-1 pt-2.5 text-left text-[13px] text-accent ${menu.active ? '' : 'invisible pointer-events-none'}`}
+                    onClick={() => clearFacet(menu.key)}
+                  >
+                    Clear {menu.label.toLowerCase()}
+                  </button>
                 </div>
               ) : null}
             </Menu>
           ))}
         </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="ml-auto flex items-center justify-end gap-3">
           <span className="text-sm text-text-2">{hasFilters ? `${total} of ${libraryTotal}` : `All ${libraryTotal}`}</span>
-          {chips.map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              className="flex h-[30px] items-center gap-2 whitespace-nowrap rounded bg-surface-3 px-2.5 text-[13px] text-text-1 hover:bg-line hover:text-text-1"
-              onClick={chip.remove}
-            >
-              {chip.label}<span className="text-text-3">×</span>
-            </button>
-          ))}
           {hasFilters ? (
             <button type="button" className="text-[13px] text-accent" onClick={clearAll}>Clear all</button>
           ) : null}
@@ -398,6 +478,36 @@ export const MoviesPage = () => {
                   progress={inProgress(movie) ? ratio : 0}
                   widthClass="w-full"
                   overlaySize="text-[17px]"
+                  onEdit={admin ? () => openEdit(movie) : undefined}
+                  menuOpen={cardMenu === movie.id}
+                  onMore={() => { setOpenMenu(null); setSortOpen(false); setCardMenu((id) => id === movie.id ? null : movie.id); }}
+                  onMenuClose={() => setCardMenu(null)}
+                  moreMenu={(
+                    <>
+                      <button
+                        type="button"
+                        className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm hover:bg-surface-3"
+                        onClick={() => toggleWatched(movie)}
+                      >
+                        {movie.watched ? 'Mark as unwatched' : 'Mark as watched'}
+                      </button>
+                      {admin ? (
+                        <>
+                          <div className="mx-1 my-1.5 h-px bg-line" />
+                          <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm hover:bg-surface-3" onClick={() => openMatch(movie)}>
+                            Fix match…
+                          </button>
+                          <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm hover:bg-surface-3" onClick={() => refreshMovie(movie)}>
+                            Refresh metadata
+                          </button>
+                          <div className="mx-1 my-1.5 h-px bg-line" />
+                          <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm text-danger hover:bg-surface-3" onClick={() => unmatchMovie(movie)}>
+                            Unmatch
+                          </button>
+                        </>
+                      ) : null}
+                    </>
+                  )}
                 />
               );
             })}
@@ -415,6 +525,41 @@ export const MoviesPage = () => {
           </button>
         </div>
       )}
+      {editing ? (
+        <EditMetadataModal
+          kind="movie"
+          id={editing.id}
+          title={editing.title}
+          year={editing.year}
+          overview={editing.overview}
+          rating={editing.rating}
+          posterUrl={editing.posterUrl}
+          backdropUrl={editing.backdropUrl}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            patchMovie(editing.id);
+            flash('Metadata saved');
+          }}
+        />
+      ) : null}
+      {matchFile ? (
+        <MatchModal
+          file={matchFile}
+          type="movie"
+          onClose={() => setMatchFile(null)}
+          onDone={() => {
+            setMatchFile(null);
+            patchMovie(matchFile.movieId || '');
+            flash('Match updated');
+          }}
+        />
+      ) : null}
+      {toast ? (
+        <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-[10px] border border-line bg-surface-2 px-4 py-3 text-sm shadow-[0_12px_32px_#00000099]">
+          <span className="text-success">✓</span>
+          {toast}
+        </div>
+      ) : null}
     </PageShell>
   );
 };

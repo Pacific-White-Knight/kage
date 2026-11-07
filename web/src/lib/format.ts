@@ -1,5 +1,15 @@
 import { IMediaFile, IPlayVersion } from '../types';
 
+/** Strip leading English articles so "The Dark Knight" sorts / filters as D. */
+export const titleSortKey = (title: string) => title.replace(/^(the|a|an)\s+/i, '');
+
+export const titleLetter = (title: string) => {
+  const c = (titleSortKey(title)[0] || '').toUpperCase();
+  return /[A-Z]/.test(c) ? c : '#';
+};
+
+export const TITLE_LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
+
 export const timeLabel = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const whole = Math.floor(seconds);
@@ -104,6 +114,11 @@ export const titleSizeFor = (title: string) => (
 export const posterTone = (title: string, chroma = 0.06, light = 0.40) => {
   const h = titleHue(title);
   return `linear-gradient(160deg, oklch(${light} ${chroma} ${h}), oklch(${light - 0.18} ${chroma * 0.7} ${h + 20}))`;
+};
+
+export const postPlayGlow = (title: string) => {
+  const h = titleHue(title);
+  return `radial-gradient(60% 50% at 30% 40%, oklch(0.30 0.06 ${h} / 0.45), transparent)`;
 };
 
 export const heroBackdrop = (title: string, kind: 'movie' | 'tv' = 'movie') => {

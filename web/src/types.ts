@@ -50,6 +50,9 @@ export interface IMediaFile {
   movieId: string | null;
   episodeId: string | null;
   trackId: string | null;
+  damageKind?: string | null;
+  damageError?: string | null;
+  damagedAt?: string | null;
   libraryKind?: LibraryKind | null;
   matchHint?: IMatchHint;
 }
@@ -76,6 +79,32 @@ export interface ITitleScore {
   tip: string;
 }
 
+export type SearchKind = 'movie' | 'show' | 'episode' | 'album' | 'artist' | 'track' | 'person';
+
+export interface ISearchItem {
+  kind: SearchKind;
+  id: string;
+  title: string;
+  meta: string;
+  imageUrl: string | null;
+  href: string;
+}
+
+export interface ISearchGroup {
+  total: number;
+  items: ISearchItem[];
+}
+
+/** GET /api/search/quick: top-bar search, ranked and grouped (≤12 items per group). */
+export interface ISearchQuickResult {
+  q: string;
+  movies: ISearchGroup;
+  shows: ISearchGroup;
+  episodes: ISearchGroup;
+  music: ISearchGroup;
+  people: ISearchGroup;
+}
+
 export interface IFacetCount {
   value: string;
   n: number;
@@ -89,6 +118,7 @@ export interface IMovieBrowseFacets {
   decades: IFacetCount[];
   ratings: IFacetCount[];
   quality: IFacetCount[];
+  letters: IFacetCount[];
 }
 
 /** GET /api/movies/browse: one page of small cards; facets only when requested (facets=1). */
@@ -173,12 +203,20 @@ export interface IEpisode {
   playback: IPlayback;
 }
 
+export type AlbumKind = 'album' | 'single' | 'compilation';
+
 export interface IAlbumCard {
   id: string;
   title: string;
   year: number | null;
   artistName: string;
+  artistId?: string;
   coverUrl: string | null;
+  trackCount?: number;
+  albumKind?: AlbumKind;
+  createdAt?: string;
+  audioSummary?: string | null;
+  moreBy?: IAlbumCard[];
   tracks?: ITrack[];
 }
 
@@ -188,6 +226,7 @@ export interface ITrack {
   trackNumber: number | null;
   discNumber: number | null;
   duration: number | null;
+  artistName?: string;
   files: IMediaFile[];
   playback: IPlayback;
 }
@@ -222,6 +261,7 @@ export interface ILibraryRoot {
   itemCount?: number;
   fileCount?: number;
   unmatchedCount?: number;
+  damagedCount?: number;
   lastScanAt?: string | null;
 }
 

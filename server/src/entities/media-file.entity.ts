@@ -26,6 +26,9 @@ export class MediaFile {
   @Column('text', { nullable: true }) movieId: string | null;
   @Column('text', { nullable: true }) episodeId: string | null;
   @Column('text', { nullable: true }) trackId: string | null;
+  @Column('text', { nullable: true }) damageKind: string | null;
+  @Column('text', { nullable: true }) damageError: string | null;
+  @Column('datetime', { nullable: true }) damagedAt: Date | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
   @Column('datetime', { default: () => "datetime('now')" }) updatedAt: Date;
 

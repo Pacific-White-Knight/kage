@@ -1,23 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
+import { AlbumCard } from '../components/AlbumCard';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { EqBars } from '../components/EqBars';
+import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { AlbumDetailSkeleton } from '../components/Skeleton';
 import { posterTone, timeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
-import { useMusic } from '../store/music';
+import { IQueueItem, useMusic } from '../store/music';
 import { IAlbumCard } from '../types';
+
+const kindLabel = (kind?: IAlbumCard['albumKind']) => {
+  if (kind === 'single') return 'SINGLE';
+  if (kind === 'compilation') return 'COMPILATION';
+  return 'ALBUM';
+};
+
+const queued = (album: IAlbumCard): IQueueItem[] => (album.tracks || []).map((track) => ({ track, album }));
 
 export const AlbumDetailPage = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [album, setAlbum] = useState<IAlbumCard | null>(null);
   const [editing, setEditing] = useState(false);
+  const [menu, setMenu] = useState(false);
   const playAlbum = useMusic((s) => s.playAlbum);
-  const playTrack = useMusic((s) => s.playTrack);
+  const setPlaying = useMusic((s) => s.setPlaying);
+  const queueNext = useMusic((s) => s.queueNext);
+  const queueAppend = useMusic((s) => s.queueAppend);
+  const flash = useMusic((s) => s.flash);
+  const toggleLike = useMusic((s) => s.toggleLike);
+  const current = useMusic((s) => s.queue[s.index] || null);
+  const playing = useMusic((s) => s.playing);
+  const liked = useMusic((s) => s.liked);
   const idRef = useRef(id);
   idRef.current = id;
+  const closeMenu = useCallback(() => setMenu(false), []);
+
   const load = useCallback(() => {
     if (!id) return;
     const requested = id;
@@ -27,46 +49,178 @@ export const AlbumDetailPage = () => {
     });
   }, [id]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setEditing(false); }, [id]);
+  useEffect(() => { setEditing(false); setMenu(false); }, [id]);
+
   if (!album) return <AlbumDetailSkeleton />;
+  const tracks = album.tracks || [];
+  const total = tracks.reduce((sum, track) => sum + (track.duration || 0), 0);
+  const onThis = current?.album.id === album.id;
+  const playLabel = onThis && playing ? 'Pause' : onThis ? 'Resume' : 'Play';
+  const compilation = album.albumKind === 'compilation';
+  const moreBy = (album.moreBy || []).filter((row) => row.id !== album.id);
   const switching = Boolean(id && album.id !== id);
+
+  const playFrom = (index: number, shuffle = false) => {
+    playAlbum(album, index, shuffle);
+  };
+
+  const goArtist = () => {
+    navigate(`/music?artist=${encodeURIComponent(album.artistName)}`);
+  };
+
   return (
     <div aria-busy={switching || undefined} aria-label={switching ? 'Loading' : undefined}>
       <PageShell>
-        <div className="flex flex-col gap-8 lg:flex-row">
-          <div
-            className={`relative h-64 w-64 shrink-0 overflow-hidden rounded-md shadow-poster ${album.coverUrl ? '' : 'art-edge'}`}
-            style={{ background: album.coverUrl ? '#141417' : posterTone(album.title) }}
-          >
-            {album.coverUrl ? <img src={album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : null}
-          </div>
-          <div className="flex-1">
-            <div className="mb-3 font-mono text-xs uppercase tracking-[0.08em] text-accent">Album</div>
-            <h1 className="font-display text-[clamp(40px,5vw,64px)] font-bold leading-[0.95] tracking-[-0.03em]">{album.title}</h1>
-            <p className="mt-3 font-mono text-xs text-text-2">{[album.artistName, album.year].filter(Boolean).join(' · ')}</p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button type="button" className="inline-flex h-12 items-center rounded-lg bg-accent px-6 text-[15px] font-semibold text-accent-on hover:bg-accent-hover" onClick={() => playAlbum(album, 0)}>
-                ▶ Play album
-              </button>
-              {admin ? (
-                <button type="button" className="inline-flex h-12 items-center rounded-lg bg-white/[0.12] px-5 text-[15px] font-medium hover:bg-white/[0.18]" onClick={() => setEditing(true)}>Edit</button>
-              ) : null}
+        <div className="flex flex-col gap-10">
+          <Link to="/music" className="flex w-fit items-center gap-1.5 text-sm text-text-2 hover:text-text-1">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M15 5l-7 7 7 7" />
+            </svg>
+            Music
+          </Link>
+
+          <div className="flex flex-wrap items-end gap-10">
+            <div
+              className={`relative aspect-square w-[280px] max-w-full shrink-0 overflow-hidden rounded-[10px] shadow-[0_30px_70px_#000000b3] ${album.coverUrl ? '' : 'art-edge'}`}
+              style={{ background: album.coverUrl ? '#141417' : posterTone(album.title) }}
+            >
+              {album.coverUrl ? <img src={album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : (
+                <span className="absolute inset-x-0 bottom-0 p-5 font-display text-[26px] font-bold leading-[1.05] text-white/80 [text-wrap:balance]">{album.title}</span>
+              )}
             </div>
-            <div className="mt-8">
-              {(album.tracks || []).map((track, index) => (
+            <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-5">
+              <div className="flex flex-col gap-3">
+                <span className="font-mono text-xs tracking-[0.08em] text-accent">{kindLabel(album.albumKind)}</span>
+                <h1 className="font-display text-[clamp(36px,5vw,56px)] font-bold leading-none tracking-[-0.03em] [text-wrap:balance]">{album.title}</h1>
+                <div className="flex flex-wrap items-center gap-2 text-[15px]">
+                  <button type="button" className="font-semibold text-text-1 hover:underline" onClick={goArtist}>{album.artistName}</button>
+                  <span className="font-mono text-[13px] text-text-3">
+                    {['·', album.year, '·', `${tracks.length} ${tracks.length === 1 ? 'track' : 'tracks'}`, total ? `· ${Math.max(1, Math.round(total / 60))} min` : ''].filter(Boolean).join(' ')}
+                  </span>
+                </div>
+              </div>
+              <div className="relative flex flex-wrap items-center gap-2.5">
                 <button
-                  key={track.id}
                   type="button"
-                  className="grid w-full grid-cols-[40px_minmax(0,1fr)_56px] items-center gap-4 rounded-[10px] px-3 py-3 text-left hover:bg-surface-1"
-                  onClick={() => playTrack(album, track)}
+                  className="flex h-12 items-center gap-2.5 rounded-lg bg-accent pl-5 pr-6 text-[15px] font-semibold text-accent-on hover:bg-accent-hover"
+                  onClick={() => { if (onThis) setPlaying(!playing); else playFrom(0, false); }}
                 >
-                  <span className="text-center font-mono text-sm text-text-3">{track.trackNumber || index + 1}</span>
-                  <span className="truncate font-medium">{track.title}</span>
-                  <span className="text-right font-mono text-xs text-text-3">{track.duration ? timeLabel(track.duration) : ''}</span>
+                  {onThis && playing ? (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+                  ) : (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+                  )}
+                  {playLabel}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="flex h-12 items-center gap-2.5 rounded-lg bg-surface-2 pl-4 pr-5 text-[15px] font-medium hover:bg-surface-3"
+                  onClick={() => {
+                    playFrom(Math.floor(Math.random() * Math.max(1, tracks.length)), true);
+                    flash(`Shuffling ${album.title}`);
+                  }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M3 7h3.5c2 0 3.2 1 4.3 2.7l2.4 4.6c1.1 1.7 2.3 2.7 4.3 2.7H21M3 17h3.5c1.2 0 2.1-.4 2.9-1.1M21 7h-3.5c-1.2 0-2.1.4-2.9 1.1M18 4l3 3-3 3M18 14l3 3-3 3" />
+                  </svg>
+                  Shuffle
+                </button>
+                <Menu open={menu} onClose={closeMenu}>
+                  <button
+                    type="button"
+                    title="More"
+                    className="flex h-12 w-12 items-center justify-center rounded-lg text-xl tracking-widest hover:bg-surface-3"
+                    style={{ background: menu ? '#26262D' : '#1C1C21' }}
+                    onClick={() => setMenu((open) => !open)}
+                  >
+                    ⋯
+                  </button>
+                  {menu ? (
+                    <div className="absolute left-0 top-14 z-[6] w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                      {[
+                        { label: 'Play next', run: () => { queueNext(queued(album)); flash(`${album.title} will play next`); } },
+                        { label: 'Add to queue', run: () => { queueAppend(queued(album)); flash(`Added ${tracks.length} tracks to queue`); } },
+                        { label: 'Go to artist', run: goArtist },
+                        ...(admin ? [{ label: 'Edit metadata', run: () => setEditing(true) }] : []),
+                      ].map((item) => (
+                        <button
+                          key={item.label}
+                          type="button"
+                          className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3"
+                          onClick={() => { setMenu(false); item.run(); }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </Menu>
+              </div>
             </div>
           </div>
+
+          <div className="flex flex-col">
+            <div className="grid grid-cols-[48px_minmax(0,1fr)_44px_64px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+              <span className="text-center">#</span>
+              <span>Title</span>
+              <span />
+              <span className="text-right">Time</span>
+            </div>
+            {tracks.map((track, index) => {
+              const on = current?.track.id === track.id;
+              const heart = Boolean(liked[track.id]);
+              const showArtist = compilation || Boolean(track.artistName && track.artistName !== album.artistName);
+              return (
+                <div
+                  key={track.id}
+                  className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
+                  style={{ background: on ? '#141417' : undefined }}
+                  onClick={() => { if (on) setPlaying(!playing); else playFrom(index, false); }}
+                >
+                  <span className="flex justify-center font-mono text-[13px] text-text-3">
+                    {on ? <EqBars size={14} playing={playing} /> : (track.trackNumber || index + 1)}
+                  </span>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-[15px] font-medium" style={{ color: on ? '#E8BC5A' : '#F2F0EB' }}>{track.title}</span>
+                    {showArtist && track.artistName ? <span className="text-[13px] text-text-3">{track.artistName}</span> : null}
+                  </span>
+                  <button
+                    type="button"
+                    title={heart ? 'Remove from liked' : 'Like'}
+                    className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-surface-3"
+                    style={{ color: heart ? '#E8BC5A' : '#85837D' }}
+                    onClick={(event) => { event.stopPropagation(); toggleLike(track.id); }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill={heart ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
+                      <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />
+                    </svg>
+                  </button>
+                  <span className="text-right font-mono text-[13px] text-text-3">{track.duration ? timeLabel(track.duration) : ''}</span>
+                </div>
+              );
+            })}
+            <div className="px-3 pt-4 font-mono text-xs text-text-3">{album.audioSummary || `${tracks.length} tracks`}</div>
+          </div>
+
+          {moreBy.length && !album.artistName.toLowerCase().startsWith('various') ? (
+            <div className="flex flex-col gap-4">
+              <div className="font-display text-[22px] font-medium">More by {album.artistName}</div>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-5">
+                {moreBy.map((row) => (
+                  <AlbumCard
+                    key={row.id}
+                    to={`/music/albums/${row.id}`}
+                    title={row.title}
+                    artist={[row.year, row.albumKind === 'single' ? 'Single' : row.albumKind === 'compilation' ? 'Compilation' : 'Album'].filter(Boolean).join(' · ')}
+                    imageUrl={row.coverUrl}
+                    albumKind={row.albumKind}
+                    trackCount={row.trackCount}
+                    widthClass="w-full"
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </PageShell>
       {editing ? (

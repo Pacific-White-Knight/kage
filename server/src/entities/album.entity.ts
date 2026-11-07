@@ -12,6 +12,7 @@ export class Album {
   @Column('text', { nullable: true }) musicbrainzId: string | null;
   @Column('text', { nullable: true }) coverPath: string | null;
   @Column('text', { nullable: true }) providerJson: string | null;
+  @Column('text', { nullable: true }) coverLookupError: string | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
 
   @ManyToOne(() => Artist, (artist) => artist.albums, { onDelete: 'CASCADE' })

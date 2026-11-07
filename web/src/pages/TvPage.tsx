@@ -4,6 +4,7 @@ import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { PosterCard } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
+import { TITLE_LETTERS, titleLetter } from '../lib/format';
 import { ISeriesCard } from '../types';
 
 type Status = 'all' | 'unwatched' | 'watched';
@@ -13,7 +14,8 @@ export const TvPage = () => {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<Status>('all');
   const [genres, setGenres] = useState<string[]>([]);
-  const [openMenu, setOpenMenu] = useState(false);
+  const [letters, setLetters] = useState<string[]>([]);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export const TvPage = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const closeMenu = useCallback(() => setOpenMenu(false), []);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
 
   const list = rows || [];
   const GENRES = useMemo(() => [...new Set(list.flatMap((row) => row.genres || []))].sort(), [list]);
@@ -39,9 +41,21 @@ export const TvPage = () => {
     if (status === 'unwatched' && !(row.unwatchedCount || 0)) return false;
     if (status === 'watched' && (row.unwatchedCount || 0) > 0) return false;
     if (genres.length && !genres.some((g) => (row.genres || []).includes(g))) return false;
+    if (letters.length && !letters.includes(titleLetter(row.title))) return false;
     if (q && !row.title.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   });
+  const letterCounts = useMemo(() => {
+    const counts = Object.fromEntries(TITLE_LETTERS.map((letter) => [letter, 0])) as Record<string, number>;
+    list.forEach((row) => {
+      if (status === 'unwatched' && !(row.unwatchedCount || 0)) return;
+      if (status === 'watched' && (row.unwatchedCount || 0) > 0) return;
+      if (genres.length && !genres.some((g) => (row.genres || []).includes(g))) return;
+      if (q && !row.title.toLowerCase().includes(q.toLowerCase())) return;
+      counts[titleLetter(row.title)] += 1;
+    });
+    return counts;
+  }, [list, status, genres, q]);
 
   if (!rows) {
     return (
@@ -92,21 +106,22 @@ export const TvPage = () => {
             })}
           </div>
           {GENRES.length ? (
-            <Menu open={openMenu} onClose={closeMenu}>
+            <Menu open={openMenu === 'genres'} onClose={closeMenu}>
               <button
                 type="button"
                 className="flex h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium"
                 style={{
-                  background: genres.length ? '#E8BC5A' : (openMenu ? '#1C1C21' : 'transparent'),
+                  background: genres.length ? '#E8BC5A' : (openMenu === 'genres' ? '#1C1C21' : 'transparent'),
                   color: genres.length ? '#1A1200' : '#F2F0EB',
                   borderColor: genres.length ? '#E8BC5A' : '#2E2E36',
                 }}
-                onClick={() => setOpenMenu((open) => !open)}
+                onClick={() => setOpenMenu((open) => open === 'genres' ? null : 'genres')}
               >
-                {genres.length ? `Genre · ${genres.length}` : 'Genre'}
+                Genre
+                <span className={`inline-block min-w-[2.75em] text-left tabular-nums ${genres.length ? '' : 'invisible'}`}> · {genres.length}</span>
                 <span className="text-[10px] opacity-70">▾</span>
               </button>
-              {openMenu ? (
+              {openMenu === 'genres' ? (
                 <div className="absolute left-0 top-11 z-[7] max-h-[380px] min-w-[230px] overflow-y-auto rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
                   {GENRES.map((genre) => {
                     const on = genres.includes(genre);
@@ -132,6 +147,55 @@ export const TvPage = () => {
               ) : null}
             </Menu>
           ) : null}
+          <Menu open={openMenu === 'letters'} onClose={closeMenu}>
+            <button
+              type="button"
+              className="flex h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium"
+              style={{
+                background: letters.length ? '#E8BC5A' : (openMenu === 'letters' ? '#1C1C21' : 'transparent'),
+                color: letters.length ? '#1A1200' : '#F2F0EB',
+                borderColor: letters.length ? '#E8BC5A' : '#2E2E36',
+              }}
+              onClick={() => setOpenMenu((open) => open === 'letters' ? null : 'letters')}
+            >
+              Letter
+              <span className={`inline-block min-w-[2.75em] text-left tabular-nums ${letters.length ? '' : 'invisible'}`}> · {letters.length}</span>
+              <span className="text-[10px] opacity-70">▾</span>
+            </button>
+            {openMenu === 'letters' ? (
+              <div className="absolute right-0 top-11 z-[7] w-[230px] max-h-[380px] overflow-y-auto rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+                {TITLE_LETTERS.map((letter) => {
+                  const on = letters.includes(letter);
+                  const n = letterCounts[letter] || 0;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      className="flex h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3"
+                      style={{ color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943') }}
+                      onClick={() => setLetters((prev) => prev.includes(letter) ? prev.filter((item) => item !== letter) : [...prev, letter])}
+                    >
+                      <span
+                        className="flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border text-[10px] text-accent-on"
+                        style={{ borderColor: on ? '#E8BC5A' : '#4A4943', background: on ? '#E8BC5A' : 'transparent' }}
+                      >
+                        {on ? '✓' : ''}
+                      </span>
+                      <span className="flex-1 whitespace-nowrap text-left">{letter === '#' ? '# (0–9)' : letter}</span>
+                      <span className="font-mono text-[11px] text-text-3">{n}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className={`mt-1.5 w-full border-t border-line px-2.5 pb-1 pt-2.5 text-left text-[13px] text-accent ${letters.length ? '' : 'invisible pointer-events-none'}`}
+                  onClick={() => { setLetters([]); setOpenMenu(null); }}
+                >
+                  Clear letter
+                </button>
+              </div>
+            ) : null}
+          </Menu>
         </div>
         <div className="ml-auto text-sm text-text-2">{results.length === rows.length ? `All ${rows.length}` : `${results.length} of ${rows.length}`}</div>
       </div>
