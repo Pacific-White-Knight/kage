@@ -23,6 +23,11 @@ const MATCH_CONCURRENCY = 36;
 const MUSIC_CONCURRENCY = 2;
 const IMAGE_BACKFILL_CONCURRENCY = 16;
 
+const isUniqueError = (err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  return /UNIQUE constraint failed/i.test(message) || /SQLITE_CONSTRAINT/i.test(message);
+};
+
 @Injectable()
 export class MatchService {
   private readonly logger = new Logger(MatchService.name);
@@ -59,7 +64,40 @@ export class MatchService {
     }
     let matched = 0;
     let current = 0;
-    const runFile = async (file: MediaFile) => {
+    const tmdbFiles: MediaFile[] = [];
+    const musicFiles: MediaFile[] = [];
+    for (const file of files) {
+      if (this.fileKind(file) === 'music') musicFiles.push(file);
+      else tmdbFiles.push(file);
+    }
+
+    const found = await mapPool(tmdbFiles, MATCH_CONCURRENCY, async (file) => {
+      current += 1;
+      this.jobs.emit('matching', current, files.length, path.basename(file.path), file.libraryRootId);
+      try {
+        return await this.fileIdentify(file);
+      } catch (err) {
+        this.logger.warn(`Match skip ${file.path}: ${err instanceof Error ? err.message : err}`);
+        return { file, action: 'none' as const };
+      }
+    });
+    for (const row of found) {
+      if (row.action === 'none') continue;
+      this.jobs.emit('matching', current, files.length, path.basename(row.file.path), row.file.libraryRootId);
+      try {
+        if (row.action === 'episode') {
+          await this.episodeLink(row.file, row.tmdbId, row.season, row.episode);
+          matched += 1;
+        } else if (row.action === 'movie') {
+          await this.movieLink(row.file, row.tmdbId);
+          matched += 1;
+        }
+      } catch (err) {
+        this.logger.warn(`Match skip ${row.file.path}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
+    await mapPool(musicFiles, MUSIC_CONCURRENCY, async (file) => {
       current += 1;
       this.jobs.emit('matching', current, files.length, path.basename(file.path), file.libraryRootId);
       try {
@@ -67,45 +105,53 @@ export class MatchService {
       } catch (err) {
         this.logger.warn(`Match skip ${file.path}: ${err instanceof Error ? err.message : err}`);
       }
-    };
-    const tmdbFiles: MediaFile[] = [];
-    const musicFiles: MediaFile[] = [];
-    for (const file of files) {
-      if (this.fileKind(file) === 'music') musicFiles.push(file);
-      else tmdbFiles.push(file);
-    }
-    await mapPool(tmdbFiles, MATCH_CONCURRENCY, runFile);
-    await mapPool(musicFiles, MUSIC_CONCURRENCY, runFile);
+    });
     await this.episodeStillsBackfill();
     const leftover = files.length - matched;
     this.jobs.emit('done', files.length, files.length, `Matched ${matched} file(s), ${leftover} still unmatched`);
   }
 
   async fileAutoMatch(file: MediaFile): Promise<boolean> {
-    if (file.movieId || file.episodeId || file.trackId) return true;
-    const root = file.libraryRoot;
-    if (!root) return false;
-    const ext = path.extname(file.path).toLowerCase();
-    const isAudio = AUDIO_EXTENSIONS.has(ext);
-    if (root.kind === LibraryKind.MUSIC || isAudio) {
+    const identified = await this.fileIdentify(file);
+    if (identified.action === 'music') {
       await this.musicIdentify(file);
       return Boolean(file.trackId);
     }
-    const parsed = mediaPathParse(file.path);
-    if (parsed?.kind === 'episode' && (root.kind === LibraryKind.TV || root.kind === LibraryKind.MIXED)) {
-      const hit = await this.tvMatcher.bestHit(parsed.title, parsed.year);
-      if (!hit) return false;
-      await this.episodeLink(file, hit.id, parsed.season, parsed.episode);
+    if (identified.action === 'episode') {
+      await this.episodeLink(file, identified.tmdbId, identified.season, identified.episode);
       return true;
     }
-    if (root.kind === LibraryKind.TV) return false;
-    if (parsed?.kind === 'movie' && (root.kind === LibraryKind.MOVIE || root.kind === LibraryKind.MIXED)) {
-      const hit = await this.movieMatcher.bestHit(parsed.title, parsed.year);
-      if (!hit) return false;
-      await this.movieLink(file, hit.id);
+    if (identified.action === 'movie') {
+      await this.movieLink(file, identified.tmdbId);
       return true;
     }
     return false;
+  }
+
+  private async fileIdentify(file: MediaFile): Promise<
+    | { file: MediaFile; action: 'none' }
+    | { file: MediaFile; action: 'music' }
+    | { file: MediaFile; action: 'episode'; tmdbId: number; season: number; episode: number }
+    | { file: MediaFile; action: 'movie'; tmdbId: number }
+  > {
+    if (file.movieId || file.episodeId || file.trackId) return { file, action: 'none' };
+    const root = file.libraryRoot;
+    if (!root) return { file, action: 'none' };
+    const ext = path.extname(file.path).toLowerCase();
+    const isAudio = AUDIO_EXTENSIONS.has(ext);
+    if (root.kind === LibraryKind.MUSIC || isAudio) return { file, action: 'music' };
+    const parsed = mediaPathParse(file.path);
+    if (parsed?.kind === 'episode') {
+      const hit = await this.tvMatcher.bestHit(parsed.title, parsed.year);
+      if (!hit) return { file, action: 'none' };
+      return { file, action: 'episode', tmdbId: hit.id, season: parsed.season, episode: parsed.episode };
+    }
+    if (parsed?.kind === 'movie') {
+      const hit = await this.movieMatcher.bestHit(parsed.title, parsed.year);
+      if (!hit) return { file, action: 'none' };
+      return { file, action: 'movie', tmdbId: hit.id };
+    }
+    return { file, action: 'none' };
   }
 
   async movieLink(file: MediaFile, tmdbId: number): Promise<Movie> {
@@ -283,7 +329,13 @@ export class MatchService {
       overview: detail.overview,
       providerJson: JSON.stringify(detail.raw),
     });
-    await this.movies.save(movie);
+    try {
+      await this.movies.save(movie);
+    } catch (err) {
+      const again = isUniqueError(err) ? await this.movies.findOne({ where: { tmdbId } }) : null;
+      if (again) return again;
+      throw err;
+    }
     movie.posterPath = await this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`);
     movie.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`);
     await this.tmdb.castImagesDownload(detail.raw);
@@ -301,7 +353,13 @@ export class MatchService {
       overview: detail.overview,
       providerJson: JSON.stringify(detail.raw),
     });
-    await this.series.save(series);
+    try {
+      await this.series.save(series);
+    } catch (err) {
+      const again = isUniqueError(err) ? await this.series.findOne({ where: { tmdbId: tmdbSeriesId } }) : null;
+      if (again) return again;
+      throw err;
+    }
     series.posterPath = await this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`);
     series.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`);
     await this.tmdb.castImagesDownload(detail.raw);
@@ -318,7 +376,15 @@ export class MatchService {
       tmdbId: seasonDetail?.id || null,
       title: seasonDetail?.name || `Season ${seasonNumber}`,
     });
-    await this.seasons.save(season);
+    try {
+      await this.seasons.save(season);
+    } catch (err) {
+      const again = isUniqueError(err)
+        ? await this.seasons.findOne({ where: { seriesId: series.id, seasonNumber } })
+        : null;
+      if (again) return again;
+      throw err;
+    }
     if (seasonDetail?.posterPath) {
       season.posterPath = await this.tmdb.imageDownload(seasonDetail.posterPath, `seasons/${season.id}/poster.jpg`);
       await this.seasons.save(season);
@@ -345,7 +411,17 @@ export class MatchService {
       overview: epDetail?.overview || null,
       airDate: epDetail?.airDate || null,
     });
-    if (!existing) await this.episodes.save(episode);
+    if (!existing) {
+      try {
+        await this.episodes.save(episode);
+      } catch (err) {
+        const again = isUniqueError(err)
+          ? await this.episodes.findOne({ where: { seasonId: season.id, episodeNumber } })
+          : null;
+        if (again) return again;
+        throw err;
+      }
+    }
     if (epDetail?.stillPath) {
       const saved = await this.tmdb.imageDownload(epDetail.stillPath, `episodes/${episode.id}/still.jpg`);
       if (!saved) {
@@ -413,7 +489,20 @@ export class MatchService {
       episodeId: IsNull(),
       trackId: IsNull(),
     };
-    if (opts.fileIds?.length) where.id = In(opts.fileIds);
+    if (opts.fileIds?.length) {
+      const chunks: MediaFile[] = [];
+      for (let i = 0; i < opts.fileIds.length; i += 400) {
+        const ids = opts.fileIds.slice(i, i + 400);
+        const rows = await this.files.find({
+          where: { ...where, id: In(ids) },
+          relations: ['libraryRoot'],
+        });
+        chunks.push(...rows);
+      }
+      chunks.sort((a, b) => a.path.localeCompare(b.path));
+      if (!opts.kind) return chunks;
+      return chunks.filter((file) => this.fileKind(file) === opts.kind);
+    }
     const files = await this.files.find({
       where,
       relations: ['libraryRoot'],

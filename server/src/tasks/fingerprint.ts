@@ -1,6 +1,10 @@
 export const FINGERPRINT_POINT_SECONDS = 0.1238;
-const MAX_HAMMING = 2;
-const MAX_INDEX_HITS = 8;
+// Same audio from two different encodes routinely differs by a few bits per 32-bit point,
+// and single points drop out. These tolerances match what Jellyfin's Intro Skipper uses.
+const MAX_BIT_DIFF = 6;
+const MAX_GAP_SECONDS = 3.5;
+// Larger seasons compare each episode only against its nearest neighbours to bound CPU.
+const MAX_NEIGHBOURS = 8;
 
 export const popcount = (value: number) => {
   let n = value >>> 0;
@@ -17,47 +21,28 @@ export interface IFingerprintMatch {
   length: number;
 }
 
-const longestAlignedRun = (a: Uint32Array, b: Uint32Array, shift: number): IFingerprintMatch => {
-  let best: IFingerprintMatch = { aStart: 0, bStart: 0, length: 0 };
-  let run = 0;
-  let runStartA = 0;
-  const aOffset = Math.max(0, -shift);
-  const bOffset = Math.max(0, shift);
-  const len = Math.min(a.length - aOffset, b.length - bOffset);
-  for (let i = 0; i < len; i += 1) {
-    if (hamming(a[aOffset + i], b[bOffset + i]) <= MAX_HAMMING) {
-      if (run === 0) runStartA = aOffset + i;
-      run += 1;
-      if (run > best.length) {
-        best = { aStart: runStartA, bStart: runStartA + shift, length: run };
-      }
-    } else {
-      run = 0;
-    }
-  }
-  return best;
-};
-
+/**
+ * Longest stretch of shared audio between two fingerprints. Every alignment is tried
+ * (exact-hash shift discovery misses too many real matches); within an alignment, points
+ * within MAX_BIT_DIFF bits count as matching and gaps up to MAX_GAP_SECONDS are bridged.
+ */
 export const bestFingerprintMatch = (a: Uint32Array, b: Uint32Array): IFingerprintMatch => {
-  const index = new Map<number, number[]>();
-  for (let i = 0; i < a.length; i += 1) {
-    const list = index.get(a[i]);
-    if (list) {
-      if (list.length < MAX_INDEX_HITS) list.push(i);
-    } else {
-      index.set(a[i], [i]);
-    }
-  }
-  const shifts = new Set<number>();
-  for (let j = 0; j < b.length; j += 1) {
-    const hits = index.get(b[j]);
-    if (!hits) continue;
-    for (const i of hits) shifts.add(j - i);
-  }
+  const gap = Math.round(MAX_GAP_SECONDS / FINGERPRINT_POINT_SECONDS);
   let best: IFingerprintMatch = { aStart: 0, bStart: 0, length: 0 };
-  for (const shift of shifts) {
-    const run = longestAlignedRun(a, b, shift);
-    if (run.length > best.length) best = run;
+  for (let shift = -(a.length - 1); shift < b.length; shift += 1) {
+    const aOffset = Math.max(0, -shift);
+    const bOffset = Math.max(0, shift);
+    const len = Math.min(a.length - aOffset, b.length - bOffset);
+    if (len <= best.length) continue;
+    let start = -1;
+    let last = -1;
+    for (let i = 0; i < len; i += 1) {
+      if (hamming(a[aOffset + i], b[bOffset + i]) > MAX_BIT_DIFF) continue;
+      if (start < 0 || i - last > gap) start = i;
+      last = i;
+      const length = last - start + 1;
+      if (length > best.length) best = { aStart: aOffset + start, bStart: bOffset + start, length };
+    }
   }
   return best;
 };
@@ -69,20 +54,54 @@ const median = (values: number[]) => {
   return (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+export type FingerprintMatches = Map<string, IFingerprintMatch>;
+
+const pairKey = (i: number, j: number) => `${i}:${j}`;
+
+const neighbours = (count: number, i: number, j: number) => (
+  count - 1 <= MAX_NEIGHBOURS || Math.abs(i - j) <= MAX_NEIGHBOURS / 2
+);
+
+/** Compares each pair of fingerprints once, yielding to the event loop between pairs. */
+export const seasonMatches = async (fingerprints: Array<Uint32Array | null>): Promise<FingerprintMatches> => {
+  const out: FingerprintMatches = new Map();
+  for (let i = 0; i < fingerprints.length; i += 1) {
+    const a = fingerprints[i];
+    if (!a || a.length < 2) continue;
+    for (let j = i + 1; j < fingerprints.length; j += 1) {
+      const b = fingerprints[j];
+      if (!b || b.length < 2 || !neighbours(fingerprints.length, i, j)) continue;
+      out.set(pairKey(i, j), bestFingerprintMatch(a, b));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  return out;
+};
+
+const matchFor = (matches: FingerprintMatches, index: number, other: number): IFingerprintMatch | null => {
+  if (index < other) return matches.get(pairKey(index, other)) || null;
+  const swapped = matches.get(pairKey(other, index));
+  return swapped ? { aStart: swapped.bStart, bStart: swapped.aStart, length: swapped.length } : null;
+};
+
+/**
+ * Span of `index`'s fingerprint that a majority of the compared episodes share.
+ * Returned in seconds relative to the start of that fingerprint.
+ */
 export const majoritySpan = (
   fingerprints: Array<Uint32Array | null>,
+  matches: FingerprintMatches,
   index: number,
   minSeconds: number,
   maxSeconds: number,
-): { start: number; end: number } | null => {
-  const mine = fingerprints[index];
-  if (!mine || mine.length < 2) return null;
+): { start: number; end: number; votes: number; compared: number } | null => {
   const votes: Array<{ start: number; end: number }> = [];
+  let compared = 0;
   for (let other = 0; other < fingerprints.length; other += 1) {
     if (other === index) continue;
-    const theirs = fingerprints[other];
-    if (!theirs || theirs.length < 2) continue;
-    const match = bestFingerprintMatch(mine, theirs);
+    const match = matchFor(matches, index, other);
+    if (!match) continue;
+    compared += 1;
     const duration = match.length * FINGERPRINT_POINT_SECONDS;
     if (duration < minSeconds || duration > maxSeconds) continue;
     votes.push({
@@ -90,8 +109,13 @@ export const majoritySpan = (
       end: (match.aStart + match.length) * FINGERPRINT_POINT_SECONDS,
     });
   }
-  if (votes.length + 1 <= fingerprints.length / 2) return null;
-  return { start: median(votes.map((vote) => vote.start)), end: median(votes.map((vote) => vote.end)) };
+  if (!compared || votes.length * 2 <= compared) return null;
+  return {
+    start: median(votes.map((vote) => vote.start)),
+    end: median(votes.map((vote) => vote.end)),
+    votes: votes.length,
+    compared,
+  };
 };
 
 export const fingerprintFromBuffer = (raw: Buffer) => {

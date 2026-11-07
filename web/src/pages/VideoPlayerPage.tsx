@@ -25,7 +25,6 @@ interface IPlaybackSession {
   audioTracks?: IAudioTrack[];
   audioIndex?: number;
   sessionId?: string;
-  playlistPath?: string;
 }
 
 type Panel = 'tracks' | 'settings' | 'episodes' | null;
@@ -186,9 +185,6 @@ export const VideoPlayerPage = () => {
   const [speed, setSpeed] = useState(1);
   const [qualityId, setQualityId] = useState(() => (remoteProfile() === 'remote' ? '720' : 'original'));
   const [audioIndex, setAudioIndex] = useState(0);
-  const desktop = Boolean(window.mediaNinja?.player);
-  const [mpvOn, setMpvOn] = useState(false);
-  const [mpvReady, setMpvReady] = useState(!desktop);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
@@ -204,22 +200,7 @@ export const VideoPlayerPage = () => {
   }, [fileId, urlStart]);
 
   useEffect(() => {
-    if (!desktop) return;
-    let cancelled = false;
-    void window.mediaNinja?.player.available().then((on) => {
-      if (cancelled) return;
-      setMpvOn(on);
-      setMpvReady(true);
-    }).catch(() => {
-      if (cancelled) return;
-      setMpvOn(false);
-      setMpvReady(true);
-    });
-    return () => { cancelled = true; };
-  }, [desktop]);
-
-  useEffect(() => {
-    if (!fileId || !mpvReady) return;
+    if (!fileId) return;
     let cancelled = false;
     const query = new URLSearchParams({
       profile: remoteProfile(),
@@ -227,7 +208,6 @@ export const VideoPlayerPage = () => {
       start: String(Math.floor(seekStart)),
       quality: qualityId,
       audio: String(audioIndex),
-      native: mpvOn ? '1' : '0',
     });
     waitingSet(true);
     setError('');
@@ -237,7 +217,7 @@ export const VideoPlayerPage = () => {
       currentRef.current = data.startSeconds || 0;
       setCurrent(data.startSeconds || 0);
       setDuration(data.duration || data.file.duration || 0);
-      setReadyEnd(mpvOn && data.mode === 'direct' ? (data.duration || data.file.duration || 0) : (data.startSeconds || 0));
+      setReadyEnd(data.startSeconds || 0);
       setInfo(data);
     }).catch((err) => {
       if (cancelled) return;
@@ -245,7 +225,7 @@ export const VideoPlayerPage = () => {
       setError(err instanceof Error ? err.message : 'Playback failed');
     });
     return () => { cancelled = true; };
-  }, [fileId, seekStart, qualityId, audioIndex, mpvReady, mpvOn]);
+  }, [fileId, seekStart, qualityId, audioIndex]);
 
   useEffect(() => {
     if (!info?.seriesId) {
@@ -260,56 +240,8 @@ export const VideoPlayerPage = () => {
   }, [info?.seriesId]);
 
   useEffect(() => {
-    if (!mpvOn || !info) return;
-    const player = window.mediaNinja?.player;
-    if (!player) return;
-    const source = info.mode === 'direct' && info.file.path
-      ? info.file.path
-      : info.playlistPath;
-    if (!source) {
-      waitingSet(false);
-      setError('No local file path for desktop playback');
-      return;
-    }
-    let cancelled = false;
-    waitingSet(true);
-    void player.load({
-      path: source,
-      startSeconds: info.mode === 'direct' ? (info.startSeconds || 0) : 0,
-      audioIndex: info.mode === 'direct' ? (info.audioIndex || 0) : 0,
-    }).then(() => {
-      if (!cancelled) waitingSet(false);
-    }).catch((err) => {
-      if (cancelled) return;
-      waitingSet(false);
-      setError(err instanceof Error ? err.message : 'mpv failed to start');
-    });
-    const offState = player.onState((state) => {
-      if (cancelled) return;
-      currentRef.current = info.mode === 'direct' ? state.time : startRef.current + state.time;
-      setCurrent(currentRef.current);
-      if (state.duration) setDuration(state.duration + (info.mode === 'direct' ? 0 : startRef.current));
-      setPaused(state.paused);
-      setVolume(state.volume);
-      setMuted(state.muted);
-      if (state.duration) setReadyEnd(info.mode === 'direct' ? state.duration : startRef.current + state.duration);
-      if (state.buffering && !waitingRef.current) setStalled(true);
-      else setStalled(false);
-      if (state.ready && waitingRef.current && !state.buffering) waitingSet(false);
-      saveProgress(currentRef.current);
-    });
-    const offFull = player.onFullscreen((on) => setFullscreen(on));
-    return () => {
-      cancelled = true;
-      offState();
-      offFull();
-      void player.stop();
-    };
-  }, [mpvOn, info]);
-
-  useEffect(() => {
     const video = videoRef.current;
-    if (mpvOn || !video || !info) return;
+    if (!video || !info) return;
     waitingSet(true);
     video.pause();
     hlsRef.current?.destroy();
@@ -404,7 +336,7 @@ export const VideoPlayerPage = () => {
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
-  }, [info, mpvOn]);
+  }, [info]);
 
   const showChrome = useCallback(() => {
     setChromeOn(true);
@@ -444,27 +376,6 @@ export const VideoPlayerPage = () => {
     if (!info) return;
     const target = Math.min(Math.max(0, absolute), duration || absolute);
     if (label) flash(label);
-    if (mpvOn) {
-      if (info.mode === 'direct') {
-        currentRef.current = target;
-        setCurrent(target);
-        void window.mediaNinja?.player.seek(target);
-        return;
-      }
-      const local = target - startRef.current;
-      if (local >= 0) {
-        currentRef.current = target;
-        setCurrent(target);
-        void window.mediaNinja?.player.seek(local);
-        return;
-      }
-      startRef.current = Math.floor(target);
-      currentRef.current = target;
-      setCurrent(target);
-      waitingSet(true);
-      setSeekStart(Math.floor(target));
-      return;
-    }
     const video = videoRef.current;
     if (!video) return;
     const local = target - startRef.current;
@@ -511,10 +422,6 @@ export const VideoPlayerPage = () => {
       return;
     }
     if (waitingRef.current) return;
-    if (mpvOn) {
-      void window.mediaNinja?.player.toggle();
-      return;
-    }
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) void video.play().catch(() => undefined);
@@ -522,10 +429,6 @@ export const VideoPlayerPage = () => {
   };
 
   const toggleFullscreen = () => {
-    if (mpvOn) {
-      void window.mediaNinja?.player.setFullscreen();
-      return;
-    }
     const shell = shellRef.current;
     if (!shell) return;
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -536,10 +439,6 @@ export const VideoPlayerPage = () => {
     const value = Math.min(1, Math.max(0, next));
     setVolume(value);
     setMuted(value === 0);
-    if (mpvOn) {
-      void window.mediaNinja?.player.setVolume(value);
-      return;
-    }
     const video = videoRef.current;
     if (video) {
       video.volume = value;
@@ -549,10 +448,6 @@ export const VideoPlayerPage = () => {
 
   const speedSet = (value: number) => {
     setSpeed(value);
-    if (mpvOn) {
-      void window.mediaNinja?.player.setSpeed(value);
-      return;
-    }
     if (videoRef.current) videoRef.current.playbackRate = value;
   };
 
@@ -581,10 +476,6 @@ export const VideoPlayerPage = () => {
   const audioSet = (index: number) => {
     if (index === audioIndex) return;
     setAudioIndex(index);
-    if (mpvOn && qualityId === 'original') {
-      void window.mediaNinja?.player.setAudio(index);
-      return;
-    }
     setSeekStart(Math.floor(currentRef.current));
   };
 
@@ -598,10 +489,7 @@ export const VideoPlayerPage = () => {
       if (event.key === 'ArrowRight') seekTo(currentRef.current + 30, '+30s');
       if (event.key === 'ArrowLeft') seekTo(currentRef.current - 10, '−10s');
       if (key === 'f') toggleFullscreen();
-      if (key === 'm') {
-        if (mpvOn) void window.mediaNinja?.player.setMuted(!mutedRef.current);
-        else if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
-      }
+      if (key === 'm' && videoRef.current) videoRef.current.muted = !videoRef.current.muted;
       if (key === 'c') setPanel((value) => (value === 'tracks' ? null : 'tracks'));
       if (key === 'n' && info?.nextFileId) playFile(info.nextFileId);
       if (event.key === 'Escape') {
@@ -700,58 +588,47 @@ export const VideoPlayerPage = () => {
   return (
     <div
       ref={shellRef}
-      className={`fixed inset-0 z-50 text-[#F2F0EB] outline-none ${mpvOn ? 'bg-transparent' : 'bg-black'} ${chromeVisible ? 'cursor-default' : 'cursor-none'}`}
+      className={`fixed inset-0 z-50 bg-black text-[#F2F0EB] outline-none ${chromeVisible ? 'cursor-default' : 'cursor-none'}`}
       tabIndex={0}
       onMouseMove={showChrome}
     >
-      {mpvOn ? (
-        <div
-          className="absolute inset-0 bg-black/[0.01]"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (waitingRef.current) return;
-            togglePlay();
-          }}
-        />
-      ) : (
-        <video
-          ref={videoRef}
-          className={`h-full w-full bg-black object-contain ${waiting ? 'opacity-0' : 'opacity-100'}`}
-          playsInline
-          muted={waiting || muted}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (waitingRef.current) return;
-            togglePlay();
-          }}
-          onPlay={() => setPaused(false)}
-          onPause={() => setPaused(true)}
-          onVolumeChange={(event) => {
-            if (waitingRef.current) return;
-            setVolume(event.currentTarget.volume);
-            setMuted(event.currentTarget.muted);
-          }}
-          onWaiting={() => { if (!waitingRef.current) setStalled(true); }}
-          onPlaying={() => setStalled(false)}
-          onTimeUpdate={(event) => {
-            if (waitingRef.current) return;
-            const el = event.currentTarget;
-            const abs = startRef.current + el.currentTime;
-            currentRef.current = abs;
-            setCurrent(abs);
-            const buffered = el.buffered.length ? el.buffered.end(el.buffered.length - 1) : el.duration || 0;
-            setReadyEnd(startRef.current + (Number.isFinite(buffered) ? buffered : 0));
-            saveProgress(abs);
-          }}
-        />
-      )}
+      <video
+        ref={videoRef}
+        className={`h-full w-full bg-black object-contain ${waiting ? 'opacity-0' : 'opacity-100'}`}
+        playsInline
+        muted={waiting || muted}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (waitingRef.current) return;
+          togglePlay();
+        }}
+        onPlay={() => setPaused(false)}
+        onPause={() => setPaused(true)}
+        onVolumeChange={(event) => {
+          if (waitingRef.current) return;
+          setVolume(event.currentTarget.volume);
+          setMuted(event.currentTarget.muted);
+        }}
+        onWaiting={() => { if (!waitingRef.current) setStalled(true); }}
+        onPlaying={() => setStalled(false)}
+        onTimeUpdate={(event) => {
+          if (waitingRef.current) return;
+          const el = event.currentTarget;
+          const abs = startRef.current + el.currentTime;
+          currentRef.current = abs;
+          setCurrent(abs);
+          const buffered = el.buffered.length ? el.buffered.end(el.buffered.length - 1) : el.duration || 0;
+          setReadyEnd(startRef.current + (Number.isFinite(buffered) ? buffered : 0));
+          saveProgress(abs);
+        }}
+      />
       <canvas
         ref={freezeCanvasRef}
         className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${waiting && hasFreeze ? 'opacity-100' : 'opacity-0'}`}
       />
 
       {waiting || stalled ? (
-        <div className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
+        <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
           <NinjaEqLoader size={88} />
           <span className="font-mono text-xs tracking-[0.06em] text-text-2">BUFFERING</span>
         </div>
@@ -762,7 +639,7 @@ export const VideoPlayerPage = () => {
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        <div className="absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6">
+        <div className="mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6">
           <button
             type="button"
             title="Back"
@@ -866,8 +743,7 @@ export const VideoPlayerPage = () => {
                 title="Mute (M)"
                 className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12]"
                 onClick={() => {
-                  if (mpvOn) void window.mediaNinja?.player.setMuted(!muted);
-                  else if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+                  if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
                 }}
               >
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

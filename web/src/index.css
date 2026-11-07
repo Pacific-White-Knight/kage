@@ -7,10 +7,20 @@ html, body, #root {
   background: #0B0B0D;
 }
 
-html.mn-desktop,
-html.mn-desktop body,
-html.mn-desktop #root {
-  background: transparent;
+html.mn-desktop .mn-drag {
+  -webkit-app-region: drag;
+}
+
+html.mn-desktop .mn-drag a,
+html.mn-desktop .mn-drag button,
+html.mn-desktop .mn-drag input,
+html.mn-desktop .mn-drag form,
+html.mn-desktop .mn-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+html.mn-desktop .mn-player-top {
+  padding-right: 118px;
 }
 
 .boot-screen {

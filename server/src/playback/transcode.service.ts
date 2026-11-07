@@ -133,7 +133,7 @@ export class TranscodeService implements OnModuleDestroy {
     const outDir = path.join(dataDirEnsure(), 'transcode', id);
     fs.mkdirSync(outDir, { recursive: true });
     const playlist = path.join(outDir, 'index.m3u8');
-    const args = await this.hlsArgs(opts, playlist);
+    const { args, startSeconds } = await this.hlsArgs(opts, playlist);
     this.logger.log(`ffmpeg ${args.join(' ')}`);
     let stderr = '';
     const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -157,7 +157,7 @@ export class TranscodeService implements OnModuleDestroy {
       ffmpegPid: child.pid || null,
       outputPath: outDir,
       bitrate: opts.videoBitrateKbps ?? null,
-      startSeconds: opts.startSeconds,
+      startSeconds,
       lastAccessAt: new Date(),
     });
     await this.sessions.save(session);
@@ -223,19 +223,30 @@ export class TranscodeService implements OnModuleDestroy {
     return `${Number.isInteger(mbps) ? mbps : mbps.toFixed(1)} Mbps`;
   }
 
-  private async hlsArgs(opts: IHlsOptions, playlist: string): Promise<string[]> {
-    const { file, startSeconds: start, maxHeight, canHevc = false, forceEncode, videoBitrateKbps, audioIndex = 0 } = opts;
+  private async hlsArgs(opts: IHlsOptions, playlist: string): Promise<{ args: string[]; startSeconds: number }> {
+    const { file, maxHeight, canHevc = false, forceEncode, videoBitrateKbps, audioIndex = 0 } = opts;
+    let start = Math.max(0, opts.startSeconds);
     const encodeVideo = Boolean(forceEncode)
-      || start > 0
       || this.needsVideoEncode(file, maxHeight && maxHeight <= 720 ? 'remote' : 'browser', canHevc);
     const hdr = Boolean(file.hdrKind && file.hdrKind !== HdrKind.NONE);
     const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts'];
-    // Input -ss jumps to a keyframe (often 2–3s early). Output -ss then drops until
-    // audio and video both exist, so the HLS session does not start video-only.
-    const preroll = start > 0 ? Math.min(start, 5) : 0;
-    if (start > 0) args.push('-ss', String(start - preroll));
-    args.push('-i', file.path);
-    if (encodeVideo && preroll > 0.05) args.push('-ss', String(preroll));
+    if (encodeVideo) {
+      // Input -ss jumps to a keyframe (often 2–3s early). Output -ss then drops until
+      // audio and video both exist, so the HLS session does not start video-only.
+      const preroll = start > 0 ? Math.min(start, 5) : 0;
+      if (start > 0) args.push('-ss', String(start - preroll));
+      args.push('-i', file.path);
+      if (preroll > 0.05) args.push('-ss', String(preroll));
+    } else {
+      // Direct stream: copied video must start on a keyframe. Seek exactly to it and keep
+      // audio from the same point (-noaccurate_seek), then report the keyframe as the start.
+      if (start > 0) {
+        const keyframe = await this.ffmpeg.keyframeAtOrBefore(file.path, start);
+        if (keyframe !== null) start = keyframe;
+        args.push('-noaccurate_seek', '-ss', String(start));
+      }
+      args.push('-i', file.path);
+    }
     args.push('-map', '0:v:0', '-map', `0:a:${Math.max(0, audioIndex)}?`, '-sn', '-dn', '-avoid_negative_ts', 'make_zero', '-muxdelay', '0', '-muxpreload', '0');
     if (encodeVideo) {
       const encoder = await this.encoderGet();
@@ -269,7 +280,7 @@ export class TranscodeService implements OnModuleDestroy {
       '-hls_segment_filename', path.join(path.dirname(playlist), 'seg%05d.ts'),
       playlist,
     );
-    return args;
+    return { args, startSeconds: start };
   }
 
   private async tonemapAlgorithmGet(): Promise<string> {

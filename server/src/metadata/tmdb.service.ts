@@ -285,10 +285,10 @@ export class TmdbService {
     if (!key) throw new Error('TMDB API key is not set. Add it in Settings or TMDB_API_KEY.');
     const sep = pathname.includes('?') ? '&' : '?';
     const res = await fetch(`${TMDB}${pathname}${sep}api_key=${encodeURIComponent(key)}`);
-    if (res.status === 429 && attempt < RETRY_MAX) {
+    if ((res.status === 429 || res.status >= 500) && attempt < RETRY_MAX) {
       const retryAfter = Number(res.headers.get('retry-after'));
       const waitMs = (Number.isFinite(retryAfter) ? retryAfter : Math.min(8, 0.4 * 2 ** attempt)) * 1000;
-      this.logger.warn(`TMDB 429, retry in ${Math.round(waitMs)}ms`);
+      this.logger.warn(`TMDB ${res.status}, retry in ${Math.round(waitMs)}ms`);
       await sleep(waitMs);
       return this.getAttempt(pathname, attempt + 1);
     }

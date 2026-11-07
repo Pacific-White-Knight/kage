@@ -26,7 +26,7 @@ Open the Vite URL, create the first admin account, add a library folder, and sca
 npm run dev:desktop
 ```
 
-starts the Electron shell against the same server. Play in mpv is available there when `mpv` is on `PATH`.
+starts the Electron shell against the same server. It uses the same built-in player as the browser: direct play when the file is compatible, otherwise direct stream (video copied, audio and container converted) or a transcode.
 
 ## Data
 

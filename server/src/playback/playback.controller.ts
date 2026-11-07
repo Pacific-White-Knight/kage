@@ -42,15 +42,13 @@ export class PlaybackController {
     @Query('hevc') hevc = '0',
     @Query('quality') qualityRaw = 'original',
     @Query('audio') audioRaw = '0',
-    @Query('native') nativeRaw = '0',
   ) {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file) throw new NotFoundException('File not found');
     const startSeconds = Number(start) || 0;
     const canHevc = hevc === '1' || hevc === 'true';
-    const native = nativeRaw === '1' || nativeRaw === 'true';
     const quality = this.transcode.qualityParse(qualityRaw);
-    const canDirect = native || this.transcode.canDirectPlay(file, profile, canHevc);
+    const canDirect = this.transcode.canDirectPlay(file, profile, canHevc);
     const audioTracks = await this.audioTracksFor(file);
     const audioIndex = Math.min(
       Math.max(0, Number(audioRaw) || 0),
@@ -63,16 +61,6 @@ export class PlaybackController {
       audioTracks,
       audioIndex,
     };
-    if (quality.id === 'original' && native) {
-      return {
-        mode: 'direct',
-        url: '',
-        duration: file.duration,
-        startSeconds,
-        file: this.library.filePublic(file, true),
-        ...extras,
-      };
-    }
     if (quality.id === 'original' && canDirect && startSeconds < 1 && audioIndex === 0) {
       return {
         mode: 'direct',
@@ -97,9 +85,8 @@ export class PlaybackController {
       mode: 'hls',
       url: `/api/hls/${session.id}/index.m3u8`,
       sessionId: session.id,
-      playlistPath: native ? path.join(session.outputPath, 'index.m3u8') : undefined,
       duration: file.duration,
-      startSeconds,
+      startSeconds: session.startSeconds,
       file: this.library.filePublic(file, true),
       ...extras,
     };

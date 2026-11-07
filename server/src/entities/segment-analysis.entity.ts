@@ -2,11 +2,15 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 export type SegmentAnalysisStatus = 'found' | 'none';
 
+/** Bump when detection logic changes so previously analyzed files are re-run. */
+export const SEGMENT_ANALYSIS_VERSION = 2;
+
 @Entity('segment_analyses')
 export class SegmentAnalysis {
   @PrimaryColumn('text') fileId: string;
   @Column('integer') mtime: number;
   @Column('integer') size: number;
+  @Column('integer', { default: 0 }) version: number;
   @Column('datetime', { default: () => "datetime('now')" }) analyzedAt: Date;
   @Column('text', { nullable: true }) introStatus: SegmentAnalysisStatus | null;
   @Column('text', { nullable: true }) creditsStatus: SegmentAnalysisStatus | null;

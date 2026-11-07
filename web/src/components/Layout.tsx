@@ -4,6 +4,7 @@ import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { Menu } from './Menu';
 import { MusicPlayer } from './MusicPlayer';
+import { WindowControls } from './WindowControls';
 
 const navClass = ({ isActive }: { isActive: boolean }) => [
   'whitespace-nowrap rounded-full px-3.5 py-2 text-sm',
@@ -50,12 +51,10 @@ export const Layout = () => {
     navigate(`/search?q=${encodeURIComponent(next)}`);
   };
 
-  if (playing) return <Outlet />;
-
-  return (
+  const chrome = (
     <div className="min-h-screen bg-bg pb-28">
-      <header className="sticky top-0 z-10 border-b border-surface-2 bg-[#0B0B0Dee] backdrop-blur-[12px]">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-8 px-10">
+      <header className="mn-drag sticky top-0 z-10 border-b border-surface-2 bg-[#0B0B0Dee] backdrop-blur-[12px]">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-8 pl-10 pr-[118px]">
           <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
             <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="block h-9 w-auto" />
           </Link>
@@ -107,8 +106,8 @@ export const Layout = () => {
                 <div className="absolute right-0 top-11 z-20 w-52 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
                   <div className="px-2.5 py-2 font-mono text-[11px] text-text-3">{user?.username}</div>
                   {admin ? (
-                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm text-text-1 hover:bg-surface-3" onClick={() => { setMenu(false); navigate('/settings#unmatched'); }}>
-                      Unmatched
+                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm text-text-1 hover:bg-surface-3" onClick={() => { setMenu(false); navigate('/settings'); }}>
+                      Settings
                     </button>
                   ) : null}
                   <button
@@ -130,5 +129,12 @@ export const Layout = () => {
       <Outlet />
       <MusicPlayer />
     </div>
+  );
+
+  return (
+    <>
+      <WindowControls />
+      {playing ? <Outlet /> : chrome}
+    </>
   );
 };

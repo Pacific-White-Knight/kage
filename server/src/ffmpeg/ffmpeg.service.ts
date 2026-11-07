@@ -97,7 +97,7 @@ export class FfmpegService {
     }
     try {
       const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-filters']);
-      blackframe = `${stdout}\n${stderr}`.toLowerCase().includes('blackframe');
+      blackframe = `${stdout}\n${stderr}`.toLowerCase().includes('blackdetect');
     } catch {
       blackframe = false;
     }
@@ -254,6 +254,34 @@ export class FfmpegService {
     return chapters;
   }
 
+  /**
+   * Time of the last video keyframe at or before `seconds`. Stream-copied video can only
+   * start on a keyframe, so callers seek there and report it as the real start.
+   */
+  async keyframeAtOrBefore(filePath: string, seconds: number): Promise<number | null> {
+    await this.resolve();
+    const from = Math.max(0, seconds - 12);
+    try {
+      const { stdout } = await this.execTool('ffprobe', [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-skip_frame', 'nokey',
+        '-read_intervals', `${from}%${seconds + 0.05}`,
+        '-show_entries', 'frame=best_effort_timestamp_time',
+        '-of', 'csv=p=0',
+        filePath,
+      ], 1024 * 1024);
+      let best: number | null = null;
+      for (const line of stdout.split(/\r?\n/)) {
+        const t = Number(line.trim().replace(/,$/, ''));
+        if (Number.isFinite(t) && t <= seconds + 0.001 && (best === null || t > best)) best = t;
+      }
+      return best;
+    } catch {
+      return null;
+    }
+  }
+
   async chromaprintRaw(filePath: string, startSeconds: number, durationSeconds: number): Promise<Buffer | null> {
     await this.resolve();
     const caps = await this.capabilities();
@@ -279,13 +307,16 @@ export class FfmpegService {
     }
   }
 
-  async blackframeTimes(filePath: string, startSeconds: number, durationSeconds: number): Promise<number[]> {
+  /**
+   * Black intervals (fade/cut to black) inside a window, in seconds relative to `startSeconds`.
+   * These are scene boundaries, not credits themselves; callers pick which boundary to use.
+   */
+  async blackIntervals(filePath: string, startSeconds: number, durationSeconds: number): Promise<Array<{ start: number; end: number }>> {
     await this.resolve();
     const caps = await this.capabilities();
     if (!caps.blackframe) return [];
     const ss = Math.max(0, startSeconds);
     const duration = Math.max(1, durationSeconds);
-    const times: number[] = [];
     const stderr = await this.spawnStderr('ffmpeg', [
       '-hide_banner', '-nostats',
       '-threads', '1',
@@ -293,32 +324,17 @@ export class FfmpegService {
       '-t', String(duration),
       '-i', filePath,
       '-an', '-dn', '-sn',
-      '-vf', 'blackframe=amount=98:threshold=32',
+      '-vf', 'blackdetect=d=0.1:pix_th=0.10',
       '-f', 'null',
       '-',
-    ], this.jobName('blackframe', filePath, `${duration.toFixed(0)}s`));
-    for (const line of stderr.split(/\r?\n/)) {
-      if (!line.includes('pblack')) continue;
-      const match = /(?:^|\s)t:(\d+(?:\.\d+)?)/.exec(line);
-      if (match) times.push(Number(match[1]));
+    ], this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`));
+    const intervals: Array<{ start: number; end: number }> = [];
+    for (const match of stderr.matchAll(/black_start:\s*(-?\d+(?:\.\d+)?)\s+black_end:\s*(-?\d+(?:\.\d+)?)/g)) {
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) intervals.push({ start, end });
     }
-    return times;
-  }
-
-  firstSustainedBlack(times: number[], minSeconds = 15, gapSeconds = 0.5): number | null {
-    if (!times.length) return null;
-    let runStart = times[0];
-    let prev = times[0];
-    for (let i = 1; i < times.length; i += 1) {
-      const t = times[i];
-      if (t - prev > gapSeconds) {
-        if (prev - runStart >= minSeconds) return runStart;
-        runStart = t;
-      }
-      prev = t;
-    }
-    if (prev - runStart >= minSeconds) return runStart;
-    return null;
+    return intervals;
   }
 
   private async execTool(tool: 'ffmpeg' | 'ffprobe', args: string[], maxBuffer = 2 * 1024 * 1024) {

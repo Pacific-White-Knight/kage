@@ -4,11 +4,18 @@ import fs from 'fs';
 import path from 'path';
 import { Repository } from 'typeorm';
 import { AUDIO_EXTENSIONS, HdrKind, LibraryKind, VIDEO_EXTENSIONS } from '../common/enums';
+import { mapPool } from '../common/limit';
 import { fingerprintsDirGet } from '../config/data-dir';
 import { LibraryRoot, MediaFile, MediaSegment, SegmentAnalysis } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { IScanProgress, LibraryJobService } from './library-job.service';
 import { MatchKind, MatchService } from './match.service';
+
+const SCAN_CONCURRENCY = (() => {
+  const raw = Number(process.env.MEDIA_NINJA_SCAN_CONCURRENCY);
+  if (Number.isFinite(raw) && raw >= 1) return Math.min(32, Math.floor(raw));
+  return 8;
+})();
 
 @Injectable()
 export class ScanService {
@@ -61,8 +68,9 @@ export class ScanService {
 
   private async rootScan(root: LibraryRoot) {
     const discovered = this.walk(root.path, root.kind);
+    this.logger.log(`Probing ${discovered.length} file(s) in ${root.path} (${SCAN_CONCURRENCY} at a time)`);
     let current = 0;
-    for (const filePath of discovered) {
+    await mapPool(discovered, SCAN_CONCURRENCY, async (filePath) => {
       current += 1;
       this.jobs.emit('probing', current, discovered.length, path.basename(filePath), root.id);
       try {
@@ -70,7 +78,7 @@ export class ScanService {
       } catch (err) {
         this.logger.warn(`Skip ${filePath}: ${err instanceof Error ? err.message : err}`);
       }
-    }
+    });
   }
 
   private walk(rootPath: string, kind: LibraryKind): string[] {

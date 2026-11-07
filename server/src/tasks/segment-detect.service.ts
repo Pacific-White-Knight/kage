@@ -6,7 +6,7 @@ import { Repository } from 'typeorm';
 import { fingerprintsDirGet } from '../config/data-dir';
 import { Episode, MediaFile, MediaSegment, SchedulerSettings, Season, SegmentAnalysis } from '../entities';
 import { SegmentKind, SegmentSource } from '../entities/media-segment.entity';
-import { SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
+import { SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
 import { mapPool } from '../common/limit';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { LibraryJobService } from '../scan/library-job.service';
@@ -15,8 +15,20 @@ import {
   fingerprintFromBuffer,
   fingerprintFromJson,
   fingerprintToJson,
+  FingerprintMatches,
   majoritySpan,
+  seasonMatches,
 } from './fingerprint';
+
+const INTRO_MIN_SECONDS = 15;
+const INTRO_MAX_SECONDS = 120;
+// Closing themes are often remixed or cut short per episode, so accept shorter shared runs.
+const CREDITS_MIN_SECONDS = 10;
+const CREDITS_MAX_SECONDS = 300;
+// Credits that end this close to EOF are extended to the end of the file.
+const CREDITS_EOF_SNAP_SECONDS = 15;
+// Blackdetect fallback: only look for the cut-to-credits this close to the end.
+const BLACK_WINDOW_SECONDS = 120;
 
 interface ISeasonFile {
   file: MediaFile;
@@ -108,6 +120,7 @@ export class SegmentDetectService {
   private async fileIsCurrent(file: MediaFile, kinds: SegmentKind[]) {
     const row = await this.analyses.findOne({ where: { fileId: file.id } });
     if (!row || row.size !== file.size || row.mtime !== file.mtime) return false;
+    if ((row.version || 0) < SEGMENT_ANALYSIS_VERSION) return false;
     return kinds.every((kind) => (kind === 'intro' ? row.introStatus : row.creditsStatus) != null);
   }
 
@@ -137,7 +150,16 @@ export class SegmentDetectService {
         printed += 1;
         this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${progress.label} ${ep} · fingerprint ${printed}/${files.length}`);
       });
-      this.logger.log(`${progress.label}: fingerprints ready`);
+      this.logger.log(`${progress.label}: fingerprints ready, comparing episodes`);
+    }
+    let headMatches: FingerprintMatches = new Map();
+    let tailMatches: FingerprintMatches = new Map();
+    if (needPrint) {
+      const started = Date.now();
+      this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${progress.label} · comparing fingerprints`);
+      if (wantIntro) headMatches = await seasonMatches(heads);
+      if (wantCredits) tailMatches = await seasonMatches(tails);
+      this.logger.log(`${progress.label}: compared fingerprints in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     }
 
     let analyzed = 0;
@@ -166,8 +188,9 @@ export class SegmentDetectService {
           const index = files.findIndex((item) => item.file.id === row.file.id);
           if (index >= 0) {
             if (wantIntro && !found.has('intro')) {
-              const span = majoritySpan(heads, index, 15, 120);
+              const span = majoritySpan(heads, headMatches, index, INTRO_MIN_SECONDS, INTRO_MAX_SECONDS);
               if (span) {
+                this.logger.debug(`${fileLabel}: intro shared with ${span.votes}/${span.compared} episodes`);
                 const duration = row.file.duration || span.end;
                 found.set('intro', {
                   start: Math.max(0, span.start),
@@ -180,11 +203,14 @@ export class SegmentDetectService {
               const duration = row.file.duration || 0;
               const tailWindow = Math.min(300, Math.max(0, duration));
               const tailOffset = Math.max(0, duration - tailWindow);
-              const span = majoritySpan(tails, index, 15, 300);
+              const span = majoritySpan(tails, tailMatches, index, CREDITS_MIN_SECONDS, CREDITS_MAX_SECONDS);
               if (span) {
+                this.logger.debug(`${fileLabel}: credits shared with ${span.votes}/${span.compared} episodes`);
+                let end = Math.min(duration, Math.max(tailOffset + span.start + 1, tailOffset + span.end));
+                if (duration - end <= CREDITS_EOF_SNAP_SECONDS) end = duration;
                 found.set('credits', {
                   start: Math.max(0, tailOffset + span.start),
-                  end: Math.min(duration, Math.max(tailOffset + span.start + 1, tailOffset + span.end)),
+                  end,
                   source: 'chromaprint',
                 });
               }
@@ -194,17 +220,19 @@ export class SegmentDetectService {
 
         if (wantCredits && !found.has('credits') && caps.blackframe && (row.file.duration || 0) > 0) {
           const duration = row.file.duration as number;
-          const window = Math.min(180, duration);
+          const window = Math.min(BLACK_WINDOW_SECONDS, duration);
           const windowStart = Math.max(0, duration - window);
-          this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · blackframe`);
+          this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · blackdetect`);
           try {
-            const times = await this.ffmpeg.blackframeTimes(row.file.path, windowStart, window);
-            const localStart = this.ffmpeg.firstSustainedBlack(times, 15);
-            if (localStart != null) {
-              found.set('credits', { start: windowStart + localStart, end: duration, source: 'blackframe' });
+            // Credits usually follow a cut to black. Take the earliest such cut in the final
+            // window, ignoring black padding at the very end of the file.
+            const intervals = await this.ffmpeg.blackIntervals(row.file.path, windowStart, window);
+            const cut = intervals.find((item) => windowStart + item.end < duration - CREDITS_EOF_SNAP_SECONDS);
+            if (cut) {
+              found.set('credits', { start: windowStart + cut.end, end: duration, source: 'blackframe' });
             }
           } catch (err) {
-            this.logger.warn(`blackframe failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
+            this.logger.warn(`blackdetect failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
           }
         }
 
@@ -243,6 +271,7 @@ export class SegmentDetectService {
     }
     row.size = file.size;
     row.mtime = file.mtime;
+    row.version = SEGMENT_ANALYSIS_VERSION;
     row.analyzedAt = new Date();
     if (kinds.includes('intro')) row.introStatus = (found.has('intro') ? 'found' : 'none') as SegmentAnalysisStatus;
     if (kinds.includes('credits')) row.creditsStatus = (found.has('credits') ? 'found' : 'none') as SegmentAnalysisStatus;
