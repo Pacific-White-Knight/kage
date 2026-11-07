@@ -23,6 +23,17 @@ export interface IMatchHint {
   episode: number | null;
 }
 
+export interface IAudioTrack {
+  index: number;
+  streamIndex: number;
+  language: string | null;
+  title: string | null;
+  codec: string;
+  channels: number | null;
+  channelLayout: string | null;
+  isDefault: boolean;
+}
+
 export interface IMediaFile {
   id: string;
   basename: string;
@@ -232,12 +243,38 @@ export interface ITasksConfig {
   tasks: IScheduledTask[];
 }
 
+export type IDesktopPlayerState = {
+  time: number;
+  duration: number;
+  paused: boolean;
+  eof: boolean;
+  volume: number;
+  muted: boolean;
+  buffering: boolean;
+  ready: boolean;
+};
+
 declare global {
   interface Window {
     mediaNinja?: {
       isDesktop: true;
       pickFolder: () => Promise<string | null>;
-      playMpv: (filePath: string) => Promise<void>;
+      player: {
+        available: () => Promise<boolean>;
+        load: (opts: { path: string; startSeconds?: number; audioIndex?: number }) => Promise<void>;
+        pause: () => Promise<void>;
+        resume: () => Promise<void>;
+        toggle: () => Promise<void>;
+        seek: (seconds: number) => Promise<void>;
+        setVolume: (volume: number) => Promise<void>;
+        setMuted: (muted: boolean) => Promise<void>;
+        setSpeed: (speed: number) => Promise<void>;
+        setAudio: (index: number) => Promise<void>;
+        stop: () => Promise<void>;
+        setFullscreen: (on?: boolean) => Promise<boolean>;
+        onState: (cb: (state: IDesktopPlayerState) => void) => () => void;
+        onFullscreen: (cb: (on: boolean) => void) => () => void;
+      };
     };
   }
 }

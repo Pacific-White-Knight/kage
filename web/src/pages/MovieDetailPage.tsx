@@ -80,7 +80,7 @@ export const MovieDetailPage = () => {
         onToggleWatched={() => { void putJson('/api/watched', { itemKind: 'movie', itemId: movie.id, watched: !movie.watched }).then(load); }}
         progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
         synopsis={movie.overview}
-        more={(
+        more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
               type="button"
@@ -101,13 +101,10 @@ export const MovieDetailPage = () => {
                     <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { void postJson(`/api/files/${file.id}/unmatch`).then(() => navigate('/settings#unmatched')); }}>Unmatch</button>
                   </>
                 ) : null}
-                {window.mediaNinja && file?.path ? (
-                  <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); void window.mediaNinja?.playMpv(file.path as string); }}>Play in mpv</button>
-                ) : null}
               </div>
             ) : null}
           </Menu>
-        )}
+        ) : null}
       />
 
       <main className="mx-auto flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">

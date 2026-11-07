@@ -11,7 +11,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
 import { Episode, MediaFile, MediaSegment, Movie, Season, Series, Track } from '../entities';
-import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { FfmpegService, IAudioTrack } from '../ffmpeg/ffmpeg.service';
 import { LibraryService } from '../library/library.service';
 import { TranscodeService } from './transcode.service';
 
@@ -41,19 +41,39 @@ export class PlaybackController {
     @Query('start') start = '0',
     @Query('hevc') hevc = '0',
     @Query('quality') qualityRaw = 'original',
+    @Query('audio') audioRaw = '0',
+    @Query('native') nativeRaw = '0',
   ) {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file) throw new NotFoundException('File not found');
     const startSeconds = Number(start) || 0;
     const canHevc = hevc === '1' || hevc === 'true';
+    const native = nativeRaw === '1' || nativeRaw === 'true';
     const quality = this.transcode.qualityParse(qualityRaw);
-    const canDirect = this.transcode.canDirectPlay(file, profile, canHevc);
+    const canDirect = native || this.transcode.canDirectPlay(file, profile, canHevc);
+    const audioTracks = await this.audioTracksFor(file);
+    const audioIndex = Math.min(
+      Math.max(0, Number(audioRaw) || 0),
+      Math.max(0, audioTracks.length - 1),
+    );
     const extras = {
       ...await this.playbackExtras(file),
       qualities: this.transcode.qualityOptions(file, canDirect),
       quality: quality.id,
+      audioTracks,
+      audioIndex,
     };
-    if (quality.id === 'original' && canDirect && startSeconds < 1) {
+    if (quality.id === 'original' && native) {
+      return {
+        mode: 'direct',
+        url: '',
+        duration: file.duration,
+        startSeconds,
+        file: this.library.filePublic(file, true),
+        ...extras,
+      };
+    }
+    if (quality.id === 'original' && canDirect && startSeconds < 1 && audioIndex === 0) {
       return {
         mode: 'direct',
         url: `/api/stream/${file.id}`,
@@ -71,11 +91,13 @@ export class PlaybackController {
       canHevc,
       forceEncode: Boolean(quality.height),
       videoBitrateKbps: quality.bitrateKbps,
+      audioIndex,
     });
     return {
       mode: 'hls',
       url: `/api/hls/${session.id}/index.m3u8`,
       sessionId: session.id,
+      playlistPath: native ? path.join(session.outputPath, 'index.m3u8') : undefined,
       duration: file.duration,
       startSeconds,
       file: this.library.filePublic(file, true),
@@ -256,6 +278,21 @@ export class PlaybackController {
     res.on('close', () => {
       try { child.kill('SIGKILL'); } catch { /* ignore */ }
     });
+  }
+
+  private async audioTracksFor(file: MediaFile): Promise<IAudioTrack[]> {
+    let tracks = this.ffmpeg.audioTracksFromFile(file);
+    if (!this.ffmpeg.audioTracksNeedRefresh(tracks) || !fs.existsSync(file.path)) return tracks;
+    try {
+      const probe = await this.ffmpeg.probe(file.path);
+      tracks = probe.audioTracks;
+      file.ffprobeJson = JSON.stringify(probe.raw);
+      file.audioCodecs = JSON.stringify(probe.audioCodecs);
+      await this.files.save(file);
+    } catch {
+      /* keep scanned tracks */
+    }
+    return tracks;
   }
 }
 

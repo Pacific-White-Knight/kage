@@ -1,6 +1,12 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const webDir = path.dirname(fileURLToPath(import.meta.url));
+const fromWeb = (glob) => path.join(webDir, glob).replaceAll('\\', '/');
+
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  content: [fromWeb('index.html'), fromWeb('src/**/*.{js,ts,jsx,tsx}')],
   theme: {
     extend: {
       fontFamily: {

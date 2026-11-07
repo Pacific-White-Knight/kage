@@ -2,18 +2,6 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Start ffmpeg (Docker)",
-      "type": "shell",
-      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/scripts/start-ffmpeg-docker.ps1\"",
-      "isBackground": false,
-      "problemMatcher": [],
-      "presentation": {
-        "reveal": "always",
-        "panel": "dedicated",
-        "group": "dev"
-      }
-    },
-    {
       "label": "Start Backend",
       "type": "npm",
       "script": "start:dev",
@@ -64,12 +52,6 @@
         "kind": "build",
         "isDefault": true
       }
-    },
-    {
-      "label": "Start ffmpeg then Backend",
-      "dependsOn": ["Start ffmpeg (Docker)", "Start Backend"],
-      "dependsOrder": "sequence",
-      "problemMatcher": []
     }
   ]
 }

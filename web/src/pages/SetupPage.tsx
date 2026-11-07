@@ -18,6 +18,7 @@ export const SetupPage = () => {
   };
 
   return (
+    <div className="min-h-screen bg-bg">
     <div className="mx-auto mt-24 max-w-md rounded-[10px] border border-line bg-surface-1 p-8">
       <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="mb-6 block h-9 w-auto" />
       <h1 className="font-display text-[32px] font-bold leading-none tracking-[-0.025em]">Create the first account</h1>
@@ -34,6 +35,7 @@ export const SetupPage = () => {
         {error ? <p className="text-sm text-danger">{error}</p> : null}
         <button type="submit" className="h-12 w-full rounded-lg bg-accent text-[15px] font-semibold text-accent-on hover:bg-accent-hover">Create admin</button>
       </form>
+    </div>
     </div>
   );
 };

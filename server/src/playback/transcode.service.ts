@@ -31,6 +31,7 @@ interface IHlsOptions {
   canHevc?: boolean;
   forceEncode?: boolean;
   videoBitrateKbps?: number | null;
+  audioIndex?: number;
 }
 
 const VIDEO_QUALITY: IVideoQuality[] = [
@@ -223,8 +224,9 @@ export class TranscodeService implements OnModuleDestroy {
   }
 
   private async hlsArgs(opts: IHlsOptions, playlist: string): Promise<string[]> {
-    const { file, startSeconds: start, maxHeight, canHevc = false, forceEncode, videoBitrateKbps } = opts;
+    const { file, startSeconds: start, maxHeight, canHevc = false, forceEncode, videoBitrateKbps, audioIndex = 0 } = opts;
     const encodeVideo = Boolean(forceEncode)
+      || start > 0
       || this.needsVideoEncode(file, maxHeight && maxHeight <= 720 ? 'remote' : 'browser', canHevc);
     const hdr = Boolean(file.hdrKind && file.hdrKind !== HdrKind.NONE);
     const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts'];
@@ -234,7 +236,7 @@ export class TranscodeService implements OnModuleDestroy {
     if (start > 0) args.push('-ss', String(start - preroll));
     args.push('-i', file.path);
     if (encodeVideo && preroll > 0.05) args.push('-ss', String(preroll));
-    args.push('-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-avoid_negative_ts', 'make_zero');
+    args.push('-map', '0:v:0', '-map', `0:a:${Math.max(0, audioIndex)}?`, '-sn', '-dn', '-avoid_negative_ts', 'make_zero', '-muxdelay', '0', '-muxpreload', '0');
     if (encodeVideo) {
       const encoder = await this.encoderGet();
       const filters: string[] = [];

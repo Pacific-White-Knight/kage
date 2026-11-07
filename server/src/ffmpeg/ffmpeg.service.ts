@@ -20,18 +20,27 @@ export interface IFfmpegCapabilities {
   blackframe: boolean;
 }
 
+export interface IAudioTrack {
+  index: number;
+  streamIndex: number;
+  language: string | null;
+  title: string | null;
+  codec: string;
+  channels: number | null;
+  channelLayout: string | null;
+  isDefault: boolean;
+}
+
 export interface IProbeResult {
   duration: number | null;
   videoCodec: string | null;
   audioCodecs: string[];
+  audioTracks: IAudioTrack[];
   width: number | null;
   height: number | null;
   hdrKind: HdrKind;
   raw: Record<string, unknown>;
 }
-
-const DOCKER_CONTAINER = process.env.MEDIA_NINJA_FFMPEG_CONTAINER || 'media-ninja-ffmpeg';
-const DOCKER_CHECK_MS = 5_000;
 
 const analysisConcurrencyGet = () => {
   const raw = Number(process.env.MEDIA_NINJA_FFMPEG_CONCURRENCY);
@@ -42,12 +51,6 @@ const analysisConcurrencyGet = () => {
   return Math.min(8, Math.max(4, cpus - 2));
 };
 
-export const hostPathForContainer = (value: string) => {
-  const match = /^([A-Za-z]):[\\/](.*)$/.exec(value);
-  if (!match) return value;
-  return `/host/${match[1].toLowerCase()}/${match[2].replace(/\\/g, '/')}`;
-};
-
 @Injectable()
 export class FfmpegService {
   private readonly logger = new Logger(FfmpegService.name);
@@ -56,9 +59,6 @@ export class FfmpegService {
   private resolved = false;
   private capabilitiesCache: IFfmpegCapabilities | null = null;
   private chromaprintLogged = false;
-  private dockerUp = false;
-  private dockerCheckedAt = 0;
-  private dockerLogged = false;
   private readonly analysisConcurrency = analysisConcurrencyGet();
   private readonly analysisLimit = new Limit(this.analysisConcurrency);
   private inflightSeq = 0;
@@ -73,20 +73,17 @@ export class FfmpegService {
     this.resolved = true;
     if (!this.ffmpegPath) this.logger.warn('ffmpeg not found on PATH');
     if (!this.ffprobePath) this.logger.warn('ffprobe not found on PATH');
-    if (this.ffmpegPath || await this.dockerMode()) {
+    if (this.ffmpegPath) {
       const caps = await this.capabilities();
-      const source = this.dockerUp ? `docker:${DOCKER_CONTAINER}` : 'host';
-      this.logger.log(`ffmpeg capabilities: chromaprint=${caps.chromaprint} blackframe=${caps.blackframe} source=${source} concurrency=${this.analysisConcurrency}`);
+      this.logger.log(`ffmpeg capabilities: chromaprint=${caps.chromaprint} blackframe=${caps.blackframe} source=host concurrency=${this.analysisConcurrency}`);
     }
     return { ffmpeg: this.ffmpegPath, ffprobe: this.ffprobePath };
   }
 
   async capabilities(): Promise<IFfmpegCapabilities> {
     await this.resolvePaths();
-    const docker = await this.dockerMode();
-    if (this.capabilitiesCache && !docker) return this.capabilitiesCache;
-    if (this.capabilitiesCache && docker && this.capabilitiesCache.chromaprint) return this.capabilitiesCache;
-    if (!this.ffmpegPath && !docker) {
+    if (this.capabilitiesCache) return this.capabilitiesCache;
+    if (!this.ffmpegPath) {
       this.capabilitiesCache = { chromaprint: false, blackframe: false };
       return this.capabilitiesCache;
     }
@@ -107,7 +104,7 @@ export class FfmpegService {
     this.capabilitiesCache = { chromaprint, blackframe };
     if (!chromaprint && !this.chromaprintLogged) {
       this.chromaprintLogged = true;
-      this.logger.warn('This ffmpeg build has no chromaprint muxer; start scripts/start-ffmpeg-docker.ps1 so intro matching can use jellyfin-ffmpeg');
+      this.logger.warn('This ffmpeg build has no chromaprint muxer; install a full Windows ffmpeg (gyan full) for intro matching');
     }
     return this.capabilitiesCache;
   }
@@ -139,7 +136,6 @@ export class FfmpegService {
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
-      '-show_entries', 'stream=index,codec_type,codec_name,width,height,color_transfer,color_primaries,color_space,side_data_list',
       filePath,
     ], { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
     const raw = JSON.parse(stdout) as {
@@ -154,19 +150,73 @@ export class FfmpegService {
       }>;
     };
     const video = raw.streams?.find((stream) => stream.codec_type === 'video');
-    const audioCodecs = (raw.streams || [])
-      .filter((stream) => stream.codec_type === 'audio' && stream.codec_name)
-      .map((stream) => stream.codec_name as string);
+    const audioTracks = this.audioTracksFromRaw(raw);
     const duration = raw.format?.duration ? Number(raw.format.duration) : null;
     return {
       duration: Number.isFinite(duration) ? duration : null,
       videoCodec: video?.codec_name || null,
-      audioCodecs,
+      audioCodecs: audioTracks.map((track) => track.codec),
+      audioTracks,
       width: video?.width || null,
       height: video?.height || null,
       hdrKind: this.hdrKindDetect(video),
       raw: raw as Record<string, unknown>,
     };
+  }
+
+  audioTracksFromRaw(raw: unknown): IAudioTrack[] {
+    const streams = (raw && typeof raw === 'object' && 'streams' in raw
+      ? (raw as { streams?: Array<Record<string, unknown>> }).streams
+      : []) || [];
+    const tracks: IAudioTrack[] = [];
+    for (const stream of streams) {
+      if (stream.codec_type !== 'audio') continue;
+      const tags = (stream.tags && typeof stream.tags === 'object' ? stream.tags : {}) as Record<string, unknown>;
+      const disposition = (stream.disposition && typeof stream.disposition === 'object' ? stream.disposition : {}) as Record<string, unknown>;
+      const tag = (key: string) => {
+        const match = Object.entries(tags).find(([name]) => name.toLowerCase() === key);
+        const value = match?.[1];
+        return typeof value === 'string' && value.trim() ? value.trim() : null;
+      };
+      tracks.push({
+        index: tracks.length,
+        streamIndex: typeof stream.index === 'number' ? stream.index : tracks.length,
+        language: tag('language'),
+        title: tag('title') || tag('handler_name'),
+        codec: typeof stream.codec_name === 'string' ? stream.codec_name : 'audio',
+        channels: typeof stream.channels === 'number' ? stream.channels : null,
+        channelLayout: typeof stream.channel_layout === 'string' ? stream.channel_layout : null,
+        isDefault: Boolean(disposition.default),
+      });
+    }
+    return tracks;
+  }
+
+  audioTracksFromFile(file: { audioCodecs?: string | null; ffprobeJson?: string | null }): IAudioTrack[] {
+    if (file.ffprobeJson) {
+      try {
+        const tracks = this.audioTracksFromRaw(JSON.parse(file.ffprobeJson));
+        if (tracks.length) return tracks;
+      } catch {
+        /* fall through */
+      }
+    }
+    let codecs: string[] = [];
+    try { codecs = file.audioCodecs ? JSON.parse(file.audioCodecs) : []; } catch { codecs = []; }
+    return codecs.map((codec, index) => ({
+      index,
+      streamIndex: index,
+      language: null,
+      title: null,
+      codec,
+      channels: null,
+      channelLayout: null,
+      isDefault: index === 0,
+    }));
+  }
+
+  audioTracksNeedRefresh(tracks: IAudioTrack[]): boolean {
+    return tracks.length > 1 && tracks.every((track) => !track.language && !track.title);
   }
 
   private hdrKindDetect(video?: {
@@ -331,13 +381,7 @@ export class FfmpegService {
     }));
   }
 
-  private async invocation(tool: 'ffmpeg' | 'ffprobe', args: string[]) {
-    if (await this.dockerMode()) {
-      return {
-        bin: 'docker',
-        args: ['exec', DOCKER_CONTAINER, tool, ...args.map((arg) => hostPathForContainer(arg))],
-      };
-    }
+  private invocation(tool: 'ffmpeg' | 'ffprobe', args: string[]) {
     const bin = tool === 'ffmpeg' ? this.ffmpegGet() : this.ffprobeGet();
     return { bin, args };
   }
@@ -380,30 +424,6 @@ export class FfmpegService {
 
   private seconds(started: number) {
     return `${((Date.now() - started) / 1000).toFixed(1)}s`;
-  }
-
-  private async dockerMode() {
-    if (process.env.MEDIA_NINJA_FFMPEG_DOCKER === '0') return false;
-    if (Date.now() - this.dockerCheckedAt < DOCKER_CHECK_MS) return this.dockerUp;
-    this.dockerCheckedAt = Date.now();
-    this.dockerUp = await this.dockerRunning();
-    if (this.dockerUp) {
-      if (!this.dockerLogged) {
-        this.dockerLogged = true;
-        this.logger.log(`Using ${DOCKER_CONTAINER} for chapters, chromaprint, and blackframe`);
-      }
-      if (this.capabilitiesCache && !this.capabilitiesCache.chromaprint) this.capabilitiesCache = null;
-    }
-    return this.dockerUp;
-  }
-
-  private async dockerRunning() {
-    try {
-      const { stdout } = await execFileAsync('docker', ['inspect', '-f', '{{.State.Running}}', DOCKER_CONTAINER], { windowsHide: true });
-      return stdout.trim().toLowerCase() === 'true';
-    } catch {
-      return false;
-    }
   }
 
   private async binaryFind(command: string): Promise<string | null> {

@@ -1,0 +1,69 @@
+﻿param(
+  [string]$NodeExe
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$server = Join-Path $root 'server'
+$main = Join-Path $server 'dist\main.js'
+$logDir = Join-Path $env:APPDATA 'media-ninja\logs'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$log = Join-Path $logDir 'server.log'
+
+function Write-Log([string]$message) {
+  $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
+  Add-Content -LiteralPath $log -Value $line
+}
+
+function Test-PortOpen([int]$port) {
+  try {
+    $client = New-Object System.Net.Sockets.TcpClient
+    $client.Connect('127.0.0.1', $port)
+    $open = $client.Connected
+    $client.Close()
+    return $open
+  } catch {
+    return $false
+  }
+}
+
+if (Test-PortOpen 3840) {
+  Write-Log 'port 3840 already in use; leaving the existing server alone'
+  exit 0
+}
+
+if (-not (Test-Path -LiteralPath $main)) {
+  Write-Log "missing $main — run npm run build in the repo once, then start this task again"
+  exit 1
+}
+
+if (-not $NodeExe) {
+  $found = Get-Command node -ErrorAction SilentlyContinue
+  if ($found) { $NodeExe = $found.Source }
+}
+if (-not $NodeExe -or -not (Test-Path -LiteralPath $NodeExe)) {
+  foreach ($candidate in @(
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe')
+  )) {
+    if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+      $NodeExe = $candidate
+      break
+    }
+  }
+}
+if (-not $NodeExe -or -not (Test-Path -LiteralPath $NodeExe)) {
+  Write-Log 'could not find node.exe'
+  exit 1
+}
+
+if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 5MB) {
+  Move-Item -LiteralPath $log -Destination ($log + '.old') -Force
+}
+
+$env:NODE_ENV = 'production'
+Set-Location $server
+Write-Log "starting $NodeExe $main"
+& $NodeExe $main *>> $log
+Write-Log "server exited with code $LASTEXITCODE"
+exit $LASTEXITCODE

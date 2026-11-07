@@ -1,6 +1,5 @@
-# Sidecar for local Nest/Electron: jellyfin-ffmpeg with chromaprint + blackframe.
-# The Windows app keeps using host ffmpeg for playback/transcode.
-# Start with: powershell -File scripts/start-ffmpeg-docker.ps1
+# Unused on Windows. Intro/credits/playback use host gyan-full ffmpeg.
+# Kept only as a reference for a Linux deploy.
 services:
   ffmpeg:
     build:

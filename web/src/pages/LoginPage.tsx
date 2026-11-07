@@ -19,6 +19,7 @@ export const LoginPage = () => {
   };
 
   return (
+    <div className="min-h-screen bg-bg">
     <div className="mx-auto mt-24 max-w-md rounded-[10px] border border-line bg-surface-1 p-8">
       <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="mb-6 block h-9 w-auto" />
       <h1 className="font-display text-[32px] font-bold leading-none tracking-[-0.025em]">Who is watching?</h1>
@@ -53,6 +54,7 @@ export const LoginPage = () => {
         {error ? <p className="text-sm text-danger">{error}</p> : null}
         <button type="submit" className="h-12 w-full rounded-lg bg-accent text-[15px] font-semibold text-accent-on hover:bg-accent-hover">Sign in</button>
       </form>
+    </div>
     </div>
   );
 };

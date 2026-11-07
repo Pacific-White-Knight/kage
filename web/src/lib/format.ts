@@ -121,6 +121,59 @@ export const audioLabel = (codecs: string[]) => {
   return codecs[0] || '';
 };
 
+const LANG_NAMES: Record<string, string> = {
+  eng: 'English', en: 'English',
+  jpn: 'Japanese', ja: 'Japanese', jp: 'Japanese',
+  spa: 'Spanish', es: 'Spanish',
+  fra: 'French', fre: 'French', fr: 'French',
+  deu: 'German', ger: 'German', de: 'German',
+  ita: 'Italian', it: 'Italian',
+  kor: 'Korean', ko: 'Korean',
+  zho: 'Chinese', chi: 'Chinese', zh: 'Chinese', cmn: 'Chinese',
+  por: 'Portuguese', pt: 'Portuguese',
+  rus: 'Russian', ru: 'Russian',
+  ara: 'Arabic', ar: 'Arabic',
+  hin: 'Hindi', hi: 'Hindi',
+};
+
+export const languageName = (code?: string | null) => {
+  if (!code || code.toLowerCase() === 'und') return null;
+  return LANG_NAMES[code.toLowerCase()] || code.toUpperCase();
+};
+
+export const channelLabel = (layout?: string | null, channels?: number | null) => {
+  if (layout) {
+    const value = layout.toLowerCase();
+    if (value === 'mono') return 'Mono';
+    if (value === 'stereo') return 'Stereo';
+    return layout.replace(/\(side\)/i, '');
+  }
+  if (channels === 1) return 'Mono';
+  if (channels === 2) return 'Stereo';
+  if (channels) return `${channels}ch`;
+  return '';
+};
+
+export const audioTrackLabel = (track: { language?: string | null; title?: string | null; index: number }) => {
+  return languageName(track.language) || track.title || `Audio ${track.index + 1}`;
+};
+
+export const audioTrackSub = (track: {
+  language?: string | null;
+  title?: string | null;
+  codec?: string | null;
+  channels?: number | null;
+  channelLayout?: string | null;
+}) => {
+  const lang = languageName(track.language);
+  const parts: string[] = [];
+  if (track.title && track.title !== lang) parts.push(track.title);
+  const channels = channelLabel(track.channelLayout, track.channels);
+  if (channels) parts.push(channels);
+  if (track.codec) parts.push(track.codec.toUpperCase());
+  return parts.join(' · ');
+};
+
 export const codecLabel = (codec?: string | null) => {
   if (!codec) return '';
   const value = codec.toLowerCase();

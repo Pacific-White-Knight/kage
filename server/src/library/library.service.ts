@@ -3,12 +3,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
-import { dataDirEnsure } from '../config/data-dir';
+import { dataDirEnsure, fingerprintsDirGet } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, Movie, PlaybackState, Season, Series, Track,
+  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { TmdbService } from '../metadata/tmdb.service';
@@ -80,6 +80,7 @@ export class LibraryService {
   }
 
   async rootsList() {
+    await this.emptyTitlesSweep();
     const rows = await this.roots.find({ order: { createdAt: 'ASC' } });
     const files = await this.files.find({
       select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'updatedAt'],
@@ -129,8 +130,11 @@ export class LibraryService {
   }
 
   async rootRemove(id: string) {
+    const files = await this.files.find({ where: { libraryRootId: id } });
+    await this.fileExtrasClear(files.map((file) => file.id));
     await this.files.delete({ libraryRootId: id });
     await this.roots.delete({ id });
+    await this.emptyTitlesSweep();
     return { ok: true };
   }
 
@@ -907,6 +911,87 @@ export class LibraryService {
       season: null as number | null,
       episode: null as number | null,
     };
+  }
+
+  private async fileExtrasClear(fileIds: string[]) {
+    if (!fileIds.length) return;
+    const em = this.files.manager;
+    const segments = em.getRepository(MediaSegment);
+    const analyses = em.getRepository(SegmentAnalysis);
+    for (let i = 0; i < fileIds.length; i += 400) {
+      const chunk = fileIds.slice(i, i + 400);
+      await segments.delete({ fileId: In(chunk) });
+      await analyses.delete({ fileId: In(chunk) });
+    }
+    const fingerprints = fingerprintsDirGet();
+    for (const fileId of fileIds) {
+      const dest = path.join(fingerprints, `${fileId}.json`);
+      try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch { /* ignore */ }
+    }
+  }
+
+  private async emptyTitlesSweep() {
+    const files = await this.files.find({ select: ['movieId', 'episodeId', 'trackId'] });
+    const usedMovies = new Set(files.map((file) => file.movieId).filter(Boolean));
+    const usedEpisodes = new Set(files.map((file) => file.episodeId).filter(Boolean));
+    const usedTracks = new Set(files.map((file) => file.trackId).filter(Boolean));
+
+    const movies = await this.movies.find({ select: ['id'] });
+    for (const movie of movies) {
+      if (usedMovies.has(movie.id)) continue;
+      await this.states.delete({ itemKind: ItemKind.MOVIE, itemId: movie.id });
+      await this.movies.delete({ id: movie.id });
+      this.imageDirRemove('movies', movie.id);
+    }
+
+    const seasonIds = new Set<string>();
+    const seriesIds = new Set<string>();
+    const episodes = await this.episodes.find({ select: ['id', 'seasonId', 'seriesId'] });
+    for (const episode of episodes) {
+      if (usedEpisodes.has(episode.id)) continue;
+      await this.states.delete({ itemKind: ItemKind.EPISODE, itemId: episode.id });
+      seasonIds.add(episode.seasonId);
+      seriesIds.add(episode.seriesId);
+      await this.episodes.delete({ id: episode.id });
+      this.imageDirRemove('episodes', episode.id);
+    }
+    for (const seasonId of seasonIds) {
+      if (await this.episodes.count({ where: { seasonId } })) continue;
+      await this.seasons.delete({ id: seasonId });
+      this.imageDirRemove('seasons', seasonId);
+    }
+    for (const seriesId of seriesIds) {
+      if (await this.episodes.count({ where: { seriesId } })) continue;
+      await this.seasons.delete({ seriesId });
+      await this.series.delete({ id: seriesId });
+      this.imageDirRemove('series', seriesId);
+    }
+
+    const albumIds = new Set<string>();
+    const artistIds = new Set<string>();
+    const tracks = await this.tracks.find({ select: ['id', 'albumId', 'artistId'] });
+    for (const track of tracks) {
+      if (usedTracks.has(track.id)) continue;
+      await this.states.delete({ itemKind: ItemKind.TRACK, itemId: track.id });
+      albumIds.add(track.albumId);
+      artistIds.add(track.artistId);
+      await this.tracks.delete({ id: track.id });
+    }
+    for (const albumId of albumIds) {
+      if (await this.tracks.count({ where: { albumId } })) continue;
+      await this.albums.delete({ id: albumId });
+      this.imageDirRemove('albums', albumId);
+    }
+    for (const artistId of artistIds) {
+      if (await this.tracks.count({ where: { artistId } })) continue;
+      if (await this.albums.count({ where: { artistId } })) continue;
+      await this.artists.delete({ id: artistId });
+    }
+  }
+
+  private imageDirRemove(kind: string, id: string) {
+    const dest = path.join(dataDirEnsure(), 'images', kind, id);
+    try { fs.rmSync(dest, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 
   private lanAddresses(): string[] {

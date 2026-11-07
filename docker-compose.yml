@@ -1,5 +1,5 @@
-# Full app image for production. For local Nest/Electron, keep the server on
-# the host and start only jellyfin-ffmpeg via scripts/start-ffmpeg-docker.ps1.
+# Full app image for a Linux host. On this Windows PC the Nest server runs
+# natively and uses Windows ffmpeg (gyan full) — not this compose file.
 services:
   media-ninja:
     build: .
