@@ -84,9 +84,19 @@ const matchFor = (matches: FingerprintMatches, index: number, other: number): IF
   return swapped ? { aStart: swapped.bStart, bStart: swapped.aStart, length: swapped.length } : null;
 };
 
+export interface IShortSpanRule {
+  /** Spans shorter than this must pass the stricter checks below. */
+  belowSeconds: number;
+  /** Fraction of compared episodes that must agree. */
+  fraction: number;
+  /** Agreeing episodes must place the span within this many seconds of the median start. */
+  maxStartSpread: number;
+}
+
 /**
  * Span of `index`'s fingerprint that a majority of the compared episodes share.
- * Returned in seconds relative to the start of that fingerprint.
+ * Returned in seconds relative to the start of that fingerprint. Short spans (a title card,
+ * but also a logo sting) need a stronger, positionally consistent agreement via `shortRule`.
  */
 export const majoritySpan = (
   fingerprints: Array<Uint32Array | null>,
@@ -94,6 +104,7 @@ export const majoritySpan = (
   index: number,
   minSeconds: number,
   maxSeconds: number,
+  shortRule?: IShortSpanRule,
 ): { start: number; end: number; votes: number; compared: number } | null => {
   const votes: Array<{ start: number; end: number }> = [];
   let compared = 0;
@@ -110,10 +121,17 @@ export const majoritySpan = (
     });
   }
   if (!compared || votes.length * 2 <= compared) return null;
+  const start = median(votes.map((vote) => vote.start));
+  const end = median(votes.map((vote) => vote.end));
+  if (!shortRule || end - start >= shortRule.belowSeconds) {
+    return { start, end, votes: votes.length, compared };
+  }
+  const agreeing = votes.filter((vote) => Math.abs(vote.start - start) <= shortRule.maxStartSpread);
+  if (agreeing.length < Math.ceil(compared * shortRule.fraction)) return null;
   return {
-    start: median(votes.map((vote) => vote.start)),
-    end: median(votes.map((vote) => vote.end)),
-    votes: votes.length,
+    start: median(agreeing.map((vote) => vote.start)),
+    end: median(agreeing.map((vote) => vote.end)),
+    votes: agreeing.length,
     compared,
   };
 };

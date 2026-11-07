@@ -238,12 +238,15 @@ export class TranscodeService implements OnModuleDestroy {
       args.push('-i', file.path);
       if (preroll > 0.05) args.push('-ss', String(preroll));
     } else {
-      // Direct stream: copied video must start on a keyframe. Seek exactly to it and keep
-      // audio from the same point (-noaccurate_seek), then report the keyframe as the start.
+      // Direct stream: copied video starts on whatever keyframe the seek lands on (audio from
+      // the same point via -noaccurate_seek). Report that measured landing as the start so the
+      // player's clock matches the stream.
       if (start > 0) {
-        const keyframe = await this.ffmpeg.keyframeAtOrBefore(file.path, start);
-        if (keyframe !== null) start = keyframe;
-        args.push('-noaccurate_seek', '-ss', String(start));
+        const requested = start;
+        args.push('-noaccurate_seek', '-ss', String(requested));
+        const landed = await this.ffmpeg.copySeekLanding(file.path, requested);
+        if (landed !== null) start = landed;
+        else this.logger.warn(`Could not measure seek landing for ${file.path} at ${requested}s; player time may be offset`);
       }
       args.push('-i', file.path);
     }

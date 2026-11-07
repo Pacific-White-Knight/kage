@@ -279,28 +279,25 @@ export class FfmpegService {
   }
 
   /**
-   * Time of the last video keyframe at or before `seconds`. Stream-copied video can only
-   * start on a keyframe, so callers seek there and report it as the real start.
+   * Source time where a stream-copy that starts with `-noaccurate_seek -ss <seconds>` really
+   * begins. Copied video can only start on a keyframe, and which keyframe ffmpeg's seek lands
+   * on is not predictable from the keyframe list (seeking to a keyframe's own timestamp lands
+   * one keyframe earlier), so run the identical seek and read the first frame's timestamp.
    */
-  async keyframeAtOrBefore(filePath: string, seconds: number): Promise<number | null> {
+  async copySeekLanding(filePath: string, seconds: number): Promise<number | null> {
     await this.resolve();
-    const from = Math.max(0, seconds - 12);
     try {
-      const { stdout } = await this.execTool('ffprobe', [
-        '-v', 'error',
-        '-select_streams', 'v:0',
-        '-skip_frame', 'nokey',
-        '-read_intervals', `${from}%${seconds + 0.05}`,
-        '-show_entries', 'frame=best_effort_timestamp_time',
-        '-of', 'csv=p=0',
-        filePath,
-      ], 1024 * 1024);
-      let best: number | null = null;
-      for (const line of stdout.split(/\r?\n/)) {
-        const t = Number(line.trim().replace(/,$/, ''));
-        if (Number.isFinite(t) && t <= seconds + 0.001 && (best === null || t > best)) best = t;
-      }
-      return best;
+      const { stderr } = await this.execTool('ffmpeg', [
+        '-hide_banner', '-nostats',
+        '-noaccurate_seek', '-ss', String(seconds),
+        '-i', filePath,
+        '-map', '0:v:0', '-frames:v', '1',
+        '-copyts', '-vf', 'showinfo',
+        '-f', 'null', '-',
+      ], 4 * 1024 * 1024);
+      const match = /pts_time:\s*(-?\d+(?:\.\d+)?)/.exec(stderr);
+      const t = match ? Number(match[1]) : NaN;
+      return Number.isFinite(t) && t >= 0 && t <= seconds + 0.5 ? t : null;
     } catch {
       return null;
     }
@@ -360,10 +357,17 @@ export class FfmpegService {
   }
 
   /**
-   * Black intervals (fade/cut to black) inside a window, in seconds relative to `startSeconds`.
-   * These are scene boundaries, not credits themselves; callers pick which boundary to use.
+   * Dark intervals inside a window, in seconds relative to `startSeconds`. With the defaults
+   * (`picTh` 0.90: up to 10% bright pixels) white-on-black credit text still counts as dark,
+   * so a credits roll shows up as one long run rather than many short gaps between cards.
    */
-  async blackIntervals(filePath: string, startSeconds: number, durationSeconds: number): Promise<Array<{ start: number; end: number }>> {
+  async blackIntervals(
+    filePath: string,
+    startSeconds: number,
+    durationSeconds: number,
+    opts: { minSeconds?: number; pixTh?: number; picTh?: number } = {},
+  ): Promise<Array<{ start: number; end: number }>> {
+    const { minSeconds = 1, pixTh = 0.10, picTh = 0.90 } = opts;
     await this.resolve();
     const caps = await this.capabilities();
     if (!caps.blackframe) return [];
@@ -379,7 +383,7 @@ export class FfmpegService {
       '-t', String(duration),
       '-i', filePath,
       '-an', '-dn', '-sn',
-      '-vf', 'blackdetect=d=0.1:pix_th=0.10',
+      '-vf', `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`,
       '-f', 'null',
       '-',
     ], this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`));

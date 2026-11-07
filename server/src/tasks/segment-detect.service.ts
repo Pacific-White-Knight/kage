@@ -16,19 +16,29 @@ import {
   fingerprintFromJson,
   fingerprintToJson,
   FingerprintMatches,
+  IShortSpanRule,
   majoritySpan,
   seasonMatches,
 } from './fingerprint';
 
-const INTRO_MIN_SECONDS = 15;
+// Title cards can be short (Loudermilk's is ~8–10s), so accept 6s spans, but anything under
+// 15s needs a 2/3 majority of episodes agreeing on the same position (rules out logo stings).
+const INTRO_MIN_SECONDS = 6;
 const INTRO_MAX_SECONDS = 120;
+const INTRO_SHORT_RULE: IShortSpanRule = { belowSeconds: 15, fraction: 2 / 3, maxStartSpread: 3 };
 // Closing themes are often remixed or cut short per episode, so accept shorter shared runs.
 const CREDITS_MIN_SECONDS = 10;
 const CREDITS_MAX_SECONDS = 300;
 // Credits that end this close to EOF are extended to the end of the file.
 const CREDITS_EOF_SNAP_SECONDS = 15;
-// Blackdetect fallback: only look for the cut-to-credits this close to the end.
-const BLACK_WINDOW_SECONDS = 120;
+// Video fallback: credits on a dark background show up as one long mostly-dark run that lasts
+// until (nearly) the end. A trailing logo card of up to CREDITS_EOF_SNAP_SECONDS is allowed.
+const DARK_WINDOW_SECONDS = 180;
+const DARK_MIN_SECONDS = 10;
+// Gaps this short inside a dark run (a brighter credit card) do not split it.
+const DARK_MERGE_GAP_SECONDS = 1.5;
+// Bump when the dark-run detection settings change: forces one more read of the video.
+const DARK_SCAN_VERSION = 1;
 
 interface ISeasonFile {
   file: MediaFile;
@@ -216,7 +226,7 @@ export class SegmentDetectService {
           const index = files.findIndex((item) => item.file.id === row.file.id);
           if (index >= 0) {
             if (wantIntro && !found.has('intro')) {
-              const span = majoritySpan(heads, headMatches, index, INTRO_MIN_SECONDS, INTRO_MAX_SECONDS);
+              const span = majoritySpan(heads, headMatches, index, INTRO_MIN_SECONDS, INTRO_MAX_SECONDS, INTRO_SHORT_RULE);
               if (span) {
                 this.logger.debug(`${fileLabel}: intro shared with ${span.votes}/${span.compared} episodes`);
                 const duration = row.file.duration || span.end;
@@ -248,17 +258,10 @@ export class SegmentDetectService {
 
         if (wantCredits && !found.has('credits') && caps.blackframe && (row.file.duration || 0) > 0) {
           const duration = row.file.duration as number;
-          const window = Math.min(BLACK_WINDOW_SECONDS, duration);
-          const windowStart = Math.max(0, duration - window);
-          this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · blackdetect`);
+          this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · dark credits`);
           try {
-            // Credits usually follow a cut to black. Take the earliest such cut in the final
-            // window, ignoring black padding at the very end of the file.
-            const intervals = await this.ffmpeg.blackIntervals(row.file.path, windowStart, window);
-            const cut = intervals.find((item) => windowStart + item.end < duration - CREDITS_EOF_SNAP_SECONDS);
-            if (cut) {
-              found.set('credits', { start: windowStart + cut.end, end: duration, source: 'blackframe' });
-            }
+            const runStart = await this.darkCreditsStart(row.file, fileLabel);
+            if (runStart !== null) found.set('credits', { start: runStart, end: duration, source: 'blackframe' });
           } catch (err) {
             this.logger.warn(`blackdetect failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
           }
@@ -360,7 +363,60 @@ export class SegmentDetectService {
       meta: path.join(dir, `${file.id}.json`),
       head: path.join(dir, `${file.id}-head.opus`),
       tail: path.join(dir, `${file.id}-tail.opus`),
+      dark: path.join(dir, `${file.id}-dark.json`),
     };
+  }
+
+  /**
+   * Start of a credits roll on a dark background: the last long mostly-dark run that lasts
+   * until (nearly) the end of the file. Returns null when credits roll over picture.
+   */
+  private async darkCreditsStart(file: MediaFile, label: string): Promise<number | null> {
+    const duration = file.duration || 0;
+    if (duration <= 0) return null;
+    const intervals = await this.darkIntervalsCached(file);
+    const merged: Array<{ start: number; end: number }> = [];
+    for (const item of intervals.slice().sort((a, b) => a.start - b.start)) {
+      const last = merged[merged.length - 1];
+      if (last && item.start - last.end <= DARK_MERGE_GAP_SECONDS) last.end = Math.max(last.end, item.end);
+      else merged.push({ ...item });
+    }
+    const run = merged.reverse().find((item) => (
+      item.end >= duration - CREDITS_EOF_SNAP_SECONDS && item.end - item.start >= DARK_MIN_SECONDS
+    ));
+    if (!run) return null;
+    this.logger.debug(`${label}: dark credits run ${run.start.toFixed(1)}–${run.end.toFixed(1)}s of ${duration.toFixed(1)}s`);
+    return run.start;
+  }
+
+  /** Dark intervals (absolute seconds) in the final window, cached per file: decoding video is the slow part. */
+  private async darkIntervalsCached(file: MediaFile): Promise<Array<{ start: number; end: number }>> {
+    const duration = file.duration || 0;
+    const window = Math.min(DARK_WINDOW_SECONDS, duration);
+    const windowStart = Math.max(0, duration - window);
+    const paths = this.audioPaths(file);
+    type DarkCache = { size: number; mtime: number; version: number; start: number; duration: number; intervals: Array<{ start: number; end: number }> };
+    try {
+      if (fs.existsSync(paths.dark)) {
+        const cache = JSON.parse(fs.readFileSync(paths.dark, 'utf8')) as DarkCache;
+        if (cache.size === file.size && cache.mtime === file.mtime && cache.version === DARK_SCAN_VERSION
+          && Math.abs(cache.start - windowStart) < 0.05 && Math.abs(cache.duration - window) < 0.05) {
+          return cache.intervals;
+        }
+      }
+    } catch {
+      /* rebuild below */
+    }
+    const local = await this.ffmpeg.blackIntervals(file.path, windowStart, window);
+    const intervals = local.map((item) => ({ start: windowStart + item.start, end: windowStart + item.end }));
+    const cache: DarkCache = { size: file.size, mtime: file.mtime, version: DARK_SCAN_VERSION, start: windowStart, duration: window, intervals };
+    try {
+      fs.mkdirSync(paths.dir, { recursive: true });
+      fs.writeFileSync(paths.dark, JSON.stringify(cache));
+    } catch (err) {
+      this.logger.warn(`Could not cache dark intervals for ${file.id}: ${err instanceof Error ? err.message : err}`);
+    }
+    return intervals;
   }
 
   private audioMetaLoad(file: MediaFile): ISegmentAudioMeta {
