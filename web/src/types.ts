@@ -76,6 +76,31 @@ export interface ITitleScore {
   tip: string;
 }
 
+export interface IFacetCount {
+  value: string;
+  n: number;
+}
+
+export type MovieBrowseStatus = 'all' | 'unwatched' | 'progress' | 'watched';
+
+export interface IMovieBrowseFacets {
+  status: Record<MovieBrowseStatus, number>;
+  genres: IFacetCount[];
+  decades: IFacetCount[];
+  ratings: IFacetCount[];
+  quality: IFacetCount[];
+}
+
+/** GET /api/movies/browse: one page of small cards; facets only when requested (facets=1). */
+export interface IMovieBrowsePage {
+  items: IMovieCard[];
+  total: number;
+  libraryTotal: number;
+  offset: number;
+  limit: number;
+  facets?: IMovieBrowseFacets;
+}
+
 export interface IMovieCard {
   id: string;
   title: string;

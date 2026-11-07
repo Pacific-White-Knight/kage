@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getJson } from '../api';
 import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { PosterCard } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { progressRatio, runtimeLabel } from '../lib/format';
-import { IMovieCard } from '../types';
+import { IFacetCount, IMovieBrowseFacets, IMovieBrowsePage, IMovieCard, MovieBrowseStatus } from '../types';
 
-type Status = 'all' | 'unwatched' | 'progress' | 'watched';
+type Status = MovieBrowseStatus;
 type SortKey = 'added' | 'title' | 'year' | 'score' | 'runtime';
+
+const PAGE_SIZE = 48;
+const SEARCH_DEBOUNCE_MS = 250;
 
 const STATUS: Array<[Status, string]> = [
   ['all', 'All'],
@@ -30,9 +33,43 @@ const inProgress = (movie: IMovieCard) => {
   return !movie.watched && pos > 8 && dur > 0 && pos / dur < 0.9;
 };
 
+interface IBrowseFilters {
+  q: string;
+  status: Status;
+  genres: string[];
+  decades: number[];
+  ratings: string[];
+  res: string[];
+  sort: SortKey;
+  dir: number;
+}
+
+const browseUrl = (filters: IBrowseFilters, offset: number, withFacets: boolean) => {
+  const params = new URLSearchParams({
+    offset: String(offset),
+    limit: String(PAGE_SIZE),
+    sort: filters.sort,
+    dir: filters.dir === 1 ? 'asc' : 'desc',
+  });
+  if (filters.q) params.set('q', filters.q);
+  if (filters.status !== 'all') params.set('status', filters.status);
+  if (filters.genres.length) params.set('genres', filters.genres.join(','));
+  if (filters.decades.length) params.set('decades', filters.decades.join(','));
+  if (filters.ratings.length) params.set('ratings', filters.ratings.join(','));
+  if (filters.res.length) params.set('quality', filters.res.join(','));
+  if (withFacets) params.set('facets', '1');
+  return `/api/movies/browse?${params}`;
+};
+
 export const MoviesPage = () => {
-  const [movies, setMovies] = useState<IMovieCard[] | null>(null);
+  const [items, setItems] = useState<IMovieCard[]>([]);
+  const [total, setTotal] = useState(0);
+  const [libraryTotal, setLibraryTotal] = useState(0);
+  const [facets, setFacets] = useState<IMovieBrowseFacets | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [q, setQ] = useState('');
+  const [qApplied, setQApplied] = useState('');
   const [status, setStatus] = useState<Status>('all');
   const [genres, setGenres] = useState<string[]>([]);
   const [decades, setDecades] = useState<number[]>([]);
@@ -43,10 +80,71 @@ export const MoviesPage = () => {
   const [sortOpen, setSortOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // Bumped on every filter change so responses for an older query are dropped.
+  const generation = useRef(0);
+  const loadingRef = useRef(false);
+
+  const filters: IBrowseFilters = { q: qApplied, status, genres, decades, ratings, res, sort, dir };
+  const filtersKey = JSON.stringify(filters);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
 
   useEffect(() => {
-    void getJson<IMovieCard[]>('/api/movies').then(setMovies);
-  }, []);
+    const timer = window.setTimeout(() => setQApplied(q.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
+  // First page (with facet counts) whenever any filter or the sort changes.
+  useEffect(() => {
+    const gen = generation.current + 1;
+    generation.current = gen;
+    loadingRef.current = true;
+    setLoading(true);
+    setRefreshing(true);
+    void getJson<IMovieBrowsePage>(browseUrl(filtersRef.current, 0, true)).then((page) => {
+      if (gen !== generation.current) return;
+      setItems(page.items);
+      setTotal(page.total);
+      setLibraryTotal(page.libraryTotal);
+      if (page.facets) setFacets(page.facets);
+    }).finally(() => {
+      if (gen !== generation.current) return;
+      loadingRef.current = false;
+      setLoading(false);
+      setRefreshing(false);
+    });
+  }, [filtersKey]);
+
+  const loadMore = useCallback(() => {
+    if (loadingRef.current || items.length >= total) return;
+    const gen = generation.current;
+    loadingRef.current = true;
+    setLoading(true);
+    void getJson<IMovieBrowsePage>(browseUrl(filtersRef.current, items.length, false)).then((page) => {
+      if (gen !== generation.current) return;
+      setItems((prev) => {
+        const seen = new Set(prev.map((movie) => movie.id));
+        return [...prev, ...page.items.filter((movie) => !seen.has(movie.id))];
+      });
+      setTotal(page.total);
+    }).finally(() => {
+      if (gen !== generation.current) return;
+      loadingRef.current = false;
+      setLoading(false);
+    });
+  }, [items.length, total]);
+
+  // Fetch the next page while the end of the grid is still well below the viewport.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    }, { rootMargin: '1200px 0px' });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMore, facets]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -64,22 +162,6 @@ export const MoviesPage = () => {
     setOpenMenu(null);
   }, []);
 
-  const match = (movie: IMovieCard, skip?: string) => {
-    const progress = inProgress(movie);
-    if (skip !== 'status') {
-      if (status === 'unwatched' && (movie.watched || progress)) return false;
-      if (status === 'progress' && !progress) return false;
-      if (status === 'watched' && !movie.watched) return false;
-    }
-    if (skip !== 'genres' && genres.length && !genres.some((g) => (movie.genres || []).includes(g))) return false;
-    const decade = movie.year ? Math.floor(movie.year / 10) * 10 : 0;
-    if (skip !== 'decades' && decades.length && !decades.includes(decade)) return false;
-    if (skip !== 'ratings' && ratings.length && !ratings.includes(movie.rating || 'NR')) return false;
-    if (skip !== 'res' && res.length && !res.includes(movie.quality || '')) return false;
-    if (q && !movie.title.toLowerCase().includes(q.toLowerCase())) return false;
-    return true;
-  };
-
   const toggle = (list: string[], value: string, set: (next: string[]) => void) => {
     set(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
   };
@@ -87,98 +169,44 @@ export const MoviesPage = () => {
     set(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
   };
 
-  const list = movies || [];
-  const GENRES = useMemo(() => [...new Set(list.flatMap((movie) => movie.genres || []))].sort(), [list]);
-  const DECADES = useMemo(
-    () => [...new Set(list.map((movie) => (movie.year ? Math.floor(movie.year / 10) * 10 : 0)).filter(Boolean))].sort((a, b) => b - a),
-    [list],
-  );
-  const RATINGS = useMemo(
-    () => [...new Set(list.map((movie) => movie.rating).filter(Boolean) as string[])].sort(),
-    [list],
-  );
-  const RES = useMemo(
-    () => [...new Set(list.map((movie) => movie.quality).filter(Boolean) as string[])],
-    [list],
-  );
-
-  const results = list.filter((movie) => match(movie)).sort((a, b) => {
-    const pick = (movie: IMovieCard) => {
-      if (sort === 'added') return new Date(movie.createdAt || 0).getTime();
-      if (sort === 'title') return movie.title;
-      if (sort === 'year') return movie.year || 0;
-      if (sort === 'score') return movie.score || 0;
-      return movie.runtime || 0;
-    };
-    const av = pick(a);
-    const bv = pick(b);
-    const cmp = typeof av === 'string' ? av.localeCompare(String(bv)) : Number(av) - Number(bv);
-    return cmp * dir;
-  });
-
   const sortDef = SORTS.find((row) => row[0] === sort)?.[2] || -1;
   const sortLabel = `${SORTS.find((row) => row[0] === sort)?.[1] || ''}${dir === sortDef ? '' : ' (reversed)'}`;
 
-  const statusOpts = STATUS.map(([key, label]) => {
-    const on = status === key;
-    const n = list.filter((movie) => match(movie, 'status') && (
-      key === 'all'
-      || (key === 'unwatched' ? !movie.watched && !inProgress(movie) : key === 'progress' ? inProgress(movie) : movie.watched)
-    )).length;
-    return { key, label, n, on };
-  });
+  const statusOpts = STATUS.map(([key, label]) => ({
+    key, label, on: status === key, n: facets?.status[key] ?? 0,
+  }));
 
-  const facet = (key: string, label: string, values: string[], selected: string[], has: (movie: IMovieCard, value: string) => boolean) => {
-    const open = openMenu === key;
-    const active = selected.length > 0;
-    return {
-      key, label, open, active,
-      btnLabel: active ? `${label} · ${selected.length}` : label,
-      bg: active ? '#E8BC5A' : (open ? '#1C1C21' : 'transparent'),
-      color: active ? '#1A1200' : '#F2F0EB',
-      border: active ? '#E8BC5A' : '#2E2E36',
-      items: values.map((value) => {
-        const on = selected.includes(value);
-        const n = list.filter((movie) => match(movie, key) && has(movie, value)).length;
-        return {
-          value, label: value, n, on,
-          color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
-          ring: on ? '#E8BC5A' : '#4A4943',
-          box: on ? '#E8BC5A' : 'transparent',
-        };
-      }),
-    };
-  };
-
-  const decadeFacet = {
-    key: 'decades',
-    label: 'Decade',
-    open: openMenu === 'decades',
-    active: decades.length > 0,
-    btnLabel: decades.length ? `Decade · ${decades.length}` : 'Decade',
-    bg: decades.length ? '#E8BC5A' : (openMenu === 'decades' ? '#1C1C21' : 'transparent'),
-    color: decades.length ? '#1A1200' : '#F2F0EB',
-    border: decades.length ? '#E8BC5A' : '#2E2E36',
-    items: DECADES.map((value) => {
-      const on = decades.includes(value);
-      const n = list.filter((movie) => match(movie, 'decades') && movie.year && Math.floor(movie.year / 10) * 10 === value).length;
+  const menuItems = (counts: IFacetCount[], selected: string[], labelOf: (value: string) => string = (value) => value) => (
+    counts.map(({ value, n }) => {
+      const on = selected.includes(value);
       return {
-        value: String(value),
-        label: `${value}s`,
-        n, on,
+        value, label: labelOf(value), n, on,
         color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
         ring: on ? '#E8BC5A' : '#4A4943',
         box: on ? '#E8BC5A' : 'transparent',
       };
-    }),
+    })
+  );
+
+  const facet = (key: string, label: string, selectedCount: number, list: ReturnType<typeof menuItems>) => {
+    const open = openMenu === key;
+    const active = selectedCount > 0;
+    return {
+      key, label, open, active,
+      btnLabel: active ? `${label} · ${selectedCount}` : label,
+      bg: active ? '#E8BC5A' : (open ? '#1C1C21' : 'transparent'),
+      color: active ? '#1A1200' : '#F2F0EB',
+      border: active ? '#E8BC5A' : '#2E2E36',
+      items: list,
+    };
   };
 
-  const filterMenus = [
-    facet('genres', 'Genre', GENRES, genres, (movie, value) => (movie.genres || []).includes(value)),
-    decadeFacet,
-    ...(RATINGS.length ? [facet('ratings', 'Rating', RATINGS, ratings, (movie, value) => (movie.rating || 'NR') === value)] : []),
-    ...(RES.length ? [facet('res', 'Quality', RES, res, (movie, value) => movie.quality === value)] : []),
-  ];
+  const filterMenus = facets ? [
+    facet('genres', 'Genre', genres.length, menuItems(facets.genres, genres)),
+    facet('decades', 'Decade', decades.length, menuItems(facets.decades, decades.map(String), (value) => `${value}s`)),
+    ...(facets.ratings.length ? [facet('ratings', 'Rating', ratings.length, menuItems(facets.ratings, ratings))] : []),
+    ...(facets.quality.length ? [facet('res', 'Quality', res.length, menuItems(facets.quality, res))] : []),
+  ] : [];
 
   const chips: Array<{ label: string; remove: () => void }> = [];
   if (status !== 'all') chips.push({ label: STATUS.find((row) => row[0] === status)?.[1] || status, remove: () => setStatus('all') });
@@ -213,7 +241,7 @@ export const MoviesPage = () => {
     setOpenMenu(null);
   };
 
-  if (!movies) {
+  if (!facets) {
     return (
       <PageShell>
         <LibrarySkeleton title="Movies" />
@@ -226,7 +254,7 @@ export const MoviesPage = () => {
       <div className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4">
         <div className="mr-auto flex items-baseline gap-3.5">
           <h1 className="font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Movies</h1>
-          <span className="font-mono text-[13px] text-text-3">{`${list.length} movies`}</span>
+          <span className="font-mono text-[13px] text-text-3">{`${libraryTotal} movies`}</span>
         </div>
         <div className="flex h-10 min-w-[180px] max-w-[300px] flex-[0_1_300px] items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3 focus-within:border-accent">
           <span className="text-sm text-text-3">⌕</span>
@@ -336,7 +364,7 @@ export const MoviesPage = () => {
           ))}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <span className="text-sm text-text-2">{hasFilters ? `${results.length} of ${list.length}` : `All ${list.length}`}</span>
+          <span className="text-sm text-text-2">{hasFilters ? `${total} of ${libraryTotal}` : `All ${libraryTotal}`}</span>
           {chips.map((chip) => (
             <button
               key={chip.label}
@@ -353,27 +381,32 @@ export const MoviesPage = () => {
         </div>
       </div>
 
-      {results.length ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-5 gap-y-7">
-          {results.map((movie) => {
-            const ratio = progressRatio(movie.playback?.positionSeconds || 0, movie.playback?.durationSeconds || 0, movie.watched);
-            return (
-              <PosterCard
-                key={movie.id}
-                to={`/movies/${movie.id}`}
-                title={movie.title}
-                subtitle={[movie.year, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
-                imageUrl={movie.posterUrl}
-                watched={movie.watched}
-                quality={movie.quality}
-                progress={inProgress(movie) ? ratio : 0}
-                widthClass="w-full"
-                overlaySize="text-[17px]"
-              />
-            );
-          })}
-        </div>
-      ) : (
+      {items.length ? (
+        <>
+          <div className={`grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-5 gap-y-7 transition-opacity ${refreshing ? 'opacity-50' : ''}`}>
+            {items.map((movie) => {
+              const ratio = progressRatio(movie.playback?.positionSeconds || 0, movie.playback?.durationSeconds || 0, movie.watched);
+              return (
+                <PosterCard
+                  key={movie.id}
+                  to={`/movies/${movie.id}`}
+                  title={movie.title}
+                  subtitle={[movie.year, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
+                  imageUrl={movie.posterUrl}
+                  watched={movie.watched}
+                  quality={movie.quality}
+                  progress={inProgress(movie) ? ratio : 0}
+                  widthClass="w-full"
+                  overlaySize="text-[17px]"
+                />
+              );
+            })}
+          </div>
+          <div ref={sentinelRef} className="flex h-16 items-center justify-center font-mono text-xs text-text-3">
+            {loading && items.length < total ? 'Loading more…' : ''}
+          </div>
+        </>
+      ) : loading ? null : (
         <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">
           <div className="font-display text-[22px] font-medium">No movies match these filters</div>
           <div className="text-sm text-text-2">Try removing a filter or clearing the search.</div>

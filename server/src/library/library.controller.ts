@@ -16,6 +16,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
 import { LibraryService } from './library.service';
+import { movieBrowseQueryParse } from './movie-browse';
 import { LibraryJobService } from '../scan/library-job.service';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { ScanService } from '../scan/scan.service';
@@ -115,6 +116,17 @@ export class LibraryController {
   @Get('movies')
   movies(@CurrentUser() user: IAuthUser, @Query('unwatched') unwatched?: string) {
     return this.library.moviesList(user.id, unwatched === '1' || unwatched === 'true');
+  }
+
+  /** Paged + filtered list: ?offset&limit&q&status&genres&decades&ratings&quality&sort&dir&facets=1 */
+  @Get('movies/browse')
+  moviesBrowse(@CurrentUser() user: IAuthUser, @Query() query: Record<string, unknown>) {
+    return this.library.moviesBrowse(user.id, movieBrowseQueryParse(query));
+  }
+
+  @Get('movies/:id/similar')
+  moviesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.moviesSimilar(id, user.id);
   }
 
   @Get('movies/:id')

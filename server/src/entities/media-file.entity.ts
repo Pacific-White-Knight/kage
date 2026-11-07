@@ -7,6 +7,8 @@ import { Episode } from './episode.entity';
 import { Track } from './track.entity';
 
 @Entity('media_files')
+// Covers the movie-browse size lookup without reading each row's large ffprobeJson.
+@Index('IDX_media_files_movie_size', ['movieId', 'width', 'height'])
 export class MediaFile {
   @PrimaryColumn('text') id: string;
   @Index({ unique: true })

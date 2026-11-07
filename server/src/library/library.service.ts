@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import fs from 'fs';
 import os from 'os';
@@ -18,10 +18,16 @@ import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cac
 import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../metadata/filename-parser';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { autostartStatus, productionMode } from './autostart-status';
+import { IMovieIndexRow, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
+import { providerListFields, providerListFieldsFromRaw } from './provider-fields';
+import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { folderPickNative } from './folder-picker';
 
 @Injectable()
-export class LibraryService {
+export class LibraryService implements OnModuleInit {
+  private readonly logger = new Logger(LibraryService.name);
+  private listBackfill: Promise<void> | null = null;
+
   constructor(
     @InjectRepository(LibraryRoot) private readonly roots: Repository<LibraryRoot>,
     @InjectRepository(MediaFile) private readonly files: Repository<MediaFile>,
@@ -175,6 +181,113 @@ export class LibraryService {
         albums: albums.map((album) => this.albumCard(album)),
       },
     };
+  }
+
+  onModuleInit() {
+    this.listBackfill = this.movieListFieldsBackfill().catch((err) => {
+      this.logger.warn(`Movie list-field backfill failed: ${err instanceof Error ? err.message : err}`);
+    });
+  }
+
+  /** Fills the denormalized list columns for movies saved before they existed (one-time per version). */
+  private async movieListFieldsBackfill() {
+    const started = Date.now();
+    let done = 0;
+    for (;;) {
+      const rows: Array<{ id: string; providerJson: string | null }> = await this.movies.query(
+        'SELECT id, providerJson FROM movies WHERE listVersion IS NULL OR listVersion < ? LIMIT 200',
+        [MOVIE_LIST_FIELDS_VERSION],
+      );
+      if (!rows.length) break;
+      for (const row of rows) {
+        const fields = providerListFields(row.providerJson);
+        await this.movies.update({ id: row.id }, {
+          listGenres: JSON.stringify(fields.genres),
+          listRuntime: fields.runtime,
+          listRating: fields.rating,
+          listScore: fields.score,
+          listVersion: MOVIE_LIST_FIELDS_VERSION,
+        });
+      }
+      done += rows.length;
+    }
+    if (done) this.logger.log(`Backfilled list fields for ${done} movie(s) in ${Date.now() - started}ms`);
+  }
+
+  /** One small row per movie for browsing: no TMDB payload, no file probe JSON. */
+  private async movieIndex(userId: string): Promise<IMovieIndexRow[]> {
+    await this.listBackfill;
+    const rows: Array<Record<string, any>> = await this.movies.query(
+      `SELECT m.id, m.title, m.year, m.createdAt, m.posterPath, m.listGenres, m.listRuntime, m.listRating, m.listScore,
+              size.maxWidth, size.maxHeight,
+              ps.watched, ps.positionSeconds, ps.durationSeconds, ps.updatedAt AS stateUpdatedAt
+         FROM movies m
+         LEFT JOIN (SELECT movieId, MAX(width) AS maxWidth, MAX(height) AS maxHeight
+                      FROM media_files WHERE movieId IS NOT NULL GROUP BY movieId) size ON size.movieId = m.id
+         LEFT JOIN playback_states ps ON ps.itemId = m.id AND ps.userId = ? AND ps.itemKind = ?`,
+      [userId, ItemKind.MOVIE],
+    );
+    return rows.map((row) => {
+      let genres: string[] = [];
+      try { genres = row.listGenres ? JSON.parse(row.listGenres) : []; } catch { genres = []; }
+      return {
+        id: row.id,
+        title: row.title || '',
+        year: row.year ?? null,
+        createdAt: row.createdAt,
+        posterPath: row.posterPath ?? null,
+        genres,
+        runtime: row.listRuntime ?? null,
+        rating: row.listRating ?? null,
+        score: row.listScore ?? null,
+        quality: qualityFromSize(row.maxWidth, row.maxHeight),
+        watched: Boolean(row.watched),
+        positionSeconds: Number(row.positionSeconds) || 0,
+        durationSeconds: Number(row.durationSeconds) || 0,
+        stateUpdatedAt: row.stateUpdatedAt ?? null,
+      };
+    });
+  }
+
+  private movieIndexCard(row: IMovieIndexRow) {
+    return {
+      id: row.id,
+      title: row.title,
+      year: row.year,
+      posterUrl: this.imageUrl(row.posterPath),
+      watched: row.watched,
+      playback: {
+        positionSeconds: row.positionSeconds,
+        durationSeconds: row.durationSeconds,
+        watched: row.watched,
+        updatedAt: row.stateUpdatedAt,
+      },
+      createdAt: row.createdAt,
+      quality: row.quality,
+      runtime: row.runtime,
+      score: row.score,
+      rating: row.rating,
+      genres: row.genres,
+    };
+  }
+
+  /** Paged, filtered, sorted movie list for the Movies page (infinite scroll). */
+  async moviesBrowse(userId: string, query: MovieBrowseQuery) {
+    const result = moviesBrowseRun(await this.movieIndex(userId), query);
+    return {
+      items: result.page.map((row) => this.movieIndexCard(row)),
+      total: result.total,
+      libraryTotal: result.libraryTotal,
+      offset: result.offset,
+      limit: result.limit,
+      sort: result.sort,
+      dir: result.dir,
+      facets: result.facets,
+    };
+  }
+
+  async moviesSimilar(id: string, userId: string, limit = 7) {
+    return moviesSimilarRun(await this.movieIndex(userId), id, limit).map((row) => this.movieIndexCard(row));
   }
 
   async moviesList(userId: string, unwatched?: boolean) {
@@ -749,11 +862,9 @@ export class LibraryService {
   }
 
   private qualityFromFiles(files?: MediaFile[]) {
+    const width = Math.max(0, ...(files || []).map((file) => file.width || 0));
     const height = Math.max(0, ...(files || []).map((file) => file.height || 0));
-    if (height >= 2160) return '4K';
-    if (height >= 1080) return '1080p';
-    if (height >= 720) return '720p';
-    return height ? `${height}p` : null;
+    return qualityFromSize(width, height);
   }
 
   private hdrFromFiles(files?: MediaFile[]) {
@@ -785,9 +896,7 @@ export class LibraryService {
     if (!json) return empty;
     try {
       const raw = JSON.parse(json) as Record<string, any>;
-      const genres = Array.isArray(raw.genres) ? raw.genres.map((row: { name?: string }) => row.name).filter(Boolean) : [];
-      const runtime = Number(raw.runtime || (Array.isArray(raw.episode_run_time) ? raw.episode_run_time[0] : 0)) || null;
-      const score = Number(raw.vote_average) || null;
+      const { genres, runtime, rating, score } = providerListFieldsFromRaw(raw);
       const studios = Array.isArray(raw.production_companies)
         ? raw.production_companies.map((row: { name?: string }) => row.name).filter(Boolean)
         : [];
@@ -810,15 +919,6 @@ export class LibraryService {
         ...crew.filter((row: { job?: string }) => row.job === 'Creator').map((row: { name?: string }) => row.name || ''),
       ]);
       const writers = unique(crew.filter((row: { job?: string }) => row.job === 'Writer' || row.job === 'Screenplay').map((row: { name?: string }) => row.name || ''));
-      let rating: string | null = null;
-      const usDates = (raw.release_dates?.results as Array<{ iso_3166_1?: string; release_dates?: Array<{ certification?: string }> }> | undefined)
-        ?.find((row) => row.iso_3166_1 === 'US');
-      rating = usDates?.release_dates?.find((row) => row.certification)?.certification || null;
-      if (!rating) {
-        const tv = (raw.content_ratings?.results as Array<{ iso_3166_1?: string; rating?: string }> | undefined)
-          ?.find((row) => row.iso_3166_1 === 'US');
-        rating = tv?.rating || null;
-      }
       const trailer = (raw.videos?.results as Array<{ site?: string; type?: string; key?: string }> | undefined)
         ?.find((row) => row.site === 'YouTube' && (row.type === 'Trailer' || row.type === 'Teaser') && row.key);
       const cachedScores = Array.isArray(raw.mnScores) ? raw.mnScores : [];

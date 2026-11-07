@@ -9,7 +9,7 @@ import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
-import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, similarByGenre, titleScoreChips } from '../lib/format';
+import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IMediaFile, IMovieCard } from '../types';
 
@@ -18,7 +18,7 @@ export const MovieDetailPage = () => {
   const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [movie, setMovie] = useState<IMovieCard | null>(null);
-  const [library, setLibrary] = useState<IMovieCard[]>([]);
+  const [similar, setSimilar] = useState<IMovieCard[]>([]);
   const [fileId, setFileId] = useState('');
   const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
   const [editing, setEditing] = useState(false);
@@ -43,7 +43,14 @@ export const MovieDetailPage = () => {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { void getJson<IMovieCard[]>('/api/movies').then(setLibrary); }, []);
+  useEffect(() => {
+    if (!id) return;
+    const requested = id;
+    setSimilar([]);
+    void getJson<IMovieCard[]>(`/api/movies/${requested}/similar`).then((rows) => {
+      if (idRef.current === requested) setSimilar(rows);
+    });
+  }, [id]);
   useEffect(() => {
     setMoreOpen(false);
     setVersionOpen(false);
@@ -58,7 +65,6 @@ export const MovieDetailPage = () => {
   const file = movie.files?.find((row) => row.id === fileId) || filesByQuality(movie.files)[0];
   const resume = Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
   const playTo = file ? (resume ? `/play/${file.id}?start=${Math.floor(movie.playback?.positionSeconds || 0)}` : `/play/${file.id}`) : null;
-  const similar = similarByGenre(movie, library);
   const audio = file ? audioLabel(file.audioCodecs) : '';
   const meta = [
     movie.year ? String(movie.year) : '',
