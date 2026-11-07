@@ -7,4 +7,4 @@ if (-not $task) {
 }
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
 Write-Host "Removed scheduled task '$taskName'."
-Write-Host 'Stop the running server separately if you still have it on port 3840.'
+Write-Host 'Stop the running server separately if you still have it on port 18470.'

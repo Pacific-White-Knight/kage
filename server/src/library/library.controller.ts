@@ -17,6 +17,8 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
 import { LibraryService } from './library.service';
 import { movieBrowseQueryParse } from './movie-browse';
+import { musicAlbumsQueryParse } from './music-browse';
+import { imageResized, imageWidthPick } from './image-resize';
 import { LibraryJobService } from '../scan/library-job.service';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { ScanService } from '../scan/scan.service';
@@ -364,15 +366,35 @@ export class LibraryController {
     return this.library.artworkUpload('album', id, 'cover', file);
   }
 
+  /** Cached artwork; `?w=` returns a downscaled JPEG (phones, car screens). */
   @Get('images/:kind/:id/:file')
-  image(
+  async image(
     @Param('kind') kind: string,
     @Param('id') id: string,
     @Param('file') file: string,
+    @Query('w') widthRaw: string | undefined,
     @Res() res: Response,
   ) {
     const dest = this.library.imagePath(`${kind}/${id}/${file}`);
+    const width = imageWidthPick(widthRaw);
+    if (width) {
+      try {
+        const resized = await imageResized(dest, width);
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.type('image/jpeg');
+        res.sendFile(resized);
+        return;
+      } catch {
+        /* unreadable by sharp: fall through to the original */
+      }
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(dest);
+  }
+
+  /** Paged album cards: ?offset&limit&q&sort=added|title|artist|year&artistId */
+  @Get('music/albums')
+  musicAlbums(@Query() query: Record<string, unknown>) {
+    return this.library.musicAlbumsBrowse(musicAlbumsQueryParse(query));
   }
 }

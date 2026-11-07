@@ -8,6 +8,7 @@ desktop/out/
 *.log
 .env
 .env.local
+server.url
 docker-compose.ffmpeg.override.yml
 .DS_Store
 Thumbs.db

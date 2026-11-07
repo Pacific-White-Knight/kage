@@ -18,7 +18,7 @@ const SignOutIcon = () => (
 );
 
 export const UserMenu = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, clearProfile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -64,6 +64,13 @@ export const UserMenu = () => {
               Settings
             </button>
           ) : null}
+          <button
+            type="button"
+            className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
+            onClick={() => { setOpen(false); clearProfile(); }}
+          >
+            Switch profile
+          </button>
           <button
             type="button"
             className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"

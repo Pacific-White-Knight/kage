@@ -5,13 +5,13 @@ import path from 'path';
 import iconIco from '../../resources/icon.ico?asset';
 import iconPng from '../../resources/icon.png?asset';
 
-const SERVER_URL_PROD = 'http://127.0.0.1:3840';
-const HEALTH = 'http://127.0.0.1:3840/api/health';
+const DEFAULT_SERVER_URL = 'http://127.0.0.1:18470';
 const LOAD_RETRIES = 20;
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let serverChild: ReturnType<typeof spawn> | null = null;
+let serverUrl = DEFAULT_SERVER_URL;
 
 const isDev = !app.isPackaged;
 if (isDev) app.commandLine.appendSwitch('remote-debugging-port', '9222');
@@ -19,9 +19,42 @@ if (process.platform === 'win32') app.setAppUserModelId('com.kage.app');
 const appIcon = process.platform === 'win32' ? iconIco : iconPng;
 const preloadPath = path.join(__dirname, '../preload/index.js');
 
+const normalizeUrl = (raw: string) => raw.trim().replace(/\/+$/, '');
+
+const readUrlFile = (file: string) => {
+  try {
+    if (!fs.existsSync(file)) return null;
+    const text = normalizeUrl(fs.readFileSync(file, 'utf8'));
+    return text || null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveServerUrl = () => {
+  const fromEnv = process.env.MEDIA_NINJA_URL?.trim();
+  if (fromEnv) return normalizeUrl(fromEnv);
+  if (app.isPackaged) {
+    const nextToExe = readUrlFile(path.join(path.dirname(app.getPath('exe')), 'server.url'));
+    if (nextToExe) return nextToExe;
+  }
+  return DEFAULT_SERVER_URL;
+};
+
+const isLoopback = (url: string) => {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
+  } catch {
+    return true;
+  }
+};
+
 const appUrl = () => {
-  if (isDev) return process.env.ELECTRON_RENDERER_URL || 'http://127.0.0.1:5174';
-  return SERVER_URL_PROD;
+  if (isDev && !process.env.MEDIA_NINJA_URL) {
+    return process.env.ELECTRON_RENDERER_URL || 'http://127.0.0.1:5174';
+  }
+  return serverUrl;
 };
 
 const loadAppUrl = (win: BrowserWindow, url: string) => {
@@ -64,8 +97,9 @@ const createWindow = () => {
 };
 
 const serverStartIfNeeded = async () => {
+  if (!isLoopback(serverUrl)) return;
   try {
-    const res = await fetch(HEALTH);
+    const res = await fetch(`${serverUrl}/api/health`);
     if (res.ok) return;
   } catch {
     /* not running */
@@ -84,6 +118,9 @@ const serverStartIfNeeded = async () => {
 };
 
 app.whenReady().then(async () => {
+  serverUrl = resolveServerUrl();
+  console.log(`Media Ninja server ${serverUrl}`);
+
   ipcMain.handle('window-minimize', () => { mainWindow?.minimize(); });
   ipcMain.handle('window-maximize', () => {
     if (!mainWindow) return;

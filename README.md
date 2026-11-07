@@ -17,7 +17,7 @@ $env:TMDB_API_KEY = "your-key"
 npm run dev
 ```
 
-- API and (in production) the UI: `http://localhost:3840`
+- API and (in production) the UI: `http://localhost:18470`
 - Vite UI in development: `http://localhost:5173`
 
 Open the Vite URL, create the first admin account, add a library folder, and scan.
@@ -44,7 +44,7 @@ cd $env:LOCALAPPDATA\MediaNinja
 .\scripts\install-backend-autostart.ps1
 ```
 
-That registers the logon task against the extracted copy, not the git checkout. Electron is a client of `http://127.0.0.1:3840` and is not inside this zip.
+That registers the logon task against the extracted copy, not the git checkout. Electron is a client of `http://127.0.0.1:18470` and is not inside this zip.
 
 ## Data
 

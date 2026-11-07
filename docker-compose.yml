@@ -4,7 +4,7 @@ services:
   media-ninja:
     build: .
     ports:
-      - "3840:3840"
+      - "18470:18470"
     environment:
       MEDIA_NINJA_DATA: /data
       TMDB_API_KEY: ${TMDB_API_KEY:-}

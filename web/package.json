@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fontsource/outfit": "^5.2.5",
+    "@media-ninja/shared": "*",
     "@headlessui/react": "^2.2.0",
     "@tanstack/react-virtual": "^3.13.18",
     "classnames": "^2.5.1",

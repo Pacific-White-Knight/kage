@@ -8,6 +8,8 @@ export class Session {
   @Column('text', { unique: true }) token: string;
   @Column('text') userId: string;
   @Column('datetime') expiresAt: Date;
+  /** Set for app logins (mobile app, desktop shells); null for browser sessions. */
+  @Column('text', { nullable: true }) deviceName: string | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
 
   @ManyToOne(() => User, (user) => user.sessions, { onDelete: 'CASCADE' })

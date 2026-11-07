@@ -26,6 +26,7 @@ import {
 } from './global-search';
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { folderPickNative } from './folder-picker';
+import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
 
 @Injectable()
 export class LibraryService implements OnModuleInit {
@@ -542,6 +543,25 @@ export class LibraryService implements OnModuleInit {
     const rows = await this.albums.find({ relations: ['artist'], order: { title: 'ASC' } });
     const countMap = await this.albumTrackCounts(rows.map((row) => row.id));
     return rows.map((album) => this.albumCard(album, countMap.get(album.id) || 0));
+  }
+
+  /** Paged album cards (mobile app library). */
+  async musicAlbumsBrowse(query: IMusicAlbumsQuery) {
+    const sql = musicAlbumsSql(query);
+    const [rows, countRows] = await Promise.all([
+      this.albums.query(sql.page, sql.pageParams) as Promise<IMusicAlbumRow[]>,
+      this.albums.query(sql.count, sql.countParams) as Promise<Array<{ n: number }>>,
+    ]);
+    const items = rows.map((row) => this.albumCard({
+      id: row.id,
+      title: row.title,
+      year: row.year,
+      coverPath: row.coverPath,
+      artistId: row.artistId,
+      createdAt: sqliteDate(row.createdAt),
+      artist: { name: row.artistName },
+    } as unknown as Album, Number(row.trackCount) || 0));
+    return { items, total: Number(countRows[0]?.n) || 0, offset: query.offset, limit: query.limit };
   }
 
   async albumGet(id: string, userId: string) {

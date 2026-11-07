@@ -5,6 +5,7 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import tailwindcss from 'tailwindcss';
 
 const webRoot = resolve(__dirname, '../web');
+const packing = Boolean(process.env.ELECTRON_PACK);
 
 export default defineConfig({
   main: {
@@ -19,28 +20,30 @@ export default defineConfig({
       lib: { entry: resolve(__dirname, 'src/preload/index.ts') },
     },
   },
-  renderer: {
-    root: webRoot,
-    publicDir: resolve(webRoot, 'public'),
-    plugins: [react()],
-    css: {
-      postcss: {
-        plugins: [
-          tailwindcss({ config: resolve(webRoot, 'tailwind.config.js') }),
-          autoprefixer(),
-        ],
+  ...(packing ? {} : {
+    renderer: {
+      root: webRoot,
+      publicDir: resolve(webRoot, 'public'),
+      plugins: [react()],
+      css: {
+        postcss: {
+          plugins: [
+            tailwindcss({ config: resolve(webRoot, 'tailwind.config.js') }),
+            autoprefixer(),
+          ],
+        },
       },
-    },
-    server: {
-      host: '127.0.0.1',
-      port: 5174,
-      strictPort: true,
-      proxy: {
-        '/api': {
-          target: 'http://127.0.0.1:3840',
-          changeOrigin: true,
+      server: {
+        host: '127.0.0.1',
+        port: 5174,
+        strictPort: true,
+        proxy: {
+          '/api': {
+            target: 'http://127.0.0.1:18470',
+            changeOrigin: true,
+          },
         },
       },
     },
-  },
+  }),
 });

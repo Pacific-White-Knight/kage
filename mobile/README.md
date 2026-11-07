@@ -1,56 +1,49 @@
-# Welcome to your Expo app 👋
+# Media Ninja — Android music app
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Plexamp-style music player for the Media Ninja server. React Native + Expo for the UI, with a
+native Kotlin audio engine on AndroidX Media3 (`modules/audio-engine`). See [PLAN.md](PLAN.md)
+for the roadmap.
 
-## Get started
+`mobile/` is **not** one of the root npm workspaces: Expo needs React 19 while `web/` is on React 18.
+It has its own `package-lock.json` and uses `../shared` (API types + client) via `file:../shared`.
 
-1. Install dependencies
+## Build an APK (sideload)
 
-   ```bash
-   npm install
-   ```
+One-time setup on Windows:
 
-2. Start the app
+- JDK 17 and the Android SDK (`%LOCALAPPDATA%\Android\Sdk`).
+- `sdkmanager "cmake;3.31.6"`: the SDK's default CMake ships a ninja that can't handle Windows
+  paths over 260 characters, which `react-native-worklets` hits.
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```sh
+cd mobile
+npm install
+npm run build:apk          # add -- --clean after changing app.json or native modules
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+The APK lands in `mobile/dist/media-ninja-music-<version>.apk`. Copy it to the phone and open it
+(allow installing from that source when Android asks).
 
-### Other setup steps
+## Connect
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Use the PC's LAN address and port, e.g. `192.168.1.100:18470`. Windows Firewall must allow inbound
+connections to the server on that port (private networks). Away from home, use the PC's Tailscale
+address instead.
 
-## Learn more
+## Develop
 
-To learn more about developing your project with Expo, look at the following resources:
+```sh
+npm run android     # builds a debug app, installs it on a connected phone/emulator, starts Metro
+npm run typecheck
+npm run lint
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+From the emulator, the PC's server is `10.0.2.2:18470`.
 
-## Join the community
+## Layout
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- `src/app/`: screens (Expo Router). `connect`, `(app)/index` (albums), `(app)/album/[id]`, `(app)/settings`.
+- `src/lib/session.tsx`: server + token (SecureStore), handed to the native engine.
+- `src/lib/player.tsx`: React mirror of the native player (events in, commands out).
+- `modules/audio-engine/`: `PlaybackService` (Media3 `MediaLibraryService`: queue, notification,
+  lock screen, Bluetooth, and Android Auto from phase 1) and `AudioEngineModule` (JS bridge).

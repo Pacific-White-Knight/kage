@@ -6,6 +6,7 @@ import { useAuth } from './store/auth';
 import { AlbumDetailPage } from './pages/AlbumDetailPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
+import { WhoIsWatchingPage } from './pages/WhoIsWatchingPage';
 import { MovieDetailPage } from './pages/MovieDetailPage';
 import { MoviesPage } from './pages/MoviesPage';
 import { MusicPage } from './pages/MusicPage';
@@ -17,7 +18,7 @@ import { TvPage } from './pages/TvPage';
 import { VideoPlayerPage } from './pages/VideoPlayerPage';
 
 export const App = () => {
-  const { ready, setupRequired, user, hydrate } = useAuth();
+  const { ready, setupRequired, user, profilePicked, hydrate } = useAuth();
   useEffect(() => { void hydrate(); }, [hydrate]);
   useEffect(() => {
     const onUnauthorized = () => { void hydrate(); };
@@ -28,6 +29,7 @@ export const App = () => {
   if (!ready) return <BootScreen />;
   if (setupRequired) return <SetupPage />;
   if (!user) return <LoginPage />;
+  if (!profilePicked) return <WhoIsWatchingPage />;
 
   const admin = user.role === 'admin';
   return (

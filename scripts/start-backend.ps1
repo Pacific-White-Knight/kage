@@ -27,8 +27,17 @@ function Test-PortOpen([int]$port) {
   }
 }
 
-if (Test-PortOpen 3840) {
-  Write-Log 'port 3840 already in use; leaving the existing server alone'
+$port = 18470
+$configFile = Join-Path $env:APPDATA 'media-ninja\config.json'
+if (Test-Path -LiteralPath $configFile) {
+  try {
+    $parsed = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+    if ($parsed.port) { $port = [int]$parsed.port }
+  } catch { }
+}
+
+if (Test-PortOpen $port) {
+  Write-Log "port $port already in use; leaving the existing server alone"
   exit 0
 }
 

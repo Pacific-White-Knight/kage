@@ -43,4 +43,4 @@ if (-not (Test-Path -LiteralPath $main)) {
 }
 
 Start-ScheduledTask -TaskName $taskName
-Write-Host "Started '$taskName'. If port 3840 is already taken (VS Code Nest), this start is a no-op."
+Write-Host "Started '$taskName'. If port 18470 is already taken (VS Code Nest), this start is a no-op."

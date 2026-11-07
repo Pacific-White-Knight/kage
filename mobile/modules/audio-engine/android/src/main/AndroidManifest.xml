@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- WAKE_MODE_NETWORK: keep the CPU and Wi-Fi awake while streaming with the screen off. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+  <application>
+    <!--
+      One long-lived Media3 session for the phone UI, notification, lock screen, Bluetooth and
+      (from phase 1) Android Auto. MediaBrowserService keeps legacy controllers (older Auto,
+      some head units) working.
+    -->
+    <service
+      android:name="expo.modules.audioengine.PlaybackService"
+      android:exported="true"
+      android:foregroundServiceType="mediaPlayback">
+      <intent-filter>
+        <action android:name="androidx.media3.session.MediaLibraryService" />
+        <action android:name="android.media.browse.MediaBrowserService" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

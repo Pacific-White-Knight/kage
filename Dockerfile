@@ -37,6 +37,6 @@ COPY --from=web-build /web/dist /app/web/dist
 
 ENV NODE_ENV=production
 ENV MEDIA_NINJA_DATA=/data
-EXPOSE 3840
+EXPOSE 18470
 WORKDIR /app/server
 CMD ["node", "dist/main"]

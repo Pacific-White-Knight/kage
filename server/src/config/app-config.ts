@@ -10,8 +10,10 @@ export interface IAppFileConfig {
   ffprobePath: string;
 }
 
+export const DEFAULT_PORT = 18470;
+
 const defaults: IAppFileConfig = {
-  port: 3840,
+  port: DEFAULT_PORT,
   tmdbApiKey: '',
   omdbApiKey: '',
   ffmpegPath: '',
@@ -43,7 +45,7 @@ export const appConfigWrite = (patch: Partial<IAppFileConfig>): IAppFileConfig =
 export const appConfigResolved = (): IAppFileConfig => {
   const file = appConfigRead();
   return {
-    port: Number(process.env.MEDIA_NINJA_PORT || file.port || 3840),
+    port: Number(process.env.MEDIA_NINJA_PORT || file.port || DEFAULT_PORT),
     tmdbApiKey: process.env.TMDB_API_KEY || file.tmdbApiKey || '',
     omdbApiKey: process.env.OMDB_API_KEY || file.omdbApiKey || '',
     ffmpegPath: process.env.FFMPEG_PATH || file.ffmpegPath || '',

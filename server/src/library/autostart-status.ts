@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { appConfigResolved } from '../config/app-config';
 
 const execFileAsync = promisify(execFile);
 const TASK_NAME = 'Media Ninja Server';
@@ -116,7 +117,7 @@ export const autostartStatus = async (): Promise<IAutostartStatus> => {
     level: 'ok',
     detail: production
       ? `Scheduled task "${name}" is ${state || 'Ready'}. Starts 45s after logon.`
-      : `Installed. Idle while this development server holds port 3840.`,
+      : `Installed. Idle while this development server holds port ${appConfigResolved().port}.`,
   };
 };
 

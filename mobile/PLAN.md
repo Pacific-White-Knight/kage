@@ -5,6 +5,33 @@ No video. The target feel is Plexamp: fast library browsing, a beautiful now-pla
 screen, gapless playback, smart crossfades, loudness levelling, radios/mixes, offline
 downloads, and it works well in the background, on Bluetooth, on the lock screen and in the car.
 
+## Status
+
+**Phase 0 built (2026-11-07):**
+- `shared/` workspace (API types + token client), with `web/` importing its types from it.
+- Server: app login (`client: 'app'` returns the token, 365-day device-named session),
+  `GET /api/music/albums` (paged, search, sort), `?w=` resized artwork (sharp, disk-cached).
+- Expo SDK 58 app: connect/login, album grid (infinite scroll, search, sort), album screen,
+  mini player.
+- Native Media3 engine: `PlaybackService` + `AudioEngineModule`, with the queue in ExoPlayer,
+  authed streaming and artwork, retry-then-skip, and playback that keeps going when the app is swiped away.
+
+Decisions taken while building:
+- `mobile/` stays **out of the root workspaces** (option 2 below), with its own lockfile and
+  `file:../shared`. `web/` stays on React 18.
+- **Plain StyleSheet + `src/theme.ts`** instead of NativeWind for now. Expo documents Tailwind
+  for web only; on native it is a third-party layer (NativeWind/Uniwind) that can be added
+  once the core works.
+- Windows builds pin SDK CMake 3.31.6 (long-path-aware ninja); see `scripts/build-apk.js`.
+
+**Real phone (2026-11-07, Samsung SM-S948W, Android 17):** sideloaded over USB (Play Protect asks
+to confirm each install). Sign-in, album grid, album playback, next/previous and the lock-screen
+player (compact and expanded) all work; the player stays up across track changes. App icon is the
+shared coin mark from `desktop/resources/kage-mark.svg`, with a matching status-bar icon.
+
+**Still open in phase 0:** the long-run checks from the acceptance test (Bluetooth, a server outage
+mid-track, an hour with the screen off).
+
 ## How Plexamp is built (and what we copy)
 
 Plexamp's app layer is **React Native + Expo**. Its audio engine is **native**: a custom

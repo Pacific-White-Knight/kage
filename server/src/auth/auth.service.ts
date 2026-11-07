@@ -12,7 +12,7 @@ import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { UserRole } from '../common/enums';
 import { PlaybackState, Session, User } from '../entities';
-import { IAuthUser, SESSION_DAYS } from './auth.types';
+import { APP_SESSION_DAYS, IAuthUser, SESSION_DAYS } from './auth.types';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -33,7 +33,7 @@ export class AuthService {
     return rows.map((user) => ({ id: user.id, username: user.username, role: user.role }));
   }
 
-  async setup(username: string, password: string): Promise<{ user: IAuthUser; token: string }> {
+  async setup(username: string, password: string, deviceName: string | null = null): Promise<{ user: IAuthUser; token: string }> {
     if (!(await this.setupRequired())) {
       throw new ConflictException('An admin account already exists');
     }
@@ -44,16 +44,16 @@ export class AuthService {
       role: UserRole.ADMIN,
     });
     await this.users.save(user);
-    const token = await this.sessionCreate(user.id);
+    const token = await this.sessionCreate(user.id, deviceName);
     return { user: this.userPublic(user), token };
   }
 
-  async login(username: string, password: string): Promise<{ user: IAuthUser; token: string }> {
-    const user = await this.users.findOne({ where: { username: username.trim() } });
+  async login(username: string, password: string, deviceName: string | null = null): Promise<{ user: IAuthUser; token: string }> {
+    const user = await this.users.findOne({ where: { username: (username || '').trim() } });
     if (!user) throw new UnauthorizedException('Invalid username or password');
-    const ok = await bcrypt.compare(password, user.passwordHash);
+    const ok = await bcrypt.compare(password || '', user.passwordHash);
     if (!ok) throw new UnauthorizedException('Invalid username or password');
-    const token = await this.sessionCreate(user.id);
+    const token = await this.sessionCreate(user.id, deviceName);
     return { user: this.userPublic(user), token };
   }
 
@@ -106,6 +106,17 @@ export class AuthService {
     await this.users.save(user);
   }
 
+  async switchProfile(token: string | null, userId: string): Promise<IAuthUser> {
+    if (!token) throw new UnauthorizedException();
+    const session = await this.sessions.findOne({ where: { token } });
+    if (!session) throw new UnauthorizedException();
+    const target = await this.users.findOne({ where: { id: (userId || '').trim() } });
+    if (!target) throw new NotFoundException('User not found');
+    session.userId = target.id;
+    await this.sessions.save(session);
+    return this.userPublic(target);
+  }
+
   tokenFromRequest(cookies: Record<string, string> | undefined, authorization: string | string[] | undefined): string | null {
     const cookieToken = cookies?.mn_session;
     if (cookieToken) return cookieToken;
@@ -114,10 +125,12 @@ export class AuthService {
     return null;
   }
 
-  private async sessionCreate(userId: string): Promise<string> {
+  private async sessionCreate(userId: string, deviceName: string | null = null): Promise<string> {
     const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-    const session = this.sessions.create({ token, userId, expiresAt });
+    // App sessions (phone, car) must not expire mid-drive; browser sessions keep the normal window.
+    const days = deviceName ? APP_SESSION_DAYS : SESSION_DAYS;
+    const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    const session = this.sessions.create({ token, userId, expiresAt, deviceName });
     await this.sessions.save(session);
     return token;
   }

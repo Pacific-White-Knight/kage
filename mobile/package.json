@@ -1,9 +1,11 @@
 {
-  "name": "mobile",
-  "version": "1.0.0",
+  "name": "@media-ninja/mobile",
+  "version": "0.1.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.0.27",
+    "@expo/vector-icons": "^15.0.2",
+    "@media-ninja/shared": "file:../shared",
     "@tanstack/react-query": "^5.107.1",
     "expo": "~58.0.23",
     "expo-build-properties": "~58.0.12",
@@ -32,14 +34,16 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
-    "reset-project": "node ./scripts/reset-project.js",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web",
+    "android": "expo run:android",
+    "prebuild": "expo prebuild --platform android --clean",
+    "build:apk": "node ./scripts/build-apk.js",
+    "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
   "private": true

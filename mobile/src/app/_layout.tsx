@@ -1,18 +1,66 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { PlayerProvider } from '@/lib/player';
+import { SessionProvider, useSession } from '@/lib/session';
+import { colors } from '@/theme';
 
-SplashScreen.preventAutoHideAsync();
+void SplashScreen.preventAutoHideAsync();
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+const theme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    background: colors.bg,
+    card: colors.bg,
+    border: colors.line,
+    primary: colors.accent,
+    text: colors.text1,
+  },
+};
+
+const RootStack = () => {
+  const { state } = useSession();
+  const signedIn = state.status === 'signedIn';
+
+  useEffect(() => {
+    if (state.status !== 'loading') void SplashScreen.hideAsync();
+  }, [state.status]);
+
+  if (state.status === 'loading') return null;
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="(app)" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn}>
+        <Stack.Screen name="connect" />
+      </Stack.Protected>
+    </Stack>
+  );
+};
+
+export default function RootLayout() {
+  const [queryClient] = useState(() => new QueryClient({
+    defaultOptions: { queries: { staleTime: 60_000, retry: 1 } },
+  }));
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider value={theme}>
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider>
+            <PlayerProvider>
+              <StatusBar style="light" />
+              <RootStack />
+            </PlayerProvider>
+          </SessionProvider>
+        </QueryClientProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }

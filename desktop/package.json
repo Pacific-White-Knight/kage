@@ -2,10 +2,13 @@
   "name": "desktop",
   "version": "0.1.0",
   "private": true,
+  "author": "Media Ninja",
+  "description": "Media Ninja desktop client",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",
     "lint": "eslint \"src/**/*.ts\""
   },
   "dependencies": {
@@ -14,15 +17,31 @@
   "build": {
     "appId": "com.kage.app",
     "productName": "Media Ninja",
+    "electronVersion": "33.4.11",
+    "npmRebuild": false,
     "directories": {
-      "buildResources": "build"
+      "buildResources": "build",
+      "output": "release"
     },
     "files": [
       "out/**",
       "resources/**"
     ],
+    "extraFiles": [
+      "server.url"
+    ],
     "win": {
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "dir", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "mac": {
       "icon": "build/icon.png"
@@ -36,6 +55,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.6.2",
