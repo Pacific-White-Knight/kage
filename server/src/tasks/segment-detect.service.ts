@@ -7,6 +7,7 @@ import { fingerprintsDirGet, segmentAudioDirGet } from '../config/data-dir';
 import { Episode, MediaFile, MediaSegment, SchedulerSettings, Season, SegmentAnalysis } from '../entities';
 import { SegmentKind, SegmentSource } from '../entities/media-segment.entity';
 import { SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
+import { driveKeyOf, readsPerDrive } from '../common/drive-limit';
 import { mapPool } from '../common/limit';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { LibraryJobService } from '../scan/library-job.service';
@@ -45,6 +46,10 @@ interface ISeasonFile {
   episode: Episode;
 }
 
+// A file that ffmpeg fails to read this many runs in a row (same size and mtime) is left alone
+// until it changes, instead of being re-read every night.
+const MAX_ANALYSIS_FAILURES = 3;
+
 // Bump when fingerprint settings change: fingerprints are recomputed from the local audio copy.
 const FINGERPRINT_VERSION = 2;
 // Bump when the audio copy format changes: forces one more read of the library files.
@@ -75,6 +80,16 @@ interface ISegmentAudioMeta {
   tail?: IAudioWindow;
 }
 
+/**
+ * Cache files (audio copies, fingerprints, dark scans) are named by the file's content (size +
+ * mtime), not its library row id: a folder that is removed and re-added gets new ids but reuses
+ * every cache, so nothing is read from the library again.
+ */
+const cacheKey = (file: { size: number; mtime: number }) => `${file.size}-${file.mtime}`;
+const LEGACY_ID_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(-dark)?\.json$/i;
+// Caches for content no longer in the library are kept this long (a re-add within it is free).
+const CACHE_ORPHAN_DAYS = 30;
+
 const windowCovers = (saved: IAudioWindow | undefined, wanted: IAudioWindow) => Boolean(
   saved
   && saved.start <= wanted.start + 0.05
@@ -84,6 +99,7 @@ const windowCovers = (saved: IAudioWindow | undefined, wanted: IAudioWindow) => 
 @Injectable()
 export class SegmentDetectService {
   private readonly logger = new Logger(SegmentDetectService.name);
+  private cachesMigrated = false;
 
   constructor(
     @InjectRepository(Season) private readonly seasons: Repository<Season>,
@@ -97,50 +113,86 @@ export class SegmentDetectService {
   async run(opts: { kinds: SegmentKind[]; shouldPause?: () => boolean | Promise<boolean> }): Promise<string> {
     const kinds = opts.kinds;
     if (!kinds.length) return 'Nothing to detect';
-    const rows = await this.seasons.find({ relations: { series: true, episodes: { files: true } } });
+    // Only the fields detection uses: a full join repeats each show's TMDB JSON (and each file's
+    // ffprobe JSON) on every episode row, which reached ~3 GB on a 9k-file library and ran the
+    // server out of memory.
+    const rows = await this.seasons.find({
+      relations: { series: true, episodes: { files: true } },
+      select: {
+        id: true,
+        seasonNumber: true,
+        series: { id: true, title: true },
+        episodes: {
+          id: true,
+          episodeNumber: true,
+          files: { id: true, episodeId: true, path: true, size: true, mtime: true, duration: true },
+        },
+      },
+    });
+    this.cachesMigrate();
     rows.sort((a, b) => {
       const title = (a.series?.title || '').localeCompare(b.series?.title || '');
       if (title) return title;
       return a.seasonNumber - b.seasonNumber;
     });
     const settings = await this.settingsGet();
-    let start = 0;
-    if (settings.resumeSeasonId) {
-      const idx = rows.findIndex((row) => row.id === settings.resumeSeasonId);
-      if (idx >= 0) start = idx;
+    // One lane per library drive, run side by side: each drive gets its own read slots
+    // (common/drive-limit), so X:, Y: and Z: are all busy instead of one at a time. Seasons
+    // already analyzed are skipped with a quick DB check, so a paused run picks up where it was.
+    const lanes = new Map<string, Season[]>();
+    for (const season of rows) {
+      const first = this.seasonFiles(season)[0];
+      if (!first) continue;
+      const key = driveKeyOf(first.file.path);
+      const lane = lanes.get(key) || [];
+      lane.push(season);
+      lanes.set(key, lane);
     }
-    this.logger.log(`Detect ${kinds.join('+')} across ${rows.length} season${rows.length === 1 ? '' : 's'}${start ? `, resuming at ${start + 1}` : ''} (${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
+    const laneText = [...lanes.entries()].map(([key, list]) => `${key} ${list.length}`).join(', ');
+    this.logger.log(`Detect ${kinds.join('+')} across ${rows.length} season${rows.length === 1 ? '' : 's'} (${laneText}; ${readsPerDrive()} reads per drive, ${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
     let analyzed = 0;
-    for (let i = start; i < rows.length; i += 1) {
-      this.jobs.throwIfCancelled();
-      const season = rows[i];
-      const files = this.seasonFiles(season);
-      const pending: ISeasonFile[] = [];
-      for (const row of files) {
-        if (!(await this.fileIsCurrent(row.file, kinds))) pending.push(row);
+    let seen = 0;
+    let paused = false;
+    const laneRun = async (list: Season[]) => {
+      for (const season of list) {
+        this.jobs.throwIfCancelled();
+        if (paused) return;
+        seen += 1;
+        const files = this.seasonFiles(season);
+        const pending: ISeasonFile[] = [];
+        let offline = 0;
+        for (const row of files) {
+          if (await this.fileIsCurrent(row.file, kinds)) continue;
+          // Drive unplugged or file moved: try again next run (never record "no intro" for it).
+          if (!fs.existsSync(row.file.path)) offline += 1;
+          else pending.push(row);
+        }
+        const label = `${season.series?.title || 'Series'} S${String(season.seasonNumber).padStart(2, '0')}`;
+        if (offline) this.logger.warn(`${label}: ${offline} file${offline === 1 ? '' : 's'} not reachable, skipped`);
+        this.jobs.emit('task', seen, rows.length, pending.length ? `Intros and credits · ${label}` : `Up to date · ${label}`);
+        if (!pending.length) continue;
+        if (await opts.shouldPause?.()) {
+          paused = true;
+          this.logger.log(`Paused before ${label}`);
+          return;
+        }
+        this.logger.log(`${label}: analyzing ${pending.length}/${files.length} files`);
+        try {
+          await this.seasonAnalyze(season, files, pending, kinds, { label, seasonIndex: seen, seasonTotal: rows.length });
+          analyzed += pending.length;
+        } catch (err) {
+          this.logger.error(`Failed ${label}: ${err instanceof Error ? err.stack || err.message : err}`);
+        }
       }
-      const label = `${season.series?.title || 'Series'} S${String(season.seasonNumber).padStart(2, '0')}`;
-      this.jobs.emit('task', i + 1, rows.length, pending.length ? `Intros and credits · ${label}` : `Up to date · ${label}`);
-      if (!pending.length) {
-        this.logger.log(`Skip ${label} (${files.length} file${files.length === 1 ? '' : 's'} already analyzed)`);
-        continue;
-      }
-      if (await opts.shouldPause?.()) {
-        settings.resumeSeasonId = season.id;
-        await this.settings.save(settings);
-        this.logger.log(`Paused before ${label}`);
-        return 'Paused until the next maintenance window';
-      }
-      this.logger.log(`${label}: analyzing ${pending.length}/${files.length} files`);
-      try {
-        await this.seasonAnalyze(season, files, pending, kinds, { label, seasonIndex: i + 1, seasonTotal: rows.length });
-        analyzed += pending.length;
-      } catch (err) {
-        this.logger.error(`Failed ${label}: ${err instanceof Error ? err.stack || err.message : err}`);
-      }
+    };
+    await Promise.all([...lanes.values()].map(laneRun));
+    if (paused) {
+      this.logger.log(`Detect paused: analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'} this run`);
+      return 'Paused until the next maintenance window';
     }
     settings.resumeSeasonId = null;
     await this.settings.save(settings);
+    this.cachesPrune(new Set(rows.flatMap((season) => this.seasonFiles(season).map((row) => cacheKey(row.file)))));
     this.logger.log(`Detect finished: analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'}`);
     return analyzed ? `Analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'}` : 'All seasons are up to date';
   }
@@ -160,6 +212,7 @@ export class SegmentDetectService {
     const row = await this.analyses.findOne({ where: { fileId: file.id } });
     if (!row || row.size !== file.size || row.mtime !== file.mtime) return false;
     if ((row.version || 0) < SEGMENT_ANALYSIS_VERSION) return false;
+    if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES) return true;
     return kinds.every((kind) => (kind === 'intro' ? row.introStatus : row.creditsStatus) != null);
   }
 
@@ -175,6 +228,9 @@ export class SegmentDetectService {
     const caps = await this.ffmpeg.capabilities();
     const heads: Array<Uint32Array | null> = new Array(files.length).fill(null);
     const tails: Array<Uint32Array | null> = new Array(files.length).fill(null);
+    // Per file: the head/tail audio could not be read (ffmpeg error, not "no audio").
+    const headFailed: boolean[] = new Array(files.length).fill(false);
+    const tailFailed: boolean[] = new Array(files.length).fill(false);
     const needPrint = files.length >= 2 && caps.chromaprint;
     const slots = this.ffmpeg.concurrencyGet();
 
@@ -186,6 +242,8 @@ export class SegmentDetectService {
         const loaded = await this.fingerprintLoad(row.file, `${progress.label} ${ep}`);
         heads[i] = loaded.head;
         tails[i] = loaded.tail;
+        headFailed[i] = loaded.headFailed;
+        tailFailed[i] = loaded.tailFailed;
         printed += 1;
         this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${progress.label} ${ep} · fingerprint ${printed}/${files.length}`);
       });
@@ -211,6 +269,9 @@ export class SegmentDetectService {
         if (wantIntro) missing.push('intro');
         if (wantCredits) missing.push('credits');
         const found = new Map<SegmentKind, { start: number; end: number; source: SegmentSource }>();
+        // Reads that failed: a kind left without a result because of one isn't "none", it's unknown.
+        let chaptersFailed = false;
+        let darkFailed = false;
 
         try {
           const chapters = await this.ffmpeg.chapters(row.file.path);
@@ -220,11 +281,12 @@ export class SegmentDetectService {
             found.set(kind, { start: chapter.start, end: chapter.end, source: 'chapter' });
           }
         } catch (err) {
+          chaptersFailed = true;
           this.logger.warn(`chapters failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
         }
 
+        const index = files.findIndex((item) => item.file.id === row.file.id);
         if (needPrint) {
-          const index = files.findIndex((item) => item.file.id === row.file.id);
           if (index >= 0) {
             if (wantIntro && !found.has('intro')) {
               const span = majoritySpan(heads, headMatches, index, INTRO_MIN_SECONDS, INTRO_MAX_SECONDS, INTRO_SHORT_RULE);
@@ -264,11 +326,21 @@ export class SegmentDetectService {
             const runStart = await this.darkCreditsStart(row.file, fileLabel);
             if (runStart !== null) found.set('credits', { start: runStart, end: duration, source: 'blackframe' });
           } catch (err) {
+            darkFailed = true;
             this.logger.warn(`blackdetect failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
           }
         }
 
-        for (const kind of missing) {
+        const unknown = (kind: SegmentKind) => !found.has(kind) && (
+          chaptersFailed
+          || (needPrint && index >= 0 && (kind === 'intro' ? headFailed[index] : tailFailed[index]))
+          || (kind === 'credits' && darkFailed)
+        );
+        const decided = missing.filter((kind) => !unknown(kind));
+        const failed = decided.length < missing.length;
+        if (failed) this.logger.warn(`${fileLabel}: could not read ${missing.filter(unknown).join(' + ')}, will retry next run`);
+
+        for (const kind of decided) {
           const hit = found.get(kind);
           await this.segments.delete({ fileId: row.file.id, kind });
           if (hit) {
@@ -282,7 +354,7 @@ export class SegmentDetectService {
             }));
           }
         }
-        await this.analysisWrite(row.file, kinds, found);
+        await this.analysisWrite(row.file, decided, found, failed);
         analyzed += 1;
         this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · analyzed ${analyzed}/${pending.length}`);
         this.logger.log(`${fileLabel}: intro=${hitText(found.get('intro'))} credits=${hitText(found.get('credits'))}`);
@@ -292,26 +364,48 @@ export class SegmentDetectService {
     });
   }
 
-  private async analysisWrite(file: MediaFile, kinds: SegmentKind[], found: Map<SegmentKind, { start: number; end: number; source: SegmentSource }>) {
+  /**
+   * Records the kinds decided this run (`kinds`); `failed` means some kind could not be read and
+   * stays unknown, which counts towards giving up on the file.
+   */
+  private async analysisWrite(
+    file: MediaFile,
+    kinds: SegmentKind[],
+    found: Map<SegmentKind, { start: number; end: number; source: SegmentSource }>,
+    failed: boolean,
+  ) {
     let row = await this.analyses.findOne({ where: { fileId: file.id } });
     if (!row) {
       row = this.analyses.create({
         fileId: file.id,
         introStatus: null,
         creditsStatus: null,
+        failures: 0,
       });
+    }
+    if (row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) {
+      // Results for another version of the file (or older logic) don't carry over.
+      row.introStatus = null;
+      row.creditsStatus = null;
+      row.failures = 0;
     }
     row.size = file.size;
     row.mtime = file.mtime;
     row.version = SEGMENT_ANALYSIS_VERSION;
     row.analyzedAt = new Date();
+    row.failures = failed ? (row.failures || 0) + 1 : 0;
     if (kinds.includes('intro')) row.introStatus = (found.has('intro') ? 'found' : 'none') as SegmentAnalysisStatus;
     if (kinds.includes('credits')) row.creditsStatus = (found.has('credits') ? 'found' : 'none') as SegmentAnalysisStatus;
     await this.analyses.save(row);
   }
 
-  private async fingerprintLoad(file: MediaFile, label: string): Promise<{ head: Uint32Array | null; tail: Uint32Array | null }> {
-    const dest = path.join(fingerprintsDirGet(), `${file.id}.json`);
+  private async fingerprintLoad(file: MediaFile, label: string): Promise<{
+    head: Uint32Array | null;
+    tail: Uint32Array | null;
+    headFailed: boolean;
+    tailFailed: boolean;
+  }> {
+    const dest = path.join(fingerprintsDirGet(), `${cacheKey(file)}.json`);
     let cache: IFingerprintCache | null = null;
     try {
       if (fs.existsSync(dest)) {
@@ -326,10 +420,12 @@ export class SegmentDetectService {
     const windows = this.analysisWindows(file);
     let head: Uint32Array | null = cache?.head ? fingerprintFromJson(cache.head) : null;
     let tail: Uint32Array | null = cache?.tail ? fingerprintFromJson(cache.tail) : null;
+    let headFailed = false;
+    let tailFailed = false;
     if (!head || !tail) {
       const meta = this.audioMetaLoad(file);
-      if (!head) head = await this.fingerprintFromAudio(file, 'head', windows.head, meta, label);
-      if (!tail) tail = await this.fingerprintFromAudio(file, 'tail', windows.tail, meta, label);
+      if (!head) ({ print: head, failed: headFailed } = await this.fingerprintFromAudio(file, 'head', windows.head, meta, label));
+      if (!tail) ({ print: tail, failed: tailFailed } = await this.fingerprintFromAudio(file, 'tail', windows.tail, meta, label));
     }
     const next: IFingerprintCache = {
       fileId: file.id,
@@ -345,7 +441,7 @@ export class SegmentDetectService {
     } catch (err) {
       this.logger.warn(`Could not cache fingerprint for ${file.id}: ${err instanceof Error ? err.message : err}`);
     }
-    return { head, tail };
+    return { head, tail, headFailed, tailFailed };
   }
 
   /** The parts of each episode the analysis looks at: first 25% (30s–10min) and last 5 min. */
@@ -359,13 +455,85 @@ export class SegmentDetectService {
 
   private audioPaths(file: MediaFile) {
     const dir = segmentAudioDirGet();
+    const key = cacheKey(file);
     return {
       dir,
-      meta: path.join(dir, `${file.id}.json`),
-      head: path.join(dir, `${file.id}-head.opus`),
-      tail: path.join(dir, `${file.id}-tail.opus`),
-      dark: path.join(dir, `${file.id}-dark.json`),
+      meta: path.join(dir, `${key}.json`),
+      head: path.join(dir, `${key}-head.opus`),
+      tail: path.join(dir, `${key}-tail.opus`),
+      dark: path.join(dir, `${key}-dark.json`),
     };
+  }
+
+  /**
+   * One-time rename of caches named by file id (older builds) to content keys, using the size and
+   * mtime stored inside each one. Recovers caches of files whose library rows were re-created.
+   */
+  private cachesMigrate() {
+    if (this.cachesMigrated) return;
+    this.cachesMigrated = true;
+    let moved = 0;
+    const move = (from: string, to: string) => {
+      try {
+        if (!fs.existsSync(from)) return;
+        if (fs.existsSync(to)) fs.unlinkSync(from);
+        else fs.renameSync(from, to);
+        moved += 1;
+      } catch { /* leave it; it just won't be reused */ }
+    };
+    const keyOf = (jsonPath: string): string | null => {
+      try {
+        const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf8')) as { size?: number; mtime?: number };
+        return typeof raw.size === 'number' && typeof raw.mtime === 'number' ? cacheKey({ size: raw.size, mtime: raw.mtime }) : null;
+      } catch {
+        return null;
+      }
+    };
+    const listOf = (dir: string) => { try { return fs.readdirSync(dir); } catch { return []; } };
+    const prints = fingerprintsDirGet();
+    for (const name of listOf(prints)) {
+      const m = LEGACY_ID_NAME.exec(name);
+      if (!m || m[2]) continue;
+      const key = keyOf(path.join(prints, name));
+      if (key) move(path.join(prints, name), path.join(prints, `${key}.json`));
+    }
+    const audio = segmentAudioDirGet();
+    for (const name of listOf(audio)) {
+      const m = LEGACY_ID_NAME.exec(name);
+      if (!m) continue;
+      const key = keyOf(path.join(audio, name));
+      if (!key) continue;
+      if (m[2]) {
+        move(path.join(audio, name), path.join(audio, `${key}-dark.json`));
+        continue;
+      }
+      move(path.join(audio, `${m[1]}-head.opus`), path.join(audio, `${key}-head.opus`));
+      move(path.join(audio, `${m[1]}-tail.opus`), path.join(audio, `${key}-tail.opus`));
+      move(path.join(audio, name), path.join(audio, `${key}.json`));
+    }
+    if (moved) this.logger.log(`Renamed ${moved} segment cache file(s) to content keys`);
+  }
+
+  /** Deletes caches of content that has not been in the library for CACHE_ORPHAN_DAYS. */
+  private cachesPrune(live: Set<string>) {
+    const cutoff = Date.now() - CACHE_ORPHAN_DAYS * 864e5;
+    let removed = 0;
+    for (const dir of [fingerprintsDirGet(), segmentAudioDirGet()]) {
+      let names: string[] = [];
+      try { names = fs.readdirSync(dir); } catch { continue; }
+      for (const name of names) {
+        const key = /^(\d+-\d+)(?:-(?:head|tail|dark))?\.(?:json|opus)$/.exec(name)?.[1];
+        if (!key || live.has(key)) continue;
+        const full = path.join(dir, name);
+        try {
+          if (fs.statSync(full).mtimeMs < cutoff) {
+            fs.unlinkSync(full);
+            removed += 1;
+          }
+        } catch { /* in use or gone */ }
+      }
+    }
+    if (removed) this.logger.log(`Removed ${removed} segment cache file(s) for files no longer in the library`);
   }
 
   /**
@@ -443,7 +611,7 @@ export class SegmentDetectService {
     wanted: IAudioWindow,
     meta: ISegmentAudioMeta,
     label: string,
-  ): Promise<Uint32Array | null> {
+  ): Promise<{ print: Uint32Array | null; failed: boolean }> {
     const paths = this.audioPaths(file);
     try {
       if (!windowCovers(meta[part], wanted) || !fs.existsSync(paths[part])) {
@@ -454,10 +622,10 @@ export class SegmentDetectService {
       }
       const saved = meta[part] as IAudioWindow;
       const raw = await this.ffmpeg.chromaprintRaw(paths[part], wanted.start - saved.start, wanted.duration);
-      return raw ? fingerprintFromBuffer(raw) : null;
+      return { print: raw ? fingerprintFromBuffer(raw) : null, failed: false };
     } catch (err) {
       this.logger.warn(`${label}: ${part} audio failed: ${err instanceof Error ? err.message : err}`);
-      return null;
+      return { print: null, failed: true };
     }
   }
 

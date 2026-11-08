@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { getJson } from '../api';
 import { posterTone } from '../lib/format';
 import { ISearchGroup, ISearchItem, ISearchQuickResult, SearchKind } from '../types';
+import { artSized } from '../lib/art';
 
 type Tab = 'all' | 'movie' | 'tv' | 'music' | 'person';
 type GroupKey = 'movies' | 'shows' | 'episodes' | 'music' | 'people';
@@ -68,7 +69,7 @@ const Thumb = ({ item }: { item: ISearchItem }) => {
         style={style}
       >
         {item.imageUrl
-          ? <img src={item.imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+          ? <img src={artSized(item.imageUrl, 64)} alt="" loading="lazy" className="h-full w-full object-cover" />
           : (shape.round ? initials(item.title) : '')}
       </div>
     </div>
@@ -220,10 +221,10 @@ export const GlobalSearch = ({ compact, slashShortcut }: { compact?: boolean; sl
   return (
     <div
       ref={rootRef}
-      className={`mn-no-drag relative min-w-0 ${compact ? 'h-[30px] max-w-[200px] flex-[0_1_200px]' : 'h-9 max-w-[260px] flex-[0_1_260px]'}`}
+      className={`mn-no-drag relative min-w-0 ${compact ? 'h-9 min-w-10 max-w-[280px] flex-[0_1_280px]' : 'h-9 max-w-[260px] flex-[0_1_260px]'}`}
     >
       <div
-        className={`flex h-full items-center gap-2.5 rounded-lg border bg-surface-1 pl-3 pr-2.5 text-[13px] text-text-3 ${open ? 'border-accent' : 'border-line'}`}
+        className={`flex h-full items-center rounded-lg border bg-surface-1 text-[13px] text-text-3 ${compact ? 'gap-2 pl-3 pr-1.5' : 'gap-2.5 pl-3 pr-2.5'} ${open ? 'border-accent' : 'border-line'}`}
       >
         <span className="shrink-0">⌕</span>
         <input
@@ -253,7 +254,7 @@ export const GlobalSearch = ({ compact, slashShortcut }: { compact?: boolean; sl
       {open ? (
         <div
           className="mn-no-drag absolute right-0 z-30 flex flex-col overflow-hidden rounded-xl border border-line bg-surface-1 shadow-[0_24px_60px_#000000b3]"
-          style={{ top: compact ? 38 : 44, width: 'min(560px, calc(100vw - 32px))', maxHeight: 'min(620px, calc(100vh - 96px))' }}
+          style={{ top: 44, width: 'min(560px, calc(100vw - 32px))', maxHeight: 'min(620px, calc(100vh - 96px))' }}
         >
           {query ? (
             <div className="flex flex-wrap gap-1 px-2.5 pt-2.5">

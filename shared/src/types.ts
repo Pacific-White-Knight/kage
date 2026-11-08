@@ -136,6 +136,8 @@ export interface IMovieCard {
   id: string;
   title: string;
   year: number | null;
+  /** Detail page only: the TMDB title it's matched to (Fix match). */
+  tmdbId?: number | null;
   posterUrl: string | null;
   playback?: IPlayback;
   watched?: boolean;
@@ -163,6 +165,8 @@ export interface ISeriesCard {
   id: string;
   title: string;
   year: number | null;
+  /** Detail page only: the TMDB title it's matched to (Fix match). */
+  tmdbId?: number | null;
   posterUrl: string | null;
   overview?: string;
   backdropUrl?: string | null;
@@ -183,6 +187,7 @@ export interface ISeriesCard {
   status?: string | null;
   endYear?: number | null;
   runtime?: number | null;
+  createdAt?: string;
 }
 
 export interface ISeason {
@@ -286,6 +291,8 @@ export interface IMusicTrack {
   /** Present on GET /api/music/library-tracks (web Tracks table). */
   albumYear?: number | null;
   createdAt?: string;
+  /** Parent folder of the file, relative to the library root when it sits under one. */
+  folder?: string | null;
 }
 
 export interface IMusicArtist {

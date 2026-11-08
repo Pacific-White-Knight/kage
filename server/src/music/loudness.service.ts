@@ -37,13 +37,23 @@ export class LoudnessService implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     let done = 0;
     let measured = 0;
+    let offline = 0;
+    let after = '';
     try {
       for (;;) {
+        // Keyset by id: tracks skipped this run (file not reachable) stay NULL without being re-read.
         const rows: Array<{ id: string; path: string | null }> = await this.db.query(`
           SELECT t.id, (SELECT f.path FROM media_files f WHERE f.trackId = t.id LIMIT 1) AS path
-            FROM tracks t WHERE t.loudnessSource IS NULL LIMIT ?`, [BATCH]);
+            FROM tracks t WHERE t.loudnessSource IS NULL AND t.id > ? ORDER BY t.id LIMIT ?`, [after, BATCH]);
         if (!rows.length) break;
+        after = rows[rows.length - 1].id;
         await mapPool(rows, 2, async (row) => {
+          // Drive offline: leave it for the next run rather than recording "no loudness".
+          if (row.path && !fs.existsSync(row.path)) {
+            offline += 1;
+            return;
+          }
+          // A reachable file ffmpeg can't measure is recorded as '' (rechecked every 30 min, so no retry).
           const result = await this.analyse(row.path);
           if (result?.source === 'ebur128') measured += 1;
           await this.db.query('UPDATE tracks SET loudness = ?, truePeak = ?, loudnessSource = ? WHERE id = ?', [
@@ -53,6 +63,7 @@ export class LoudnessService implements OnModuleInit, OnModuleDestroy {
         });
       }
       if (done) this.logger.log(`loudness: ${done} tracks (${measured} measured with ffmpeg, the rest from ReplayGain tags)`);
+      if (offline) this.logger.warn(`loudness: ${offline} track file(s) not reachable, will retry`);
     } catch (err) {
       this.logger.warn(`loudness: ${err instanceof Error ? err.message : err}`);
     } finally {
@@ -62,7 +73,7 @@ export class LoudnessService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async analyse(filePath: string | null): Promise<{ loudness: number; truePeak: number; source: 'tags' | 'ebur128' } | null> {
-    if (!filePath || !fs.existsSync(filePath)) return null;
+    if (!filePath) return null;
     try {
       const meta = await parseFile(filePath, { duration: false, skipCovers: true });
       const gain = meta.common.replaygain_track_gain?.dB;

@@ -26,7 +26,7 @@ const LANG_OPTS: Array<[LangFilter, string]> = [
   ['none', 'No text'],
 ];
 
-const fieldClass = 'h-11 rounded-lg border border-line bg-bg px-3.5 text-[15px] text-text-1 outline-none placeholder:text-text-3 focus:border-accent';
+const fieldClass = 'h-11 rounded-lg border border-line bg-bg px-3.5 text-[15px] text-text-1 outline-none placeholder:text-text-3';
 const labelClass = 'flex flex-col gap-2 text-[13px] font-medium text-text-2';
 
 const langMeta = (hit: IArtHit) => {
@@ -273,7 +273,7 @@ export const EditMetadataModal = ({
               {!isAlbum ? (
                 <label className={`${labelClass} col-span-full`}>
                   Overview
-                  <textarea className="resize-y rounded-lg border border-line bg-bg px-3.5 py-3 text-[15px] leading-relaxed text-text-1 outline-none focus:border-accent" rows={6} value={overview} onChange={(e) => setOverview(e.target.value)} />
+                  <textarea className="resize-y rounded-lg border border-line bg-bg px-3.5 py-3 text-[15px] leading-relaxed text-text-1 outline-none" rows={6} value={overview} onChange={(e) => setOverview(e.target.value)} />
                 </label>
               ) : null}
             </div>

@@ -1,5 +1,6 @@
 import { postPlayGlow, posterTone } from '../lib/format';
 import { PosterCard } from './PosterCard';
+import { artSized } from '../lib/art';
 
 export interface IPostPlayRow {
   id: string;
@@ -101,7 +102,7 @@ export const PostPlayScreen = ({
             style={{ background: imageUrl ? '#141417' : posterTone(title, 0.06, 0.44) }}
             onClick={onPlay}
           >
-            {imageUrl ? <img src={imageUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
+            {imageUrl ? <img src={artSized(imageUrl, 360)} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
             <div className="relative flex h-[88px] w-[88px] items-center justify-center rounded-full bg-[#0B0B0D99] backdrop-blur-sm">
               {counting ? (
                 <svg width="88" height="88" viewBox="0 0 88 88" className="absolute inset-0 -rotate-90">
@@ -188,7 +189,7 @@ export const PostPlayScreen = ({
                       className={`relative aspect-video w-full overflow-hidden rounded-lg transition-[box-shadow] group-hover:shadow-[0_0_0_1px_#E8BC5A66] ${row.imageUrl ? '' : 'art-edge'}`}
                       style={{ background: row.imageUrl ? '#141417' : posterTone(row.title) }}
                     >
-                      {row.imageUrl ? <img src={row.imageUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
+                      {row.imageUrl ? <img src={artSized(row.imageUrl, 240)} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
                     </div>
                     <div className="w-full min-w-0 overflow-hidden">
                       <div className="truncate text-sm font-medium">{row.title}</div>

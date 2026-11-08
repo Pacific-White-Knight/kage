@@ -12,6 +12,7 @@ import { posterTone, timeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IQueueItem, useMusic } from '../store/music';
 import { IAlbumCard, IMusicPlaylist } from '../types';
+import { artSized } from '../lib/art';
 
 const kindLabel = (kind?: IAlbumCard['albumKind']) => {
   if (kind === 'single') return 'SINGLE';
@@ -90,7 +91,7 @@ export const AlbumDetailPage = () => {
               className={`relative aspect-square w-[280px] max-w-full shrink-0 overflow-hidden rounded-[10px] shadow-[0_30px_70px_#000000b3] ${album.coverUrl ? '' : 'art-edge'}`}
               style={{ background: album.coverUrl ? '#141417' : posterTone(album.title) }}
             >
-              {album.coverUrl ? <img src={album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : (
+              {album.coverUrl ? <img src={artSized(album.coverUrl, 320)} alt="" className="art-edge h-full w-full object-cover" /> : (
                 <span className="absolute inset-x-0 bottom-0 p-5 font-display text-[26px] font-bold leading-[1.05] text-white/80 [text-wrap:balance]">{album.title}</span>
               )}
             </div>

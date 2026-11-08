@@ -37,7 +37,7 @@ export const UserMenu = () => {
         title={name}
         aria-label="Account menu"
         aria-expanded={open}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${open ? '' : 'hover:shadow-[0_0_0_2px_#0B0B0D,0_0_0_4px_#F2F0EB66]'}`}
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold ${open ? '' : 'hover:shadow-[0_0_0_2px_#0B0B0D,0_0_0_4px_#F2F0EB66]'}`}
         style={{
           background: color,
           color: avatarOn(color),

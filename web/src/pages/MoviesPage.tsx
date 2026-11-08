@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getJson, postJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
 import { MatchModal } from '../components/MatchModal';
-import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { PosterCard } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { progressRatio, runtimeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
+import { isSign, numberList, oneOf, stringList, useViewState } from '../store/views';
 import { IFacetCount, IMediaFile, IMovieBrowseFacets, IMovieBrowsePage, IMovieCard, MovieBrowseStatus } from '../types';
 
 type Status = MovieBrowseStatus;
 type SortKey = 'added' | 'title' | 'year' | 'score' | 'runtime';
 
-const PAGE_SIZE = 48;
-const SEARCH_DEBOUNCE_MS = 250;
+// The whole (filtered) library in one request: ~1-2k movies is quick to send and draw, and the grid
+// never jumps or shows gaps while scrolling. Filters / sort re-ask the server.
+const ALL_MOVIES = 20_000;
 
 const STATUS: Array<[Status, string]> = [
   ['all', 'All'],
@@ -37,7 +39,6 @@ const inProgress = (movie: IMovieCard) => {
 };
 
 interface IBrowseFilters {
-  q: string;
   status: Status;
   genres: string[];
   decades: number[];
@@ -51,11 +52,10 @@ interface IBrowseFilters {
 const browseUrl = (filters: IBrowseFilters, offset: number, withFacets: boolean) => {
   const params = new URLSearchParams({
     offset: String(offset),
-    limit: String(PAGE_SIZE),
+    limit: String(ALL_MOVIES),
     sort: filters.sort,
     dir: filters.dir === 1 ? 'asc' : 'desc',
   });
-  if (filters.q) params.set('q', filters.q);
   if (filters.status !== 'all') params.set('status', filters.status);
   if (filters.genres.length) params.set('genres', filters.genres.join(','));
   if (filters.decades.length) params.set('decades', filters.decades.join(','));
@@ -74,16 +74,15 @@ export const MoviesPage = () => {
   const [facets, setFacets] = useState<IMovieBrowseFacets | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [q, setQ] = useState('');
-  const [qApplied, setQApplied] = useState('');
-  const [status, setStatus] = useState<Status>('all');
-  const [genres, setGenres] = useState<string[]>([]);
-  const [decades, setDecades] = useState<number[]>([]);
-  const [ratings, setRatings] = useState<string[]>([]);
-  const [res, setRes] = useState<string[]>([]);
-  const [letters, setLetters] = useState<string[]>([]);
-  const [sort, setSort] = useState<SortKey>('added');
-  const [dir, setDir] = useState(-1);
+  // Sort and filters are remembered per user (store/views): kept across refreshes and visits.
+  const [status, setStatus] = useViewState<Status>('movies.status', 'all', oneOf(STATUS.map(([key]) => key)));
+  const [genres, setGenres] = useViewState<string[]>('movies.genres', [], stringList);
+  const [decades, setDecades] = useViewState<number[]>('movies.decades', [], numberList);
+  const [ratings, setRatings] = useViewState<string[]>('movies.ratings', [], stringList);
+  const [res, setRes] = useViewState<string[]>('movies.quality', [], stringList);
+  const [letters, setLetters] = useViewState<string[]>('movies.letters', [], stringList);
+  const [sort, setSort] = useViewState<SortKey>('movies.sort', 'added', oneOf(SORTS.map(([key]) => key)));
+  const [dir, setDir] = useViewState<number>('movies.dir', -1, isSign);
   const [sortOpen, setSortOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [cardMenu, setCardMenu] = useState<string | null>(null);
@@ -91,21 +90,14 @@ export const MoviesPage = () => {
   const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(0);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
   // Bumped on every filter change so responses for an older query are dropped.
   const generation = useRef(0);
   const loadingRef = useRef(false);
 
-  const filters: IBrowseFilters = { q: qApplied, status, genres, decades, ratings, res, letters, sort, dir };
+  const filters: IBrowseFilters = { status, genres, decades, ratings, res, letters, sort, dir };
   const filtersKey = JSON.stringify(filters);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQApplied(q.trim()), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [q]);
 
   // First page (with facet counts) whenever any filter or the sort changes.
   useEffect(() => {
@@ -127,47 +119,6 @@ export const MoviesPage = () => {
       setRefreshing(false);
     });
   }, [filtersKey]);
-
-  const loadMore = useCallback(() => {
-    if (loadingRef.current || items.length >= total) return;
-    const gen = generation.current;
-    loadingRef.current = true;
-    setLoading(true);
-    void getJson<IMovieBrowsePage>(browseUrl(filtersRef.current, items.length, false)).then((page) => {
-      if (gen !== generation.current) return;
-      setItems((prev) => {
-        const seen = new Set(prev.map((movie) => movie.id));
-        return [...prev, ...page.items.filter((movie) => !seen.has(movie.id))];
-      });
-      setTotal(page.total);
-    }).finally(() => {
-      if (gen !== generation.current) return;
-      loadingRef.current = false;
-      setLoading(false);
-    });
-  }, [items.length, total]);
-
-  // Fetch the next page while the end of the grid is still well below the viewport.
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) loadMore();
-    }, { rootMargin: '1200px 0px' });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [loadMore, facets]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === '/' && document.activeElement !== searchRef.current) {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   const closeMenus = useCallback(() => {
     setSortOpen(false);
@@ -299,7 +250,7 @@ export const MoviesPage = () => {
     facet('letters', 'Letter', letters.length, menuItems(facets.letters || [], letters, (value) => value === '#' ? '# (0–9)' : value), 'right'),
   ] : [];
 
-  const hasFilters = status !== 'all' || genres.length > 0 || decades.length > 0 || ratings.length > 0 || res.length > 0 || letters.length > 0 || !!q;
+  const hasFilters = status !== 'all' || genres.length > 0 || decades.length > 0 || ratings.length > 0 || res.length > 0 || letters.length > 0;
 
   const clearAll = () => {
     setStatus('all');
@@ -308,7 +259,6 @@ export const MoviesPage = () => {
     setRatings([]);
     setRes([]);
     setLetters([]);
-    setQ('');
   };
 
   const pickFacet = (key: string, value: string) => {
@@ -330,136 +280,65 @@ export const MoviesPage = () => {
 
   if (!facets) {
     return (
-      <PageShell>
-        <LibrarySkeleton title="Movies" />
+      <PageShell flush>
+        <LibrarySkeleton />
       </PageShell>
     );
   }
 
   return (
-    <PageShell>
-      <div className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4">
-        <div className="mr-auto flex items-baseline gap-3.5">
-          <h1 className="font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Movies</h1>
-          <span className="font-mono text-[13px] text-text-3">{`${libraryTotal} movies`}</span>
-        </div>
-        <div className="flex h-10 min-w-[180px] max-w-[300px] flex-[0_1_300px] items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3 focus-within:border-accent">
-          <span className="text-sm text-text-3">⌕</span>
-          <input
-            ref={searchRef}
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-            placeholder="Filter movies"
-            className="min-w-0 flex-1 bg-transparent text-sm text-text-1 outline-none"
+    <PageShell flush>
+      <LibraryToolbar>
+        <LibrarySegment
+          options={statusOpts.map((opt) => ({
+            key: opt.key,
+            label: opt.label,
+            on: opt.on,
+            onPick: () => setStatus(opt.key),
+          }))}
+        />
+        {filterMenus.map((menu) => (
+          <FilterMenu
+            key={menu.key}
+            label={menu.label}
+            count={menu.count}
+            open={menu.open}
+            active={menu.active}
+            align={menu.align}
+            items={menu.items}
+            onToggle={() => { setOpenMenu(menu.open ? null : menu.key); setSortOpen(false); setCardMenu(null); }}
+            onClose={closeMenus}
+            onPick={(value) => pickFacet(menu.key, value)}
+            onClear={() => clearFacet(menu.key)}
           />
-          {q ? (
-            <button type="button" className="text-sm text-text-3" onClick={() => setQ('')}>×</button>
-          ) : (
-            <span className="rounded border border-line px-1.5 py-px font-mono text-[11px] text-text-3">/</span>
-          )}
-        </div>
-        <Menu open={sortOpen} onClose={closeMenus}>
-          <button
-            type="button"
-            className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-3.5 text-sm hover:bg-surface-1"
-            onClick={() => { setSortOpen((open) => !open); setOpenMenu(null); setCardMenu(null); }}
-          >
-            <span className="text-text-3">Sort</span>
-            <span>{sortLabel}</span>
-            <span className="text-text-3">▾</span>
-          </button>
-          {sortOpen ? (
-            <div className="absolute right-0 top-[46px] z-[5] w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-              {SORTS.map(([key, label, def]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3"
-                  style={{ color: key === sort ? '#F2F0EB' : '#A8A6A0' }}
-                  onClick={() => {
-                    if (sort === key) setDir((value) => -value);
-                    else {
-                      setSort(key);
-                      setDir(def);
-                    }
-                    setSortOpen(false);
-                  }}
-                >
-                  <span className="flex-1 text-left">{label}</span>
-                  <span className="font-mono text-xs text-accent">{key === sort ? (dir === def ? '✓' : '↕') : ''}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </Menu>
-      </div>
-
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-surface-2 pb-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="mr-2 flex gap-0.5 rounded-lg border border-line bg-surface-1 p-[3px]">
-            {statusOpts.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                className="flex h-[30px] items-center whitespace-nowrap rounded-md px-3 text-[13px] font-medium"
-                style={{ background: opt.on ? '#E8BC5A' : 'transparent', color: opt.on ? '#1A1200' : '#A8A6A0' }}
-                onClick={() => setStatus(opt.key)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          {filterMenus.map((menu) => (
-            <Menu key={menu.key} open={menu.open} onClose={closeMenus}>
-              <button
-                type="button"
-                className="flex h-[38px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium"
-                style={{ background: menu.bg, color: menu.color, borderColor: menu.border }}
-                onClick={() => { setOpenMenu(menu.open ? null : menu.key); setSortOpen(false); setCardMenu(null); }}
-              >
-                {menu.label}
-                <span className={`inline-block min-w-[2.75em] text-left tabular-nums ${menu.active ? '' : 'invisible'}`}> · {menu.count}</span>
-                <span className="text-[10px] opacity-70">▾</span>
-              </button>
-              {menu.open ? (
-                <div className={`absolute ${menu.align === 'right' ? 'right-0' : 'left-0'} top-11 z-[7] w-[230px] max-h-[380px] overflow-y-auto rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]`}>
-                  {menu.items.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      className="flex h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3"
-                      style={{ color: item.color }}
-                      onClick={() => pickFacet(menu.key, item.value)}
-                    >
-                      <span
-                        className="flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border text-[10px] leading-none text-accent-on"
-                        style={{ borderColor: item.ring, background: item.box }}
-                      >
-                        {item.on ? '✓' : ''}
-                      </span>
-                      <span className="flex-1 whitespace-nowrap text-left">{item.label}</span>
-                      <span className="font-mono text-[11px] text-text-3">{item.n}</span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={`mt-1.5 w-full border-t border-line px-2.5 pb-1 pt-2.5 text-left text-[13px] text-accent ${menu.active ? '' : 'invisible pointer-events-none'}`}
-                    onClick={() => clearFacet(menu.key)}
-                  >
-                    Clear {menu.label.toLowerCase()}
-                  </button>
-                </div>
-              ) : null}
-            </Menu>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center justify-end gap-3">
-          <span className="text-sm text-text-2">{hasFilters ? `${total} of ${libraryTotal}` : `All ${libraryTotal}`}</span>
+        ))}
+        <div className="ml-auto flex min-h-8 flex-wrap items-center justify-end gap-2">
+          <span className="mr-1 whitespace-nowrap text-sm text-text-2">{hasFilters ? `${total} of ${libraryTotal}` : `All ${libraryTotal}`}</span>
           {hasFilters ? (
-            <button type="button" className="text-[13px] text-accent" onClick={clearAll}>Clear all</button>
+            <button type="button" className="whitespace-nowrap text-[13px] text-accent" onClick={clearAll}>Clear all</button>
           ) : null}
+          <LibrarySort
+            open={sortOpen}
+            label={sortLabel}
+            onClose={closeMenus}
+            onToggle={() => { setSortOpen((open) => !open); setOpenMenu(null); setCardMenu(null); }}
+            options={SORTS.map(([key, label, def]) => ({
+              key,
+              label,
+              color: key === sort ? '#F2F0EB' : '#A8A6A0',
+              mark: key === sort ? (dir === def ? '✓' : '↕') : '',
+              onPick: () => {
+                if (sort === key) setDir((value) => -value);
+                else {
+                  setSort(key);
+                  setDir(def);
+                }
+                setSortOpen(false);
+              },
+            }))}
+          />
         </div>
-      </div>
+      </LibraryToolbar>
 
       {items.length ? (
         <>
@@ -511,9 +390,6 @@ export const MoviesPage = () => {
                 />
               );
             })}
-          </div>
-          <div ref={sentinelRef} className="flex h-16 items-center justify-center font-mono text-xs text-text-3">
-            {loading && items.length < total ? 'Loading more…' : ''}
           </div>
         </>
       ) : loading ? null : (

@@ -1,6 +1,7 @@
 import { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { posterTone } from '../lib/format';
+import { ArtImage } from './ArtImage';
 import { AlbumKind } from '../types';
 import { EqBars } from './EqBars';
 
@@ -48,7 +49,7 @@ export const AlbumCard = ({
         className={`relative aspect-square overflow-hidden rounded-lg transition-[box-shadow] group-hover:shadow-[0_0_0_2px_#E8BC5A] ${imageUrl ? '' : 'art-edge'}`}
         style={{ background: imageUrl ? '#141417' : posterTone(title) }}
       >
-        {imageUrl ? <img src={imageUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
+        {imageUrl ? <ArtImage src={imageUrl} className="art-edge" /> : null}
         {!imageUrl ? (
           <span className="absolute inset-x-0 bottom-0 p-3.5 pr-12 font-display text-lg font-bold leading-[1.05] text-white/80 [text-wrap:balance]">
             {title}

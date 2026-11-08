@@ -1,10 +1,18 @@
 import { ReactNode } from 'react';
 import { useMusic } from '../store/music';
 
-export const PageShell = ({ children, className = '' }: { children: ReactNode; className?: string }) => {
+export const PageShell = ({
+  children,
+  className = '',
+  flush = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  flush?: boolean;
+}) => {
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   return (
-    <main className={`px-10 pt-10 ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
+    <main className={`px-10 ${flush ? 'pt-0' : 'pt-10'} ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
   );
 };
 

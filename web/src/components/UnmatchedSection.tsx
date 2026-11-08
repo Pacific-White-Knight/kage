@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { getJson, postJson } from '../api';
 import { posterTone } from '../lib/format';
 import { IMediaFile, IScanProgress } from '../types';
+import { artSized } from '../lib/art';
 
 type MatchKind = 'movie' | 'tv' | 'music';
 type Filter = 'all' | MatchKind;
@@ -340,7 +341,7 @@ export const UnmatchedSection = ({
             );
           })}
         </div>
-        <div className="ml-auto flex h-[38px] min-w-[160px] flex-[0_1_280px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 focus-within:border-accent">
+        <div className="ml-auto flex h-[38px] min-w-[160px] flex-[0_1_280px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-3">
           <span className="text-[13px] text-text-3">⌕</span>
           <input
             className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
@@ -480,7 +481,7 @@ export const UnmatchedSection = ({
                             className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3.5 rounded-lg border border-surface-2 bg-bg p-2 hover:border-line"
                           >
                             {src ? (
-                              <img src={src} alt="" className="art-edge h-[60px] w-10 rounded object-cover" />
+                              <img src={artSized(src, 48)} alt="" loading="lazy" className="art-edge h-[60px] w-10 rounded object-cover" />
                             ) : (
                               <div className="art-edge h-[60px] w-10 rounded" style={{ background: posterTone(hit.title) }} />
                             )}

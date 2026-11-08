@@ -7,6 +7,19 @@ html, body, #root {
   background: #0B0B0D;
 }
 
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+*:focus,
+*:focus-visible {
+  outline: none !important;
+}
+
+::-moz-focus-inner {
+  border: 0;
+}
+
 html.mn-desktop .mn-drag {
   -webkit-app-region: drag;
 }
@@ -20,11 +33,11 @@ html.mn-desktop .mn-no-drag {
 }
 
 html.mn-desktop .mn-player-top {
-  padding-right: 118px;
+  padding-right: 156px;
 }
 
 html.mn-desktop .mn-titlebar-space {
-  height: 3rem;
+  height: 4rem;
   flex-shrink: 0;
   -webkit-app-region: drag;
 }
@@ -139,9 +152,60 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+* {
+  scrollbar-width: none;
+}
+
 ::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* App scroll area (under the header): the design's scrollbar. scrollbar-width must be auto here,
+   or Chromium ignores the ::-webkit-scrollbar styles (the rule above hides scrollbars elsewhere). */
+[data-app-scroll] {
+  scrollbar-width: auto;
+}
+
+[data-app-scroll]::-webkit-scrollbar {
+  width: 14px;
+  height: 0;
+}
+
+[data-app-scroll]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-app-scroll]::-webkit-scrollbar-thumb {
+  background: #26262D;
+  border-radius: 7px;
+  border: 4px solid #0B0B0D;
+  min-height: 48px;
+}
+
+[data-app-scroll]::-webkit-scrollbar-thumb:hover {
+  background: #4A4943;
+}
+
+[data-app-scroll]::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+}
+
+/* Detail pages: still scrollable, no visible bar. */
+[data-app-scroll].app-scroll-bare {
+  scrollbar-width: none;
+}
+
+[data-app-scroll].app-scroll-bare::-webkit-scrollbar {
+  width: 0;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  [data-app-scroll]:not(.app-scroll-bare) {
+    scrollbar-color: #26262D transparent;
+    scrollbar-width: thin;
+  }
 }
 
 input, select, button, textarea {

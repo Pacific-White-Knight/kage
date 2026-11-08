@@ -50,24 +50,14 @@ export const PosterGridSkeleton = ({
   </div>
 );
 
-export const LibrarySkeleton = ({ title }: { title: string }) => (
+export const LibrarySkeleton = () => (
   <div aria-busy="true" aria-label="Loading">
-    <div className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4">
-      <div className="mr-auto flex items-baseline gap-3.5">
-        <h1 className="font-display text-[44px] font-bold leading-none tracking-[-0.025em]">{title}</h1>
-        <Bone className="h-[13px] w-16" />
-      </div>
-      <div className="h-10 w-[300px] max-w-full rounded-lg border border-surface-2" />
-      <div className="h-10 w-[150px] rounded-lg border border-surface-2" />
-    </div>
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-surface-2 pb-5">
-      <div className="flex flex-wrap gap-2">
-        <Bone className="mr-2 h-[38px] w-[290px] rounded-lg" />
-        {FILTER_WIDTHS.map((width) => (
-          <Bone key={width} className="h-[38px] rounded-lg" style={{ width }} />
-        ))}
-      </div>
-      <Bone className="h-3.5 w-16" />
+    <div className="-mx-10 -mt-px mb-6 flex flex-wrap items-center gap-2 border-b border-surface-2 px-10 py-4">
+      <Bone className="mr-2 h-[38px] w-[290px] rounded-lg" />
+      {FILTER_WIDTHS.map((width) => (
+        <Bone key={width} className="h-[38px] rounded-lg" style={{ width }} />
+      ))}
+      <Bone className="ml-auto h-10 w-[160px] rounded-lg" />
     </div>
     <PosterGridSkeleton count={48} />
   </div>
@@ -131,7 +121,7 @@ export const HomeSkeleton = () => (
 export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' }) => (
   <div aria-busy="true" aria-label="Loading">
     <section className="title-hero relative overflow-hidden" style={{ background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
-      <div className="relative flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
+      <div className="relative flex flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <Bone className="relative flex w-full items-center justify-center rounded-[10px]" style={{ aspectRatio: '2 / 3' }}>
             <img src="/assets/medianinja-mark.png" alt="" className="h-auto w-[72px] opacity-[0.08] grayscale" />
@@ -166,9 +156,28 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
             <Bone quiet className="mt-1.5 h-3.5 w-10" />
           </div>
         </div>
+        <aside className="ml-auto hidden min-w-[380px] max-w-[474px] flex-1 basis-[420px] flex-col gap-3.5 min-[1400px]:flex">
+          <Bone className="h-3 w-20" />
+          <div
+            className="grid"
+            style={{
+              gridAutoFlow: 'column',
+              gridTemplateRows: 'repeat(2, auto)',
+              gridAutoColumns: 'min(calc((100% - 42px) / 4), 108px)',
+              gap: '18px 14px',
+            }}
+          >
+            {range(8).map((index) => (
+              <div key={index} className="flex min-w-0 flex-col gap-2">
+                <Bone className="aspect-[2/3] w-full rounded-lg" />
+                <Bone className="h-3 w-[72%]" />
+              </div>
+            ))}
+          </div>
+        </aside>
       </div>
     </section>
-    <main className="flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+    <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
       {kind === 'tv' ? (
         <section>
           <div className="mb-5 flex gap-1 border-b border-surface-2">
@@ -198,19 +207,21 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
           </div>
         </section>
       ) : null}
-      <Carousel title="Cast" gapClass="gap-6" headerClass="mb-5">
-        {range(8).map((index) => (
-          <div key={index} className="w-[136px] shrink-0 text-center">
-            <Bone className="mx-auto mb-3 h-[136px] w-[136px] rounded-full" />
-            <div className="min-h-10">
-              <Bone className="mx-auto h-3.5 w-[72%]" />
+      <div className="min-[1400px]:hidden">
+        <Carousel title="Cast" gapClass="gap-6" headerClass="mb-5">
+          {range(8).map((index) => (
+            <div key={index} className="w-[136px] shrink-0 text-center">
+              <Bone className="mx-auto mb-3 h-[136px] w-[136px] rounded-full" />
+              <div className="min-h-10">
+                <Bone className="mx-auto h-3.5 w-[72%]" />
+              </div>
+              <div className="mt-0.5 min-h-8">
+                <Bone quiet className="mx-auto h-2.5 w-[48%]" />
+              </div>
             </div>
-            <div className="mt-0.5 min-h-8">
-              <Bone quiet className="mx-auto h-2.5 w-[48%]" />
-            </div>
-          </div>
-        ))}
-      </Carousel>
+          ))}
+        </Carousel>
+      </div>
       <Row title="More like this">
         {range(7).map((index) => (
           <div key={index} className="w-[180px] shrink-0">

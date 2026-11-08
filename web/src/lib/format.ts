@@ -1,7 +1,12 @@
 import { IMediaFile, IPlayVersion } from '../types';
 
-/** Strip leading English articles so "The Dark Knight" sorts / filters as D. */
-export const titleSortKey = (title: string) => title.replace(/^(the|a|an)\s+/i, '');
+/**
+ * Sort title: leading punctuation and a leading English article are ignored, so "The Sopranos"
+ * sorts (and files under the letter) S, "The Beatles" B, "'Allo 'Allo!" A.
+ */
+export const titleSortKey = (title: string) => title
+  .replace(/^[^a-z0-9À-ɏ]+/i, '')
+  .replace(/^(the|a|an)\s+/i, '');
 
 export const titleLetter = (title: string) => {
   const c = (titleSortKey(title)[0] || '').toUpperCase();

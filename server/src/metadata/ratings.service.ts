@@ -7,6 +7,9 @@ export interface ITitleScore {
   tip: string;
 }
 
+/** A rating site couldn't be reached (network, timeout, 429/5xx): nothing should be stored. */
+export class RatingsUnavailableError extends Error {}
+
 const chip = (src: string, value: string, tip: string): ITitleScore => ({ src, value, tip });
 
 const tmdbChip = (score?: number | null) => {
@@ -74,12 +77,14 @@ export class RatingsService {
     return scores;
   }
 
-  mergeInto(json: string | null | undefined, scores: ITitleScore[]) {
+  /** Stores the scores in the provider JSON; `checkedAt` (epoch ms) records when they were looked up. */
+  mergeInto(json: string | null | undefined, scores: ITitleScore[], checkedAt?: number) {
     let raw: Record<string, unknown> = {};
     if (json) {
       try { raw = JSON.parse(json) as Record<string, unknown>; } catch { raw = {}; }
     }
     raw.mnScores = scores;
+    if (checkedAt) raw.mnScoresCheckedAt = checkedAt;
     return JSON.stringify(raw);
   }
 
@@ -149,11 +154,14 @@ export class RatingsService {
     const timer = setTimeout(() => ctrl.abort(), 4000);
     try {
       const res = await fetch(url, { signal: ctrl.signal });
-      if (!res.ok) return null;
+      if (res.status === 429 || res.status >= 500) throw new RatingsUnavailableError(`HTTP ${res.status}`);
+      if (!res.ok) return null; // 404 etc.: the site has nothing for this title
       return await res.json() as any;
     } catch (err) {
       this.logger.debug(`Ratings fetch failed: ${err instanceof Error ? err.message : err}`);
-      return null;
+      if (err instanceof RatingsUnavailableError) throw err;
+      if (err instanceof SyntaxError) return null; // not JSON: treat as no data
+      throw new RatingsUnavailableError(err instanceof Error ? err.message : String(err));
     } finally {
       clearTimeout(timer);
     }

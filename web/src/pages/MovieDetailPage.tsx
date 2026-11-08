@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { getJson, postJson, putJson } from '../api';
+import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
-import { MatchModal } from '../components/MatchModal';
+import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
@@ -11,7 +11,7 @@ import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
-import { IMediaFile, IMovieCard } from '../types';
+import { IMovieCard } from '../types';
 
 export const MovieDetailPage = () => {
   const { id } = useParams();
@@ -20,7 +20,9 @@ export const MovieDetailPage = () => {
   const [movie, setMovie] = useState<IMovieCard | null>(null);
   const [similar, setSimilar] = useState<IMovieCard[]>([]);
   const [fileId, setFileId] = useState('');
-  const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
+  const [fixOpen, setFixOpen] = useState(false);
+  const [unmatchOpen, setUnmatchOpen] = useState(false);
+  const [toast, setToast] = useMatchToast();
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
@@ -54,7 +56,8 @@ export const MovieDetailPage = () => {
   useEffect(() => {
     setMoreOpen(false);
     setVersionOpen(false);
-    setMatchFile(null);
+    setFixOpen(false);
+    setUnmatchOpen(false);
     setEditing(false);
   }, [id]);
 
@@ -98,6 +101,7 @@ export const MovieDetailPage = () => {
         onToggleWatched={() => { void putJson('/api/watched', { itemKind: 'movie', itemId: movie.id, watched: !movie.watched }).then(load); }}
         progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
         synopsis={movie.overview}
+        cast={movie.cast}
         more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
@@ -127,10 +131,11 @@ export const MovieDetailPage = () => {
                 {admin ? (
                   <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
                 ) : null}
-                {admin && file ? (
+                {admin ? (
                   <>
-                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setMatchFile(file); }}>Match</button>
-                    <button type="button" className="flex h-9 w-full items-center rounded-md px-2.5 text-sm hover:bg-surface-3" onClick={() => { void postJson(`/api/files/${file.id}/unmatch`).then(() => navigate('/settings#unmatched')); }}>Unmatch</button>
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
+                    <div className="mx-1 my-1.5 h-px bg-line" />
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
                   </>
                 ) : null}
               </div>
@@ -139,7 +144,7 @@ export const MovieDetailPage = () => {
         ) : null}
       />
 
-      <main className="flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+      <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
 
         {similar.length ? (
@@ -171,14 +176,37 @@ export const MovieDetailPage = () => {
           onDone={load}
         />
       ) : null}
-      {matchFile ? (
-        <MatchModal
-          file={matchFile}
-          type="movie"
-          onClose={() => setMatchFile(null)}
-          onDone={() => { setMatchFile(null); load(); }}
+      {fixOpen ? (
+        <FixMatchModal
+          kind="movie"
+          id={movie.id}
+          title={movie.title}
+          year={movie.year}
+          tmdbId={movie.tmdbId}
+          filePath={file ? `${file.folder}\\${file.basename}` : ''}
+          onClose={() => setFixOpen(false)}
+          onDone={(result) => {
+            setFixOpen(false);
+            if (result.kind === 'movie' && result.id === movie.id) {
+              setToast(rematchToast(result));
+              load();
+            } else {
+              navigate(rematchPath(result), { state: { toast: rematchToast(result) } });
+            }
+          }}
         />
       ) : null}
+      {unmatchOpen ? (
+        <UnmatchDialog
+          kind="movie"
+          id={movie.id}
+          title={movie.title}
+          fileCount={movie.files?.length || 0}
+          onClose={() => setUnmatchOpen(false)}
+          onDone={() => navigate('/settings#unmatched')}
+        />
+      ) : null}
+      <MatchToast text={toast} />
     </div>
   );
 };

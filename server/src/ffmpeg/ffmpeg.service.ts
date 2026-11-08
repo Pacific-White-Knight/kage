@@ -6,6 +6,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { appConfigResolved } from '../config/app-config';
 import { HdrKind } from '../common/enums';
+import { driveRead } from '../common/drive-limit';
 import { Limit } from '../common/limit';
 
 const execFileAsync = promisify(execFile);
@@ -49,7 +50,9 @@ const analysisConcurrencyGet = () => {
   const cpus = typeof os.availableParallelism === 'function'
     ? os.availableParallelism()
     : (os.cpus()?.length || 8);
-  return Math.min(8, Math.max(4, cpus - 2));
+  // Most analysis work is on our own SSD caches (fingerprints of cached audio); reads of the
+  // library drives are limited separately, per drive (common/drive-limit). So use the CPU.
+  return Math.min(24, Math.max(4, cpus - 4));
 };
 
 @Injectable()
@@ -284,14 +287,15 @@ export class FfmpegService {
     return HdrKind.NONE;
   }
 
+  /** Background jobs only (shares the per-drive read limit); playback uses probe(). */
   async chapters(filePath: string): Promise<IChapter[]> {
     await this.resolve();
-    const { stdout } = await this.execTool('ffprobe', [
+    const { stdout } = await driveRead(filePath, () => this.execTool('ffprobe', [
       '-v', 'quiet',
       '-print_format', 'json',
       '-show_chapters',
       filePath,
-    ], 4 * 1024 * 1024);
+    ], 4 * 1024 * 1024));
     const raw = JSON.parse(stdout || '{}') as {
       chapters?: Array<{ start_time?: string; end_time?: string; tags?: { title?: string } }>;
     };
@@ -336,7 +340,7 @@ export class FfmpegService {
     await this.resolve();
     const tmp = `${dest}.tmp`;
     try {
-      await this.spawnStderr('ffmpeg', [
+      await driveRead(filePath, () => this.spawnStderr('ffmpeg', [
         '-hide_banner', '-nostats', '-loglevel', 'error',
         '-threads', '1',
         '-ss', String(Math.max(0, startSeconds)),
@@ -347,7 +351,7 @@ export class FfmpegService {
         '-ac', '1', '-ar', '16000',
         '-c:a', 'libopus', '-b:a', '32k', '-application', 'audio',
         '-f', 'ogg', '-y', tmp,
-      ], this.jobName('audio', filePath, `${durationSeconds.toFixed(0)}s`), [0]);
+      ], this.jobName('audio', filePath, `${durationSeconds.toFixed(0)}s`), [0]));
       if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 1024) throw new Error('audio extract produced no output');
       fs.renameSync(tmp, dest);
     } catch (err) {
@@ -398,7 +402,7 @@ export class FfmpegService {
     if (!caps.blackframe) return [];
     const ss = Math.max(0, startSeconds);
     const duration = Math.max(1, durationSeconds);
-    const stderr = await this.spawnStderr('ffmpeg', [
+    const stderr = await driveRead(filePath, () => this.spawnStderr('ffmpeg', [
       '-hide_banner', '-nostats',
       '-threads', '1',
       // Video decode dominates this job; GPU decode is ~2–3.5x faster and frees the CPU.
@@ -411,7 +415,7 @@ export class FfmpegService {
       '-vf', `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`,
       '-f', 'null',
       '-',
-    ], this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`));
+    ], this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`)));
     const intervals: Array<{ start: number; end: number }> = [];
     for (const match of stderr.matchAll(/black_start:\s*(-?\d+(?:\.\d+)?)\s+black_end:\s*(-?\d+(?:\.\d+)?)/g)) {
       const start = Number(match[1]);
@@ -432,12 +436,12 @@ export class FfmpegService {
    */
   async loudnessMeasure(filePath: string): Promise<{ loudness: number; truePeak: number } | null> {
     await this.resolve();
-    const err = await this.spawnStderr(
+    const err = await driveRead(filePath, () => this.spawnStderr(
       'ffmpeg',
       ['-hide_banner', '-nostats', '-i', filePath, '-vn', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'],
       this.jobName('loudness', filePath),
       [0],
-    );
+    ));
     const summary = err.slice(Math.max(0, err.lastIndexOf('Summary:')));
     const integrated = /I:\s+(-?[\d.]+) LUFS/.exec(summary);
     const peak = /Peak:\s+(-?[\d.]+) dBFS/.exec(summary);

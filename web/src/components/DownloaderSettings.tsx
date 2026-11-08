@@ -48,7 +48,7 @@ const PathField = ({
   onBrowse: () => void;
   reset?: () => void;
 }) => (
-  <div className="flex h-11 items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1 focus-within:border-accent">
+  <div className="flex h-11 items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1">
     <input
       className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
       value={value}
@@ -234,7 +234,7 @@ export const DownloaderSettings = () => {
                 <label className="flex flex-col gap-1.5 text-xs text-text-2">
                   Username
                   <input
-                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
                     placeholder="Email or username"
                     value={userByHost[account.hostId] ?? account.username}
                     onChange={(event) => {
@@ -248,7 +248,7 @@ export const DownloaderSettings = () => {
                   Password
                   <input
                     type="password"
-                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
                     placeholder={account.configured ? '••••••••••  (saved)' : 'Password'}
                     value={passByHost[account.hostId] || ''}
                     onChange={(event) => {
@@ -261,7 +261,7 @@ export const DownloaderSettings = () => {
                 <label className="flex flex-col gap-1.5 text-xs text-text-2">
                   2FA code · for Test only, not stored
                   <input
-                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                    className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
                     placeholder="123456"
                     value={codeByHost[account.hostId] || ''}
                     onChange={(event) => setCodeByHost((prev) => ({ ...prev, [account.hostId]: event.target.value.replace(/\D/g, '').slice(0, 6) }))}
@@ -344,7 +344,7 @@ export const DownloaderSettings = () => {
             </span>
           </div>
           <input
-            className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+            className="h-11 rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
             placeholder="Leave empty to use 7z on PATH"
             value={cfg.sevenZipPath}
             onChange={(event) => setCfg({ ...cfg, sevenZipPath: event.target.value })}
@@ -387,7 +387,7 @@ export const DownloaderSettings = () => {
         ))}
         <div className="flex gap-2.5 rounded-b-xl border-t border-line bg-[#111114] px-5 py-3.5">
           <input
-            className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none focus:border-accent"
+            className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none"
             placeholder="Add a password"
             value={pwNew}
             onChange={(event) => setPwNew(event.target.value)}

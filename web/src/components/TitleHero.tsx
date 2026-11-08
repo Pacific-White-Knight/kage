@@ -1,8 +1,10 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { heroBackdrop, progressRatio, scoreTone, titleSizeFor } from '../lib/format';
-import { IPlayVersion } from '../types';
+import { ICastMember, IPlayVersion } from '../types';
+import { CastSide } from './CastRow';
 import { PlayVersionButton } from './PlayVersionButton';
+import { artSized } from '../lib/art';
 
 const SYN_CLAMP = 260;
 
@@ -33,6 +35,7 @@ export const TitleHero = ({
   timeLeft,
   synopsis,
   more,
+  cast,
 }: {
   kind?: 'movie' | 'tv';
   kindLabel?: string;
@@ -60,10 +63,10 @@ export const TitleHero = ({
   timeLeft?: string;
   synopsis?: string | null;
   more?: ReactNode;
+  cast?: ICastMember[] | null;
 }) => {
   const ratio = progress ? progressRatio(progress.position, progress.duration) : 0;
   const showProgress = Boolean(progress && ratio > 0 && ratio < 1);
-  const showWatchedBadge = Boolean(watched) && !showProgress;
   const syn = synopsis || '';
   const synLong = syn.length > SYN_CLAMP;
   const [synOpen, setSynOpen] = useState(false);
@@ -104,11 +107,11 @@ export const TitleHero = ({
         className="absolute inset-0"
         style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)' }}
       />
-      <div className="relative flex max-w-[1440px] flex-wrap items-start gap-12 px-10 pb-12 pt-14">
+      <div className="relative flex flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <div className={`relative overflow-hidden rounded-[10px] shadow-[0_24px_60px_#00000080] ${posterUrl ? '' : 'art-edge'}`} style={{ aspectRatio: '2 / 3' }}>
             {posterUrl ? (
-              <img src={posterUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" />
+              <img src={artSized(posterUrl, 320)} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" />
             ) : (
               <div className="flex h-full items-end p-4" style={{ background: heroBackdrop(title, kind) }}>
                 <span className="font-display text-[22px] font-bold leading-none text-white/80">{title}</span>
@@ -127,11 +130,6 @@ export const TitleHero = ({
               <span className="text-pretty font-mono text-xs leading-normal text-text-2">{timeLeft}</span>
             ) : null}
           </div>
-          {showWatchedBadge ? (
-            <div className="flex items-center justify-center gap-2 text-sm text-success">
-              ✓ <span className="text-text-1">Watched</span>
-            </div>
-          ) : null}
         </div>
         <div className="min-w-0 max-w-[760px] flex-1 basis-[480px]">
           {kindLabel ? (
@@ -168,8 +166,7 @@ export const TitleHero = ({
               })}
               {chips.length && ratingKey ? <div className="h-5 w-px bg-line" /> : null}
               {ratingKey ? (
-                <div className="flex items-center gap-2">
-                  <span className="whitespace-nowrap text-[13px] text-text-2">{mine ? 'Your rating' : 'Rate'}</span>
+                <div className="flex items-center">
                   <div className="flex gap-0.5">
                     {[1, 2, 3, 4, 5].map((n) => (
                       <button
@@ -259,6 +256,7 @@ export const TitleHero = ({
             ) : null}
           </div>
         </div>
+        <CastSide cast={cast} />
       </div>
     </section>
   );

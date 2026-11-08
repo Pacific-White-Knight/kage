@@ -10,6 +10,7 @@ import {
   qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
 } from '../lib/format';
 import { IAudioTrack, IEpisode, IMediaFile, IMediaSegment, IMovieCard, ISeriesCard } from '../types';
+import { artSized } from '../lib/art';
 
 interface IPlaybackSession {
   mode: 'direct' | 'hls';
@@ -125,6 +126,12 @@ const ratioAt = (event: PointerEvent<HTMLElement>, el: HTMLElement | null) => {
   return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
 };
 
+const ratioY = (event: PointerEvent<HTMLElement>, el: HTMLElement | null) => {
+  if (!el) return 0;
+  const rect = el.getBoundingClientRect();
+  return Math.min(1, Math.max(0, (rect.bottom - event.clientY) / rect.height));
+};
+
 const IconBtn = ({
   title,
   onClick,
@@ -145,7 +152,7 @@ const IconBtn = ({
     title={title}
     disabled={disabled}
     onClick={(event) => { event.stopPropagation(); onClick(); }}
-    className={`flex items-center justify-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12] disabled:hover:bg-transparent ${wide ? 'h-11 gap-2 px-3.5 pr-3.5 text-sm font-medium' : 'h-11 w-11'} ${active ? 'bg-white/[0.12]' : ''}`}
+    className={`flex items-center justify-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12] disabled:hover:bg-transparent ${wide ? 'h-11 gap-2 pl-2.5 pr-3.5 text-sm font-medium' : 'h-11 w-11'} ${active ? 'bg-white/[0.12]' : ''}`}
   >
     {children}
   </button>
@@ -163,6 +170,7 @@ export const VideoPlayerPage = () => {
   const hlsRef = useRef<Hls | null>(null);
   const startRef = useRef(0);
   const hideTimer = useRef<number>(0);
+  const volTimer = useRef<number>(0);
   const lastSaved = useRef(0);
   const waitingRef = useRef(true);
   const seekToken = useRef(0);
@@ -212,6 +220,7 @@ export const VideoPlayerPage = () => {
   const [scrub, setScrub] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [volOpen, setVolOpen] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [qualityId, setQualityId] = useState(() => (remoteProfile() === 'remote' ? '720' : 'original'));
   const [audioIndex, setAudioIndex] = useState(0);
@@ -240,7 +249,9 @@ export const VideoPlayerPage = () => {
     setFeaturedMovie(null);
     setSimilarShows([]);
     setFeaturedShow(null);
-    setSeries(null);
+    // The show (episode list, stills) is kept across episodes of the same show: it's reloaded by
+    // the seriesId effect below only when the show changes. Clearing it here left Up Next and the
+    // episode list empty after autoplay / Next, since the seriesId (and so that effect) didn't change.
     setHasFreeze(false);
     setAudioIndex(0);
   }, [fileId, urlStart]);
@@ -279,6 +290,7 @@ export const VideoPlayerPage = () => {
       return;
     }
     let cancelled = false;
+    setSeries((prev) => (prev?.id === info.seriesId ? prev : null));
     void getJson<ISeriesCard>(`/api/series/${info.seriesId}`).then((data) => {
       if (!cancelled) setSeries(data);
     });
@@ -388,9 +400,9 @@ export const VideoPlayerPage = () => {
     setChromeOn(true);
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      if (!paused && !panel) setChromeOn(false);
+      if (!paused && !panel && !volOpen) setChromeOn(false);
     }, 3000);
-  }, [panel, paused]);
+  }, [panel, paused, volOpen]);
 
   useEffect(() => {
     showChrome();
@@ -463,10 +475,6 @@ export const VideoPlayerPage = () => {
   };
 
   const togglePlay = () => {
-    if (panel) {
-      setPanel(null);
-      return;
-    }
     if (waitingRef.current) return;
     const video = videoRef.current;
     if (!video) return;
@@ -587,15 +595,12 @@ export const VideoPlayerPage = () => {
   const autoplayOn = suggestMode ? autoplaySuggest : autoplayEp;
   const showUpNext = inCredits && !suggestMode && Boolean(info?.nextFileId);
   const showMovieCredits = inCredits && suggestMode;
-  const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null;
+  const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
   const sourceQuality = qualityFromHeight(info?.file.height);
   const qualityOpts = info?.qualities?.length ? info.qualities : qualityFallback(info?.file);
   const selectedQuality = qualityOpts.find((row) => row.id === qualityId) || qualityOpts[0];
-  const streamChip = info?.mode === 'direct' && qualityId === 'original'
-    ? `DIRECT PLAY${sourceQuality ? ` · ${sourceQuality}` : ''}`
-    : `CONVERTED · ${selectedQuality?.label || sourceQuality || 'H.264'}`;
   const volPct = `${(muted ? 0 : volume) * 100}%`;
   const hoverPct = hover ?? (duration ? shown / duration : 0);
   const hoverLeft = `clamp(100px, ${(hoverPct * 100).toFixed(2)}%, calc(100% - 100px))`;
@@ -942,11 +947,6 @@ export const VideoPlayerPage = () => {
         className={`h-full w-full bg-black object-contain ${waiting ? 'opacity-0' : 'opacity-100'}`}
         playsInline
         muted={waiting || muted}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (waitingRef.current) return;
-          togglePlay();
-        }}
         onPlay={() => setPaused(false)}
         onPause={() => setPaused(true)}
         onVolumeChange={(event) => {
@@ -973,6 +973,9 @@ export const VideoPlayerPage = () => {
         ref={freezeCanvasRef}
         className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${waiting && hasFreeze ? 'opacity-100' : 'opacity-0'}`}
       />
+      {!postPlay ? (
+        <div className="absolute inset-0" onClick={togglePlay} />
+      ) : null}
 
       {waiting || stalled ? (
         <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
@@ -982,11 +985,11 @@ export const VideoPlayerPage = () => {
       ) : null}
       {error ? <p className="absolute inset-x-0 top-24 z-10 px-8 text-center text-red-400">{error}</p> : null}
 
-      <div className={`absolute inset-0 transition-opacity duration-300 ${!postPlay && chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
+      <div className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${!postPlay && chromeVisible ? 'opacity-100' : 'opacity-0'}`}>
+        <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        <div className="mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6">
+        <div className={`mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6 ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
           <button
             type="button"
             title="Back"
@@ -999,17 +1002,12 @@ export const VideoPlayerPage = () => {
             <div className="truncate font-display text-[22px] font-bold leading-[1.15] tracking-[-0.01em]">{heading}</div>
             {info?.subtitle ? <div className="mt-1 text-sm text-[#D6D3CC]">{info.subtitle}</div> : null}
           </div>
-          {info ? (
-            <div className="ml-auto pt-1.5">
-              <span className="whitespace-nowrap rounded border border-white/20 px-2 py-0.5 font-mono text-[11px] tracking-wide text-[#D6D3CC]">{streamChip}</span>
-            </div>
-          ) : null}
         </div>
 
         {inIntro && intro ? (
           <button
             type="button"
-            className="absolute bottom-[150px] right-8 flex h-12 items-center gap-2.5 rounded-lg bg-[#F2F0EB] px-[22px] text-[15px] font-semibold text-[#0B0B0D] shadow-[0_12px_32px_#00000080] hover:bg-white"
+            className={`absolute bottom-[150px] right-8 flex h-12 items-center gap-2.5 rounded-lg bg-[#F2F0EB] px-[22px] text-[15px] font-semibold text-[#0B0B0D] shadow-[0_12px_32px_#00000080] hover:bg-white ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
             onClick={() => seekTo(intro.endSeconds)}
           >
             Skip intro
@@ -1017,7 +1015,7 @@ export const VideoPlayerPage = () => {
           </button>
         ) : null}
 
-        <div className="absolute inset-x-0 bottom-0 px-8 pb-6">
+        <div className={`absolute inset-x-0 bottom-0 px-8 pb-6 ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
           <div
             ref={barRef}
             className="relative flex h-7 cursor-pointer items-center"
@@ -1059,71 +1057,35 @@ export const VideoPlayerPage = () => {
           <div className="mt-1.5 flex items-center gap-1">
             <button
               type="button"
+              title="Back 10s (←)"
+              className="relative flex h-12 w-12 items-center justify-center rounded-full hover:bg-white/[0.12]"
+              onClick={() => seekTo(current - 10, '−10s')}
+            >
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5h11a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3h-1" /><path d="M7.5 2.5L5 5l2.5 2.5" /></svg>
+              <span className="absolute left-4 top-[29px] -translate-x-1/2 -translate-y-1/2 text-[10px] font-semibold tabular-nums leading-none">10</span>
+            </button>
+            <button
+              type="button"
               title={waiting ? 'Starting playback' : showPause ? 'Pause (Space)' : 'Play (Space)'}
               disabled={waiting}
-              className="flex h-12 w-12 items-center justify-center rounded-full hover:bg-white/[0.12] disabled:hover:bg-transparent"
+              className="mx-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F2F0EB] text-[#0B0B0D] hover:bg-white disabled:opacity-50 disabled:hover:bg-[#F2F0EB]"
               onClick={togglePlay}
             >
               {showPause ? (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
               ) : (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
               )}
             </button>
             <button
               type="button"
-              title="Back 10s (←)"
-              className="relative flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12]"
-              onClick={() => seekTo(current - 10, '−10s')}
-            >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12a8 8 0 1 0 2.5-5.8" /><path d="M4 4v4h4" /></svg>
-              <span className="absolute top-[17px] font-mono text-[8px] font-medium">10</span>
-            </button>
-            <button
-              type="button"
               title="Forward 30s (→)"
-              className="relative flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12]"
+              className="relative flex h-12 w-12 items-center justify-center rounded-full hover:bg-white/[0.12]"
               onClick={() => seekTo(current + 30, '+30s')}
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8" /><path d="M20 4v4h-4" /></svg>
-              <span className="absolute top-[17px] font-mono text-[8px] font-medium">30</span>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 5H8a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1" /><path d="M16.5 2.5L19 5l-2.5 2.5" /></svg>
+              <span className="absolute right-4 top-[29px] translate-x-1/2 -translate-y-1/2 text-[10px] font-semibold tabular-nums leading-none">30</span>
             </button>
-            <div className="ml-2 flex items-center gap-1">
-              <button
-                type="button"
-                title="Mute (M)"
-                className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12]"
-                onClick={() => {
-                  if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
-                }}
-              >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
-                  {muted || volume === 0
-                    ? <path d="M16 9l5 6M21 9l-5 6" />
-                    : volume > 0.5
-                      ? <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
-                      : <path d="M16 8.5a5 5 0 0 1 0 7" />}
-                </svg>
-              </button>
-              <div
-                ref={volRef}
-                className="flex h-6 w-24 cursor-pointer items-center"
-                onPointerDown={(event) => {
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  volumeSet(ratioAt(event, volRef.current));
-                }}
-                onPointerMove={(event) => {
-                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                  volumeSet(ratioAt(event, volRef.current));
-                }}
-              >
-                <div className="relative h-1 w-full rounded-sm bg-white/[0.18]">
-                  <div className="absolute inset-y-0 left-0 rounded-sm bg-[#F2F0EB]" style={{ width: volPct }} />
-                  <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F2F0EB]" style={{ left: volPct }} />
-                </div>
-              </div>
-            </div>
             <div className="ml-4 whitespace-nowrap font-mono text-sm">
               <span>{timeLabel(shown)}</span>
               <span className="text-text-3"> / {timeLabel(duration)}</span>
@@ -1141,6 +1103,64 @@ export const VideoPlayerPage = () => {
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M7 19h14M21 9v10" /></svg>
                 </IconBtn>
               ) : null}
+              <div
+                className="relative"
+                onMouseEnter={() => {
+                  window.clearTimeout(volTimer.current);
+                  setVolOpen(true);
+                }}
+                onMouseLeave={() => {
+                  window.clearTimeout(volTimer.current);
+                  volTimer.current = window.setTimeout(() => setVolOpen(false), 250);
+                }}
+              >
+                {volOpen ? (
+                  <div className="absolute bottom-11 left-1/2 z-10 -translate-x-1/2 pb-2">
+                    <div className="flex w-11 flex-col items-center gap-2.5 rounded-[22px] border border-line bg-[#141417f2] pb-3 pt-3.5 shadow-[0_16px_40px_#000000b3] backdrop-blur-[16px]">
+                      <div
+                        ref={volRef}
+                        className="flex h-[120px] w-6 cursor-pointer justify-center"
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          volumeSet(ratioY(event, volRef.current));
+                        }}
+                        onPointerMove={(event) => {
+                          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                          volumeSet(ratioY(event, volRef.current));
+                        }}
+                      >
+                        <div className="relative h-full w-1 rounded-sm bg-white/[0.18]">
+                          <div className="absolute inset-x-0 bottom-0 rounded-sm bg-[#F2F0EB]" style={{ height: volPct }} />
+                          <div
+                            className="absolute left-1/2 h-3.5 w-3.5 rounded-full bg-[#F2F0EB] shadow-[0_2px_6px_#00000080]"
+                            style={{ bottom: volPct, margin: '0 0 -7px -7px' }}
+                          />
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums text-text-2">{Math.round((muted ? 0 : volume) * 100)}</span>
+                    </div>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  title="Mute (M)"
+                  className={`flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12] ${volOpen ? 'bg-white/[0.12]' : ''}`}
+                  onClick={() => {
+                    if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+                  }}
+                >
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
+                    {muted || volume === 0
+                      ? <path d="M16 9l5 6M21 9l-5 6" />
+                      : volume > 0.5
+                        ? <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+                        : <path d="M16 8.5a5 5 0 0 1 0 7" />}
+                  </svg>
+                </button>
+              </div>
               <IconBtn title="Audio & subtitles (C)" active={panel === 'tracks'} onClick={() => setPanel((value) => (value === 'tracks' ? null : 'tracks'))}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M7 12h4M13 12h4M7 15.5h7" /></svg>
               </IconBtn>
@@ -1207,7 +1227,7 @@ export const VideoPlayerPage = () => {
       {showUpNext && info?.nextFileId ? (
         <div className="absolute bottom-[150px] right-8 flex w-[380px] flex-col overflow-hidden rounded-xl border border-line bg-[#141417f2] shadow-[0_20px_50px_#000000b3] backdrop-blur-md">
           <div className="relative aspect-video outline outline-1 outline-offset-[-1px] outline-white/10" style={{ background: nextEpisode?.stillUrl ? '#141417' : posterTone(info.nextTitle || 'Next') }}>
-            {nextEpisode?.stillUrl ? <img src={nextEpisode.stillUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
+            {nextEpisode?.stillUrl ? <img src={artSized(nextEpisode.stillUrl, 400)} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
             <span className="absolute left-3.5 top-3 font-mono text-[11px] tracking-[0.08em] text-accent">{upNextTag}</span>
           </div>
           <div className="flex flex-col gap-3.5 p-4">
@@ -1286,7 +1306,7 @@ export const VideoPlayerPage = () => {
                     onClick={() => { if (file) playFile(file.id); }}
                   >
                     <div className="relative aspect-video overflow-hidden rounded-md outline outline-1 outline-offset-[-1px] outline-white/10" style={{ background: episode.stillUrl ? '#141417' : posterTone(episode.title) }}>
-                      {episode.stillUrl ? <img src={episode.stillUrl} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
+                      {episode.stillUrl ? <img src={artSized(episode.stillUrl, 240)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" /> : null}
                       {ratio > 0 && ratio < 1 ? (
                         <div className="absolute inset-x-0 bottom-0 h-[3px] bg-black/40">
                           <div className="h-full bg-accent" style={{ width: `${Math.round(ratio * 100)}%` }} />

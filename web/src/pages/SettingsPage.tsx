@@ -7,6 +7,7 @@ import { Menu } from '../components/Menu';
 import { Toggle } from '../components/Toggle';
 import { DamagedSection } from '../components/DamagedSection';
 import { UnmatchedSection } from '../components/UnmatchedSection';
+import { appScrollTop } from '../lib/app-scroll';
 import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
@@ -24,6 +25,13 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'server', label: 'Server' },
   { id: 'accounts', label: 'Accounts' },
 ];
+
+/** Library folders by type (Movies, TV, Music, then mixed), then by path, whenever they were added. */
+const KIND_ORDER: LibraryKind[] = ['movie', 'tv', 'music', 'mixed'];
+const rootsSorted = (rows: ILibraryRoot[]) => rows.slice().sort((a, b) => (
+  (KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind))
+  || a.path.localeCompare(b.path, undefined, { sensitivity: 'base', numeric: true })
+));
 
 const KIND_META: Record<LibraryKind, { label: string; short: string; tint: string; ink: string; unit: string; ph: string }> = {
   movie: { label: 'Movies', short: 'MOV', tint: '#E8BC5A26', ink: '#E8BC5A', unit: 'movies', ph: 'Z:\\movies' },
@@ -249,7 +257,7 @@ export const SettingsPage = () => {
   };
 
   const load = () => {
-    void getJson<ILibraryRoot[]>('/api/library/roots').then(setRoots);
+    void getJson<ILibraryRoot[]>('/api/library/roots').then((rows) => setRoots(rootsSorted(rows)));
     void getJson<IServerInfo>('/api/server').then(setInfo);
     void getJson<IScanProgress>('/api/library/scan').then((next) => {
       setProgress(next);
@@ -287,7 +295,7 @@ export const SettingsPage = () => {
   const go = (id: SettingsTab, opts?: { kind?: 'all' | 'movie' | 'tv' | 'music' }) => {
     const search = id === 'unmatched' && opts?.kind && opts.kind !== 'all' ? `?kind=${opts.kind}` : '';
     navigate({ pathname: '/settings', hash: id, search }, { replace: true });
-    window.scrollTo({ top: 0 });
+    appScrollTop();
   };
 
   const folderPick = async (): Promise<string | null> => {
@@ -634,7 +642,7 @@ export const SettingsPage = () => {
                           </button>
                           {menuId === root.id ? (
                             <div className="absolute right-0 top-11 z-[9] w-60 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/match', root.kind === 'mixed' ? {} : { kind: root.kind }); }}>
+                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/match', { rootId: root.id }); }}>
                                 Match unmatched files
                               </button>
                               <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}>
@@ -672,7 +680,7 @@ export const SettingsPage = () => {
                         </button>
                       ))}
                     </div>
-                    <div className="flex h-11 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1 focus-within:border-accent">
+                    <div className="flex h-11 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1 ">
                       <input
                         className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
                         value={path}
@@ -848,7 +856,7 @@ export const SettingsPage = () => {
                   <div className="text-[13px] text-text-3">Titles, overviews, posters, backgrounds, cast and TMDB user score.</div>
                   <div className="flex flex-wrap gap-2.5">
                     <input
-                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
                       placeholder={info?.tmdbApiKeyMasked || 'Paste TMDB key'}
                       value={tmdb}
                       onChange={(event) => setTmdb(event.target.value)}
@@ -872,7 +880,7 @@ export const SettingsPage = () => {
                   <div className="text-[13px] text-text-3">Adds IMDb, Rotten Tomatoes and Metacritic scores to title pages.</div>
                   <div className="flex flex-wrap gap-2.5">
                     <input
-                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none focus:border-accent"
+                      className="h-11 min-w-0 flex-[1_1_280px] rounded-lg border border-line bg-bg px-3.5 font-mono text-sm outline-none"
                       placeholder={info?.omdbApiKeyMasked || 'Paste OMDb key'}
                       value={omdb}
                       onChange={(event) => setOmdb(event.target.value)}

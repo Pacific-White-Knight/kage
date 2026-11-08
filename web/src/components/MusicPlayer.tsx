@@ -4,6 +4,7 @@ import { putJson } from '../api';
 import { posterTone, timeLabel } from '../lib/format';
 import { AudioQuality, useMusic } from '../store/music';
 import { EqBars } from './EqBars';
+import { artSized } from '../lib/art';
 
 const QUAL: Array<{ id: AudioQuality; label: string; sub: string; chip: string }> = [
   { id: 'original', label: 'Original', sub: 'Source file · direct', chip: 'ORIGINAL' },
@@ -224,7 +225,7 @@ export const MusicPlayer = () => {
       style={{ background: current.album.coverUrl ? '#141417' : posterTone(current.album.title) }}
       onClick={openAlbum}
     >
-      {current.album.coverUrl ? <img src={current.album.coverUrl} alt="" className="art-edge h-full w-full object-cover" /> : null}
+      {current.album.coverUrl ? <img src={artSized(current.album.coverUrl, 64)} alt="" className="art-edge h-full w-full object-cover" /> : null}
     </button>
   );
 
@@ -284,7 +285,7 @@ export const MusicPlayer = () => {
         <div className="px-2.5 py-1.5 font-mono text-[11px] tracking-[0.08em] text-text-3">NOW PLAYING</div>
         <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg bg-white/[0.06] px-2.5 py-2">
           <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded" style={{ background: current.album.coverUrl ? '#141417' : posterTone(current.album.title) }}>
-            {current.album.coverUrl ? <img src={current.album.coverUrl} alt="" className="h-full w-full object-cover" /> : <EqBars size={14} playing={playing} />}
+            {current.album.coverUrl ? <img src={artSized(current.album.coverUrl, 64)} alt="" className="h-full w-full object-cover" /> : <EqBars size={14} playing={playing} />}
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-medium text-accent">{current.track.title}</div>
@@ -301,7 +302,7 @@ export const MusicPlayer = () => {
             onClick={() => playQueueAt(index + 1 + offset)}
           >
             <div className="h-10 w-10 overflow-hidden rounded" style={{ background: item.album.coverUrl ? '#141417' : posterTone(item.album.title) }}>
-              {item.album.coverUrl ? <img src={item.album.coverUrl} alt="" className="h-full w-full object-cover" /> : null}
+              {item.album.coverUrl ? <img src={artSized(item.album.coverUrl, 64)} alt="" loading="lazy" className="h-full w-full object-cover" /> : null}
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm">{item.track.title}</div>

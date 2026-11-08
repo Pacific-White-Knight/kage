@@ -91,9 +91,9 @@ export class LibraryController {
 
   @Post('library/match')
   @UseGuards(AdminGuard)
-  matchStart(@Body() body: { kind?: MatchKind; fileIds?: string[] }) {
+  matchStart(@Body() body: { kind?: MatchKind; fileIds?: string[]; rootId?: string }) {
     if (this.jobs.isRunning()) throw new ConflictException('A library job is already running');
-    void this.matchJob.matchStart({ kind: body?.kind, fileIds: body?.fileIds });
+    void this.matchJob.matchStart({ kind: body?.kind, fileIds: body?.fileIds, rootIds: body?.rootId ? [body.rootId] : undefined });
     return { ok: true };
   }
 
@@ -262,6 +262,32 @@ export class LibraryController {
     return this.library.fileOpen(id);
   }
 
+  /** Fix match: body { tmdbId, as?: 'movie' | 'tv' } (as: switch type; history kept only within a type). */
+  @Post('movies/:id/rematch')
+  @UseGuards(AdminGuard)
+  rematchMovie(@Param('id') id: string, @Body() body: { tmdbId?: number; as?: 'movie' | 'tv' }) {
+    return this.library.titleRematch('movie', id, body);
+  }
+
+  @Post('series/:id/rematch')
+  @UseGuards(AdminGuard)
+  rematchSeries(@Param('id') id: string, @Body() body: { tmdbId?: number; as?: 'movie' | 'tv' }) {
+    return this.library.titleRematch('series', id, body);
+  }
+
+  /** Every file of the title goes back to Unmatched. */
+  @Post('movies/:id/unmatch')
+  @UseGuards(AdminGuard)
+  unmatchMovie(@Param('id') id: string) {
+    return this.library.titleUnmatch('movie', id);
+  }
+
+  @Post('series/:id/unmatch')
+  @UseGuards(AdminGuard)
+  unmatchSeries(@Param('id') id: string) {
+    return this.library.titleUnmatch('series', id);
+  }
+
   @Post('movies/:id/refresh')
   @UseGuards(AdminGuard)
   refreshMovie(@Param('id') id: string) {
@@ -366,29 +392,37 @@ export class LibraryController {
     return this.library.artworkUpload('album', id, 'cover', file);
   }
 
-  /** Cached artwork; `?w=` returns a downscaled JPEG (phones, car screens). */
+  /**
+   * Cached artwork. `?w=` returns a downscaled copy (JPEG, or WebP with `&f=webp`), made once and
+   * kept on disk. URLs carrying `?v=<mtime>` change whenever the image does, so those are cached
+   * by the browser for good.
+   */
   @Get('images/:kind/:id/:file')
   async image(
     @Param('kind') kind: string,
     @Param('id') id: string,
     @Param('file') file: string,
     @Query('w') widthRaw: string | undefined,
+    @Query('f') formatRaw: string | undefined,
+    @Query('v') version: string | undefined,
     @Res() res: Response,
   ) {
     const dest = this.library.imagePath(`${kind}/${id}/${file}`);
     const width = imageWidthPick(widthRaw);
+    const format = formatRaw === 'webp' ? 'webp' : 'jpeg';
+    const cache = version ? 'private, max-age=31536000, immutable' : 'private, max-age=86400';
     if (width) {
       try {
-        const resized = await imageResized(dest, width);
-        res.setHeader('Cache-Control', 'private, max-age=86400');
-        res.type('image/jpeg');
+        const resized = await imageResized(dest, width, format);
+        res.setHeader('Cache-Control', cache);
+        res.type(format === 'webp' ? 'image/webp' : 'image/jpeg');
         res.sendFile(resized);
         return;
       } catch {
         /* unreadable by sharp: fall through to the original */
       }
     }
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', version ? cache : 'no-store');
     res.sendFile(dest);
   }
 

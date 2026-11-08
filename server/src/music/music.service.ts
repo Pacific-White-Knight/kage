@@ -22,6 +22,12 @@ const POPULAR_COUNT = 5;
 /** A listen shorter than this isn't recorded (skips, previews). */
 const PLAY_MIN_SECONDS = 30;
 const PAGE_MAX = 200;
+/** SQL sort title (same rule as the web's titleSortKey): leading punctuation and "The/A/An" ignored. */
+const sortTitleSql = (col: string) => {
+  const t = `LTRIM(${col}, '''"([{.-_!#*~ ')`;
+  return `(CASE WHEN LOWER(${t}) LIKE 'the %' THEN SUBSTR(${t}, 5) WHEN LOWER(${t}) LIKE 'an %' THEN SUBSTR(${t}, 4)`
+    + ` WHEN LOWER(${t}) LIKE 'a %' THEN SUBSTR(${t}, 3) ELSE ${t} END)`;
+};
 /** Placeholder artists that make poor mixes. */
 const NOT_REAL_ARTIST = `LOWER(ar.name) NOT IN ('various artists', 'unknown artist', 'various', 'va')`;
 
@@ -252,7 +258,7 @@ export class MusicService implements OnModuleInit {
     const where = q ? `WHERE LOWER(ar.name) LIKE ? ESCAPE '\\'` : '';
     const params = q ? [likePattern(q)] : [];
     const [items, count] = await Promise.all([
-      this.artistRows(`${ARTIST_SELECT} ${where} ORDER BY ar.name COLLATE NOCASE LIMIT ? OFFSET ?`, [...params, limit, offset]),
+      this.artistRows(`${ARTIST_SELECT} ${where} ORDER BY ${sortTitleSql('ar.name')} COLLATE NOCASE, ar.name COLLATE NOCASE LIMIT ? OFFSET ?`, [...params, limit, offset]),
       this.db.query(`SELECT COUNT(*) AS n FROM artists ar ${where}`, params),
     ]);
     return { items, total: Number(count[0]?.n) || 0, offset, limit };
@@ -561,21 +567,36 @@ export class MusicService implements OnModuleInit {
 
   /** Every playable track, for the web Tracks table. */
   async libraryTracks() {
-    const rows: Array<ITrackRow & { albumYear: number | null; createdAt: string | null }> = await this.db.query(`
+    const rows: Array<ITrackRow & { albumYear: number | null; createdAt: string | null; filePath: string | null; rootPath: string | null }> = await this.db.query(`
       SELECT t.id, t.title, t.duration, t.trackNumber, t.discNumber, NULLIF(t.genre, '') AS genre,
              t.albumId, a.title AS albumTitle, a.year AS albumYear, a.createdAt,
              COALESCE(NULLIF(t.coverPath, ''), a.coverPath) AS coverPath,
              CASE WHEN NULLIF(t.coverPath, '') IS NOT NULL THEN t.coverColor ELSE a.coverColor END AS coverColor,
-             a.artistId, ar.name AS artistName, t.loudness, t.truePeak
+             a.artistId, ar.name AS artistName, t.loudness, t.truePeak,
+             f.path AS filePath, r.path AS rootPath
         FROM tracks t
         JOIN albums a ON a.id = t.albumId
         JOIN artists ar ON ar.id = a.artistId
+        JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = t.id LIMIT 1)
+        LEFT JOIN library_roots r ON r.id = f.libraryRootId
        WHERE ${PLAYABLE}`);
     return rows.map((row) => ({
       ...this.trackPublic(row),
       albumYear: row.albumYear ?? null,
       createdAt: isoDate(row.createdAt),
+      folder: this.trackFolder(row.filePath, row.rootPath),
     }));
+  }
+
+  /** Folder shown in the Tracks table: path under the library root, else the full parent folder. */
+  private trackFolder(filePath: string | null, rootPath: string | null) {
+    if (!filePath) return null;
+    const dir = path.dirname(filePath);
+    if (!rootPath) return dir;
+    const rel = path.relative(rootPath, dir);
+    if (!rel) return path.basename(rootPath) || dir;
+    if (rel.startsWith('..')) return dir;
+    return rel;
   }
 
   private playlistMutable(id: string) {
@@ -703,9 +724,15 @@ export class MusicService implements OnModuleInit {
     const tracks: Array<{ id: string; path: string }> = await this.db.query(`
       SELECT t.id, (SELECT f.path FROM media_files f WHERE f.trackId = t.id LIMIT 1) AS path
         FROM tracks t WHERE t.genre IS NULL`);
+    // A file that isn't reachable (drive offline) is left NULL for the next run, not marked done.
+    let offline = 0;
     await mapPool(tracks, 4, async (row) => {
       let genre = '';
-      if (row.path && fs.existsSync(row.path)) {
+      if (row.path && !fs.existsSync(row.path)) {
+        offline += 1;
+        return;
+      }
+      if (row.path) {
         try {
           const meta = await parseFile(row.path, { duration: false, skipCovers: true });
           genre = genreClean(meta.common.genre?.[0]);
@@ -722,7 +749,11 @@ export class MusicService implements OnModuleInit {
     let ownArt = 0;
     await mapPool(arts, 3, async (row) => {
       let art: { coverPath: string; coverColor: string } | null = null;
-      if (row.path && fs.existsSync(row.path)) {
+      if (row.path && !fs.existsSync(row.path)) {
+        offline += 1;
+        return;
+      }
+      if (row.path) {
         try {
           const meta = await parseFile(row.path, { duration: false, skipCovers: false });
           const pic = meta.common.picture?.[0];
@@ -737,6 +768,7 @@ export class MusicService implements OnModuleInit {
     if (albums.length || tracks.length || arts.length) {
       this.logger.log(`music backfill: ${albums.length} cover colours, ${tracks.length} track genres, ${ownArt}/${arts.length} tracks with their own art`);
     }
+    if (offline) this.logger.warn(`music backfill: ${offline} track file(s) not reachable, will retry`);
   }
 
   // ---------- row mapping ----------

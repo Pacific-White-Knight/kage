@@ -158,7 +158,7 @@ export const DamagedSection = ({
       ) : null}
 
       <div className="mb-3 flex justify-end">
-        <div className="flex h-[38px] min-w-[160px] w-full max-w-[280px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-3 focus-within:border-accent">
+        <div className="flex h-[38px] min-w-[160px] w-full max-w-[280px] items-center gap-2 rounded-lg border border-line bg-surface-1 px-3">
           <span className="text-[13px] text-text-3">⌕</span>
           <input
             className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"

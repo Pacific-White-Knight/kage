@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
-import { dataDirEnsure, fingerprintsDirGet } from '../config/data-dir';
+import { dataDirEnsure } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
 import {
   Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
@@ -14,10 +14,11 @@ import {
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { TmdbService } from '../metadata/tmdb.service';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
-import { RatingsService } from '../metadata/ratings.service';
+import { RatingsService, RatingsUnavailableError } from '../metadata/ratings.service';
 import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cache';
 import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../metadata/filename-parser';
 import { MatchKind, MatchService } from '../scan/match.service';
+import { TitleSweepService } from '../scan/title-sweep.service';
 import { autostartStatus, productionMode } from './autostart-status';
 import { IMovieIndexRow, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
@@ -25,14 +26,45 @@ import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
 } from './global-search';
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
+import { SERIES_LIST_FIELDS_VERSION } from '../entities/series.entity';
 import { folderPickNative } from './folder-picker';
 import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
 import { MusicService } from '../music/music.service';
 
+/** One show in the list index (SQL row). */
+interface ISeriesIndexRow {
+  id: string;
+  title: string;
+  year: number | null;
+  posterPath: string | null;
+  backdropPath: string | null;
+  createdAt: string | null;
+  listGenres: string | null;
+  listRuntime: number | null;
+  listRating: string | null;
+  listScore: number | null;
+  seasonCount: number;
+  episodeCount: number;
+  unwatchedCount: number;
+}
+
+/** How long an incomplete ratings lookup (e.g. no IMDb rating found) is trusted before retrying. */
+const RATINGS_RECHECK_MS = 30 * 24 * 3600_000;
+/** Ratings backfill: first run after startup, then daily; one title per step (2-3 web requests). */
+const RATINGS_BACKFILL_START_MS = 2 * 60_000;
+const RATINGS_BACKFILL_EVERY_MS = 24 * 3600_000;
+const RATINGS_BACKFILL_STEP_MS = 1500;
+const RATINGS_BACKFILL_RETRY_MS = 3600_000;
+
 @Injectable()
-export class LibraryService implements OnModuleInit {
+export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LibraryService.name);
   private listBackfill: Promise<void> | null = null;
+  /** Ratings lookups running in the background, by `kind:id` (page visits + backfill share it). */
+  private readonly ratingsInflight = new Map<string, Promise<boolean>>();
+  private ratingsTimer: ReturnType<typeof setTimeout> | null = null;
+  private ratingsBackfillRunning = false;
+  private destroyed = false;
 
   constructor(
     @InjectRepository(LibraryRoot) private readonly roots: Repository<LibraryRoot>,
@@ -51,6 +83,7 @@ export class LibraryService implements OnModuleInit {
     private readonly ratings: RatingsService,
     private readonly ffmpeg: FfmpegService,
     private readonly music: MusicService,
+    private readonly sweep: TitleSweepService,
   ) {}
 
   async serverInfo() {
@@ -176,27 +209,38 @@ export class LibraryService implements OnModuleInit {
 
   async home(userId: string) {
     const continueWatching = await this.continueWatching(userId);
-    const movies = await this.movies.find({ relations: ['files'], order: { createdAt: 'DESC' }, take: 40 });
-    const series = await this.series.find({ order: { createdAt: 'DESC' }, take: 40 });
+    const movies = await this.recentMovieCards(userId, 40);
     const albums = await this.albums.find({ relations: ['artist'], order: { createdAt: 'DESC' }, take: 40 });
     const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id));
-    const states = await this.states.find({ where: { userId } });
-    const stateMap = new Map(states.map((row) => [`${row.itemKind}:${row.itemId}`, row]));
-    const seriesById = new Map((await this.seriesList(userId)).map((row) => [row.id, row]));
+    // Newest shows from the lean list index (not full rows: each carries ~270 KB of TMDB JSON).
+    const recentSeries = [...await this.seriesIndex(userId)]
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 40);
     return {
       continueWatching,
       recentlyAdded: {
-        movies: movies.map((movie) => this.movieCard(movie, stateMap.get(`${ItemKind.MOVIE}:${movie.id}`))),
-        series: series.map((row) => seriesById.get(row.id) || this.seriesCard(row)),
+        movies,
+        series: recentSeries.map((row) => this.seriesListCard(row)),
         albums: albums.map((album) => this.albumCard(album, albumCounts.get(album.id) || 0)),
       },
     };
   }
 
+  onModuleDestroy() {
+    this.destroyed = true;
+    if (this.ratingsTimer) clearTimeout(this.ratingsTimer);
+  }
+
   onModuleInit() {
-    this.listBackfill = this.movieListFieldsBackfill().catch((err) => {
-      this.logger.warn(`Movie list-field backfill failed: ${err instanceof Error ? err.message : err}`);
-    });
+    this.ratingsTimer = setTimeout(() => void this.ratingsBackfill(), RATINGS_BACKFILL_START_MS);
+    this.listBackfill = Promise.all([
+      this.movieListFieldsBackfill().catch((err) => {
+        this.logger.warn(`Movie list-field backfill failed: ${err instanceof Error ? err.message : err}`);
+      }),
+      this.seriesListFieldsBackfill().catch((err) => {
+        this.logger.warn(`Series list-field backfill failed: ${err instanceof Error ? err.message : err}`);
+      }),
+    ]).then(() => undefined);
   }
 
   /** Fills the denormalized list columns for movies saved before they existed (one-time per version). */
@@ -223,6 +267,75 @@ export class LibraryService implements OnModuleInit {
       done += rows.length;
     }
     if (done) this.logger.log(`Backfilled list fields for ${done} movie(s) in ${Date.now() - started}ms`);
+  }
+
+  /** Same as movies: list columns for shows saved before they existed (one-time per version). */
+  private async seriesListFieldsBackfill() {
+    const started = Date.now();
+    let done = 0;
+    for (;;) {
+      const rows: Array<{ id: string; providerJson: string | null }> = await this.series.query(
+        'SELECT id, providerJson FROM series WHERE listVersion IS NULL OR listVersion < ? LIMIT 50',
+        [SERIES_LIST_FIELDS_VERSION],
+      );
+      if (!rows.length) break;
+      for (const row of rows) {
+        const fields = providerListFields(row.providerJson);
+        await this.series.update({ id: row.id }, {
+          listGenres: JSON.stringify(fields.genres),
+          listRuntime: fields.runtime,
+          listRating: fields.rating,
+          listScore: fields.score,
+          listVersion: SERIES_LIST_FIELDS_VERSION,
+        });
+      }
+      done += rows.length;
+    }
+    if (done) this.logger.log(`Backfilled list fields for ${done} show(s) in ${Date.now() - started}ms`);
+  }
+
+  /**
+   * One small row per show for the TV grid, Home and "similar shows": list columns plus season,
+   * episode and unwatched counts computed by SQLite. No TMDB payload, no episode rows.
+   */
+  private async seriesIndex(userId: string): Promise<ISeriesIndexRow[]> {
+    await this.listBackfill;
+    return this.series.query(
+      `SELECT s.id, s.title, s.year, s.posterPath, s.backdropPath, s.createdAt,
+              s.listGenres, s.listRuntime, s.listRating, s.listScore,
+              (SELECT COUNT(*) FROM seasons se WHERE se.seriesId = s.id) AS seasonCount,
+              COALESCE(ep.n, 0) AS episodeCount,
+              COALESCE(ep.n, 0) - COALESCE(w.n, 0) AS unwatchedCount
+         FROM series s
+         LEFT JOIN (SELECT seriesId, COUNT(*) AS n FROM episodes GROUP BY seriesId) ep ON ep.seriesId = s.id
+         LEFT JOIN (SELECT e.seriesId, COUNT(*) AS n
+                      FROM episodes e
+                      JOIN playback_states ps ON ps.itemId = e.id AND ps.userId = ? AND ps.itemKind = ? AND ps.watched = 1
+                     GROUP BY e.seriesId) w ON w.seriesId = s.id
+        ORDER BY s.title ASC`,
+      [userId, ItemKind.EPISODE],
+    );
+  }
+
+  /** Lean show card for lists (the show page has the full one: cast, crew, scores…). */
+  private seriesListCard(row: ISeriesIndexRow) {
+    let genres: string[] = [];
+    try { genres = row.listGenres ? JSON.parse(row.listGenres) : []; } catch { genres = []; }
+    return {
+      id: row.id,
+      title: row.title,
+      year: row.year ?? null,
+      posterUrl: this.imageUrl(row.posterPath),
+      backdropUrl: this.imageUrl(row.backdropPath),
+      episodeCount: Number(row.episodeCount) || 0,
+      unwatchedCount: Number(row.unwatchedCount) || 0,
+      seasonCount: Number(row.seasonCount) || 0,
+      genres,
+      rating: row.listRating ?? null,
+      score: row.listScore ?? null,
+      runtime: row.listRuntime ?? null,
+      createdAt: sqliteDate(row.createdAt)?.toISOString() ?? undefined,
+    };
   }
 
   /** One small row per movie for browsing: no TMDB payload, no file probe JSON. */
@@ -280,6 +393,48 @@ export class LibraryService implements OnModuleInit {
       rating: row.rating,
       genres: row.genres,
     };
+  }
+
+  /**
+   * Newest movies for Home's "Recently added": list columns + this user's playback state in one
+   * query (not full rows with files: each movie carries ~60 KB of TMDB JSON).
+   */
+  private async recentMovieCards(userId: string, limit: number) {
+    await this.listBackfill;
+    const rows: Array<Record<string, any>> = await this.movies.query(
+      `SELECT m.id, m.title, m.year, m.posterPath, m.backdropPath, m.createdAt,
+              m.listGenres, m.listRuntime, m.listRating, m.listScore,
+              ps.watched, ps.positionSeconds, ps.durationSeconds, ps.updatedAt AS stateUpdatedAt
+         FROM movies m
+         LEFT JOIN playback_states ps ON ps.itemId = m.id AND ps.userId = ? AND ps.itemKind = ?
+        ORDER BY m.createdAt DESC
+        LIMIT ?`,
+      [userId, ItemKind.MOVIE, limit],
+    );
+    return rows.map((row) => {
+      let genres: string[] = [];
+      try { genres = row.listGenres ? JSON.parse(row.listGenres) : []; } catch { genres = []; }
+      const watched = Boolean(row.watched);
+      return {
+        id: row.id,
+        title: row.title,
+        year: row.year ?? null,
+        posterUrl: this.imageUrl(row.posterPath),
+        backdropUrl: this.imageUrl(row.backdropPath),
+        watched,
+        playback: {
+          positionSeconds: Number(row.positionSeconds) || 0,
+          durationSeconds: Number(row.durationSeconds) || 0,
+          watched,
+          updatedAt: row.stateUpdatedAt ?? null,
+        },
+        createdAt: sqliteDate(row.createdAt),
+        genres,
+        runtime: row.listRuntime ?? null,
+        rating: row.listRating ?? null,
+        score: row.listScore ?? null,
+      };
+    });
   }
 
   /** Paged, filtered, sorted movie list for the Movies page (infinite scroll). */
@@ -464,10 +619,11 @@ export class LibraryService implements OnModuleInit {
     const movie = await this.movies.findOne({ where: { id }, relations: ['files'] });
     if (!movie) throw new NotFoundException('Movie not found');
     await this.tmdbDetailsEnsure(movie, 'movie');
-    await this.ratingsEnsure(movie, 'movie');
+    this.ratingsRefreshLater('movie', movie.id);
     const state = await this.states.findOne({ where: { userId, itemKind: ItemKind.MOVIE, itemId: id } });
     return {
       ...this.movieCard(movie, state || undefined),
+      tmdbId: movie.tmdbId,
       overview: movie.overview,
       backdropUrl: this.imageUrl(movie.backdropPath),
       files: (movie.files || []).map((file) => this.filePublic(file, true)),
@@ -475,38 +631,16 @@ export class LibraryService implements OnModuleInit {
     };
   }
 
+  /** GET /api/series: every show as a lean card (see seriesIndex). */
   async seriesList(userId: string) {
-    const rows = await this.series.find({ order: { title: 'ASC' } });
-    const episodes = await this.episodes.find();
-    const seasons = await this.seasons.find();
-    const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE } });
-    const watched = new Set(states.filter((row) => row.watched).map((row) => row.itemId));
-    const bySeries = new Map<string, Episode[]>();
-    for (const episode of episodes) {
-      const list = bySeries.get(episode.seriesId) || [];
-      list.push(episode);
-      bySeries.set(episode.seriesId, list);
-    }
-    const seasonCount = new Map<string, number>();
-    for (const season of seasons) {
-      seasonCount.set(season.seriesId, (seasonCount.get(season.seriesId) || 0) + 1);
-    }
-    return rows.map((row) => {
-      const eps = bySeries.get(row.id) || [];
-      const unwatchedCount = eps.filter((episode) => !watched.has(episode.id)).length;
-      return this.seriesCard(row, {
-        episodeCount: eps.length,
-        unwatchedCount,
-        seasonCount: seasonCount.get(row.id) || 0,
-      });
-    });
+    return (await this.seriesIndex(userId)).map((row) => this.seriesListCard(row));
   }
 
   async seriesGet(id: string, userId: string) {
     const row = await this.series.findOne({ where: { id } });
     if (!row) throw new NotFoundException('Series not found');
     await this.tmdbDetailsEnsure(row, 'tv');
-    await this.ratingsEnsure(row, 'tv');
+    this.ratingsRefreshLater('tv', row.id);
     const seasons = await this.seasons.find({ where: { seriesId: id }, order: { seasonNumber: 'ASC' } });
     const episodes = await this.episodes.find({ where: { seriesId: id }, relations: ['files'], order: { episodeNumber: 'ASC' } });
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE } });
@@ -517,6 +651,7 @@ export class LibraryService implements OnModuleInit {
         unwatchedCount: episodes.filter((episode) => !map.get(episode.id)?.watched).length,
         seasonCount: seasons.length,
       }),
+      tmdbId: row.tmdbId,
       overview: row.overview,
       backdropUrl: this.imageUrl(row.backdropPath),
       ...this.providerPublic(row.providerJson),
@@ -801,6 +936,154 @@ export class LibraryService implements OnModuleInit {
     return { ok: true };
   }
 
+  // ---------- Fix match / Unmatch (title page ⋯ menu) ----------
+
+  /**
+   * Points a movie or show at another TMDB title. Same type: the title is repointed in place, or
+   * merged into the library title that already has that TMDB id, so watch history, ratings and
+   * intro / credits markers stay. Movie ↔ TV: its files are filed as the other type (history can't
+   * carry over: a movie and an episode aren't the same thing). Returns where the title now lives.
+   */
+  async titleRematch(kind: 'movie' | 'series', id: string, body: { tmdbId?: number; as?: 'movie' | 'tv' }) {
+    const tmdbId = Number(body?.tmdbId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Pick a title to match');
+    const target = body?.as === 'tv' ? 'series' : body?.as === 'movie' ? 'movie' : kind;
+    if (kind === 'movie') {
+      const movie = await this.movies.findOne({ where: { id } });
+      if (!movie) throw new NotFoundException('Movie not found');
+      return target === 'movie' ? this.movieRepoint(movie, tmdbId) : this.movieToSeries(movie, tmdbId);
+    }
+    const show = await this.series.findOne({ where: { id } });
+    if (!show) throw new NotFoundException('Show not found');
+    return target === 'series' ? this.seriesRepoint(show, tmdbId) : this.seriesToMovie(show, tmdbId);
+  }
+
+  /** Every file of the title goes back to Unmatched; the title (and its watch history) is removed. */
+  async titleUnmatch(kind: 'movie' | 'series', id: string) {
+    if (kind === 'movie') {
+      const movie = await this.movies.findOne({ where: { id } });
+      if (!movie) throw new NotFoundException('Movie not found');
+      const result = await this.files.update({ movieId: id }, { movieId: null });
+      await this.states.delete({ itemKind: ItemKind.MOVIE, itemId: id });
+      await this.movies.delete({ id });
+      return { files: result.affected || 0 };
+    }
+    const show = await this.series.findOne({ where: { id } });
+    if (!show) throw new NotFoundException('Show not found');
+    const episodeIds = (await this.episodes.find({ where: { seriesId: id }, select: ['id'] })).map((row) => row.id);
+    let files = 0;
+    for (let i = 0; i < episodeIds.length; i += 400) {
+      const chunk = episodeIds.slice(i, i + 400);
+      files += (await this.files.update({ episodeId: In(chunk) }, { episodeId: null })).affected || 0;
+      await this.states.delete({ itemKind: ItemKind.EPISODE, itemId: In(chunk) });
+    }
+    await this.titleSeriesDelete(id);
+    return { files };
+  }
+
+  private titleDone(kind: 'movie' | 'series', row: { id: string; title: string; year?: number | null }) {
+    return { kind, id: row.id, title: row.title, year: row.year ?? null };
+  }
+
+  private async movieRepoint(movie: Movie, tmdbId: number) {
+    if (movie.tmdbId !== tmdbId) {
+      const other = await this.movies.findOne({ where: { tmdbId } });
+      if (other) {
+        await this.files.update({ movieId: movie.id }, { movieId: other.id });
+        await this.statesMove(ItemKind.MOVIE, movie.id, other.id);
+        await this.movies.delete({ id: movie.id });
+        return this.titleDone('movie', other);
+      }
+      movie.tmdbId = tmdbId;
+    }
+    // Saved only if TMDB answers, so a failed lookup leaves the old match in place.
+    return this.titleDone('movie', await this.match.movieRefresh(movie));
+  }
+
+  private async seriesRepoint(show: Series, tmdbId: number) {
+    if (show.tmdbId === tmdbId) return this.titleDone('series', await this.match.seriesRefresh(show));
+    const other = await this.series.findOne({ where: { tmdbId } });
+    if (other) {
+      // Every episode moves to the same season / episode number of the show already in the library.
+      const seasons = await this.seasons.find({ where: { seriesId: show.id }, relations: ['episodes', 'episodes.files'] });
+      for (const season of seasons) {
+        for (const episode of season.episodes || []) {
+          let moved: Episode | null = null;
+          for (const file of episode.files || []) moved = await this.match.episodeLink(file, tmdbId, season.seasonNumber, episode.episodeNumber);
+          if (!moved) continue;
+          await this.statesMove(ItemKind.EPISODE, episode.id, moved.id);
+          await this.files.query('UPDATE media_segments SET episodeId = ? WHERE episodeId = ?', [moved.id, episode.id]);
+        }
+      }
+      await this.titleSeriesDelete(show.id);
+      return this.titleDone('series', other);
+    }
+    show.tmdbId = tmdbId;
+    const saved = await this.match.seriesRefresh(show);
+    await this.match.seriesEpisodesRefresh(saved);
+    return this.titleDone('series', saved);
+  }
+
+  private async movieToSeries(movie: Movie, tmdbId: number) {
+    const files = await this.files.find({ where: { movieId: movie.id } });
+    const numbered = files.map((file) => ({ file, parsed: mediaPathParse(file.path) }));
+    const unknown = numbered.find((row) => row.parsed?.kind !== 'episode');
+    if (unknown) {
+      throw new BadRequestException(`Can't tell the season and episode from "${path.basename(unknown.file.path)}". Unmatch it and match the episode from Unmatched instead.`);
+    }
+    let episode: Episode | null = null;
+    for (const row of numbered) {
+      if (row.parsed?.kind !== 'episode') continue;
+      episode = await this.match.episodeLink(row.file, tmdbId, row.parsed.season, row.parsed.episode);
+    }
+    await this.states.delete({ itemKind: ItemKind.MOVIE, itemId: movie.id });
+    await this.movies.delete({ id: movie.id });
+    const show = episode ? await this.series.findOne({ where: { id: episode.seriesId } }) : null;
+    if (!show) throw new BadRequestException('This movie has no files to match');
+    return this.titleDone('series', show);
+  }
+
+  private async seriesToMovie(show: Series, tmdbId: number) {
+    const episodes = await this.episodes.find({ where: { seriesId: show.id }, relations: ['files'] });
+    let movie: Movie | null = null;
+    for (const episode of episodes) {
+      for (const file of episode.files || []) movie = await this.match.movieLink(file, tmdbId);
+    }
+    if (!movie) throw new BadRequestException('This show has no files to match');
+    const ids = episodes.map((row) => row.id);
+    for (let i = 0; i < ids.length; i += 400) {
+      await this.states.delete({ itemKind: ItemKind.EPISODE, itemId: In(ids.slice(i, i + 400)) });
+    }
+    await this.titleSeriesDelete(show.id);
+    return this.titleDone('movie', movie);
+  }
+
+  /** Removes a show with its seasons and episodes (explicitly: SQLite may not enforce cascades). */
+  private async titleSeriesDelete(seriesId: string) {
+    await this.episodes.delete({ seriesId });
+    await this.seasons.delete({ seriesId });
+    await this.series.delete({ id: seriesId });
+  }
+
+  /** Moves watch history from one title to another; where both exist, keeps "watched" and the newer position. */
+  private async statesMove(kind: ItemKind, fromId: string, toId: string) {
+    if (fromId === toId) return;
+    const rows = await this.states.find({ where: { itemKind: kind, itemId: fromId } });
+    for (const row of rows) {
+      const there = await this.states.findOne({ where: { userId: row.userId, itemKind: kind, itemId: toId } });
+      if (!there) {
+        await this.states.update({ id: row.id }, { itemId: toId });
+        continue;
+      }
+      const newer = new Date(row.updatedAt).getTime() > new Date(there.updatedAt).getTime();
+      await this.states.update({ id: there.id }, {
+        watched: there.watched || row.watched,
+        ...(newer ? { positionSeconds: row.positionSeconds, durationSeconds: row.durationSeconds, updatedAt: row.updatedAt } : {}),
+      });
+      await this.states.delete({ id: row.id });
+    }
+  }
+
   async itemRefresh(kind: 'movie' | 'series' | 'album', id: string) {
     if (kind === 'movie') {
       const movie = await this.movies.findOne({ where: { id } });
@@ -984,7 +1267,6 @@ export class LibraryService implements OnModuleInit {
     if (row.itemKind === ItemKind.MOVIE) {
       const movie = await this.movies.findOne({ where: { id: row.itemId }, relations: ['files'] });
       if (!movie) return null;
-      const meta = this.providerPublic(movie.providerJson);
       return {
         id: row.id,
         itemKind: row.itemKind,
@@ -999,8 +1281,8 @@ export class LibraryService implements OnModuleInit {
         quality: this.qualityFromFiles(movie.files),
         hdr: this.hdrFromFiles(movie.files),
         year: movie.year,
-        rating: meta.rating,
-        runtime: meta.runtime,
+        rating: movie.listRating,
+        runtime: movie.listRuntime,
         overview: movie.overview,
       };
     }
@@ -1010,8 +1292,7 @@ export class LibraryService implements OnModuleInit {
         relations: ['series', 'season', 'files'],
       });
       if (!episode) return null;
-      const meta = this.providerPublic(episode.series?.providerJson);
-      const runtime = episode.files?.[0]?.duration ? Math.round(episode.files[0].duration / 60) : meta.runtime;
+      const runtime = episode.files?.[0]?.duration ? Math.round(episode.files[0].duration / 60) : episode.series?.listRuntime ?? null;
       return {
         id: row.id,
         itemKind: row.itemKind,
@@ -1027,7 +1308,7 @@ export class LibraryService implements OnModuleInit {
         quality: this.qualityFromFiles(episode.files),
         hdr: this.hdrFromFiles(episode.files),
         year: episode.series?.year || null,
-        rating: meta.rating,
+        rating: episode.series?.listRating ?? null,
         runtime,
         overview: episode.overview,
         seasonNumber: episode.season?.seasonNumber || 0,
@@ -1091,6 +1372,7 @@ export class LibraryService implements OnModuleInit {
       const detail = kind === 'movie' ? await this.tmdb.movieGet(row.tmdbId) : await this.tmdb.seriesGet(row.tmdbId);
       const next = (detail.raw || {}) as Record<string, any>;
       if (raw.mnScores) next.mnScores = raw.mnScores;
+      if (raw.mnScoresCheckedAt) next.mnScoresCheckedAt = raw.mnScoresCheckedAt;
       row.providerJson = JSON.stringify(next);
       if (detail.overview && !row.overview) row.overview = detail.overview;
       if (kind === 'movie') await this.movies.save(row as Movie);
@@ -1100,24 +1382,104 @@ export class LibraryService implements OnModuleInit {
     }
   }
 
+  /**
+   * Looks up missing ratings in the background, so a detail page never waits on the rating sites:
+   * it answers with the stored scores, and new ones show on the next visit. Re-reads the row so a
+   * stale copy is never saved; one lookup per title at a time.
+   */
+  private ratingsRefreshLater(kind: 'movie' | 'tv', id: string): Promise<boolean> {
+    const key = `${kind}:${id}`;
+    const running = this.ratingsInflight.get(key);
+    if (running) return running;
+    const job = (async () => {
+      try {
+        const row = kind === 'movie'
+          ? await this.movies.findOne({ where: { id } })
+          : await this.series.findOne({ where: { id } });
+        if (row) await this.ratingsEnsure(row, kind);
+        return true;
+      } catch (err) {
+        // Not stored: the title is looked up again on the next visit / backfill round.
+        this.logger.debug(`Ratings refresh ${key} failed: ${err instanceof Error ? err.message : err}`);
+        return !(err instanceof RatingsUnavailableError);
+      }
+    })().finally(() => this.ratingsInflight.delete(key));
+    this.ratingsInflight.set(key, job);
+    return job;
+  }
+
+  /**
+   * Fills in ratings for every show and movie that has none yet (no IMDb score, not checked in the
+   * last 30 days), slowly, so first visits are fast too. Runs after startup, then daily.
+   */
+  private async ratingsBackfill() {
+    if (this.ratingsBackfillRunning || this.destroyed) return;
+    this.ratingsBackfillRunning = true;
+    let done = 0;
+    let retrySoon = false;
+    try {
+      const since = Date.now() - RATINGS_RECHECK_MS;
+      const needs = (table: 'movies' | 'series') => `
+        SELECT id FROM ${table}
+         WHERE tmdbId IS NOT NULL
+           AND CASE WHEN json_valid(providerJson) THEN
+                 NOT EXISTS (SELECT 1 FROM json_each(providerJson, '$.mnScores') j WHERE json_extract(j.value, '$.src') = 'IMDb')
+                 AND COALESCE(json_extract(providerJson, '$.mnScoresCheckedAt'), 0) < ?
+               ELSE 0 END`;
+      const shows: Array<{ id: string }> = await this.series.query(needs('series'), [since]);
+      const films: Array<{ id: string }> = await this.movies.query(needs('movies'), [since]);
+      const queue = [
+        ...shows.map((row) => ({ kind: 'tv' as const, id: row.id })),
+        ...films.map((row) => ({ kind: 'movie' as const, id: row.id })),
+      ];
+      for (const item of queue) {
+        if (this.destroyed) return;
+        if (!(await this.ratingsRefreshLater(item.kind, item.id))) {
+          // Rating sites unreachable: stop and try again in an hour rather than burn the list.
+          this.logger.warn(`Ratings backfill paused after ${done}: rating sites not reachable`);
+          retrySoon = true;
+          return;
+        }
+        done += 1;
+        await new Promise((resolve) => setTimeout(resolve, RATINGS_BACKFILL_STEP_MS));
+      }
+      if (queue.length) this.logger.log(`Ratings backfill: looked up ${done} title(s) (${shows.length} shows, ${films.length} movies)`);
+    } catch (err) {
+      this.logger.warn(`Ratings backfill stopped after ${done}: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      this.ratingsBackfillRunning = false;
+      if (!this.destroyed) {
+        this.ratingsTimer = setTimeout(() => void this.ratingsBackfill(), retrySoon ? RATINGS_BACKFILL_RETRY_MS : RATINGS_BACKFILL_EVERY_MS);
+      }
+    }
+  }
+
   private async ratingsEnsure(row: Movie | Series, kind: 'movie' | 'tv') {
     let raw: Record<string, any> = {};
     try { raw = row.providerJson ? JSON.parse(row.providerJson) : {}; } catch { raw = {}; }
     const tmdbScore = Number(raw.vote_average) || null;
     const cached = this.ratings.parseCached(row.providerJson);
     if (!this.ratings.needsRefresh(cached, tmdbScore)) return;
+    // Looked up recently and still incomplete (e.g. no IMDb rating exists): don't make every visit
+    // wait on the rating sites again; the stored result is used until the next recheck.
+    const checkedAt = Number(raw.mnScoresCheckedAt) || 0;
+    if (Date.now() - checkedAt < RATINGS_RECHECK_MS) return;
     let imdbId = this.ratings.imdbIdFrom(row.providerJson);
     if (!imdbId && row.tmdbId) {
       try {
         const ids = await this.tmdb.externalIds(kind, row.tmdbId);
         imdbId = ids?.imdb_id || null;
-      } catch {
+      } catch (err) {
+        // TMDB doesn't know the title: no IMDb id. Anything else (offline, no key): don't store.
+        if (!(err instanceof Error && /^TMDB 404\b/.test(err.message))) {
+          throw new RatingsUnavailableError(err instanceof Error ? err.message : String(err));
+        }
         imdbId = null;
       }
     }
     const scores = await this.ratings.scoresGet({ imdbId, kind, tmdbScore, cached });
-    if (!scores.length) return;
-    row.providerJson = this.ratings.mergeInto(row.providerJson, scores);
+    // Stored even when nothing was found, with the check time, so the next visit is instant.
+    row.providerJson = this.ratings.mergeInto(row.providerJson, scores.length ? scores : cached, Date.now());
     if (kind === 'movie') await this.movies.save(row as Movie);
     else await this.series.save(row as Series);
   }
@@ -1335,75 +1697,13 @@ export class LibraryService implements OnModuleInit {
       await segments.delete({ fileId: In(chunk) });
       await analyses.delete({ fileId: In(chunk) });
     }
-    const fingerprints = fingerprintsDirGet();
-    for (const fileId of fileIds) {
-      const dest = path.join(fingerprints, `${fileId}.json`);
-      try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch { /* ignore */ }
-    }
+    // Fingerprint and audio caches are kept (named by content): a re-added file reuses them, and
+    // segment detection prunes caches of content gone for a month.
   }
 
-  private async emptyTitlesSweep() {
-    const files = await this.files.find({ select: ['movieId', 'episodeId', 'trackId'] });
-    const usedMovies = new Set(files.map((file) => file.movieId).filter(Boolean));
-    const usedEpisodes = new Set(files.map((file) => file.episodeId).filter(Boolean));
-    const usedTracks = new Set(files.map((file) => file.trackId).filter(Boolean));
-
-    const movies = await this.movies.find({ select: ['id'] });
-    for (const movie of movies) {
-      if (usedMovies.has(movie.id)) continue;
-      await this.states.delete({ itemKind: ItemKind.MOVIE, itemId: movie.id });
-      await this.movies.delete({ id: movie.id });
-      this.imageDirRemove('movies', movie.id);
-    }
-
-    const seasonIds = new Set<string>();
-    const seriesIds = new Set<string>();
-    const episodes = await this.episodes.find({ select: ['id', 'seasonId', 'seriesId'] });
-    for (const episode of episodes) {
-      if (usedEpisodes.has(episode.id)) continue;
-      await this.states.delete({ itemKind: ItemKind.EPISODE, itemId: episode.id });
-      seasonIds.add(episode.seasonId);
-      seriesIds.add(episode.seriesId);
-      await this.episodes.delete({ id: episode.id });
-      this.imageDirRemove('episodes', episode.id);
-    }
-    for (const seasonId of seasonIds) {
-      if (await this.episodes.count({ where: { seasonId } })) continue;
-      await this.seasons.delete({ id: seasonId });
-      this.imageDirRemove('seasons', seasonId);
-    }
-    for (const seriesId of seriesIds) {
-      if (await this.episodes.count({ where: { seriesId } })) continue;
-      await this.seasons.delete({ seriesId });
-      await this.series.delete({ id: seriesId });
-      this.imageDirRemove('series', seriesId);
-    }
-
-    const albumIds = new Set<string>();
-    const artistIds = new Set<string>();
-    const tracks = await this.tracks.find({ select: ['id', 'albumId', 'artistId'] });
-    for (const track of tracks) {
-      if (usedTracks.has(track.id)) continue;
-      await this.states.delete({ itemKind: ItemKind.TRACK, itemId: track.id });
-      albumIds.add(track.albumId);
-      artistIds.add(track.artistId);
-      await this.tracks.delete({ id: track.id });
-    }
-    for (const albumId of albumIds) {
-      if (await this.tracks.count({ where: { albumId } })) continue;
-      await this.albums.delete({ id: albumId });
-      this.imageDirRemove('albums', albumId);
-    }
-    for (const artistId of artistIds) {
-      if (await this.tracks.count({ where: { artistId } })) continue;
-      if (await this.albums.count({ where: { artistId } })) continue;
-      await this.artists.delete({ id: artistId });
-    }
-  }
-
-  private imageDirRemove(kind: string, id: string) {
-    const dest = path.join(dataDirEnsure(), 'images', kind, id);
-    try { fs.rmSync(dest, { recursive: true, force: true }); } catch { /* ignore */ }
+  /** Titles with no files left (shared with the scanner, see TitleSweepService). */
+  private emptyTitlesSweep() {
+    return this.sweep.run();
   }
 
   private lanAddresses(): string[] {

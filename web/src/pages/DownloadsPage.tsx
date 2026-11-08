@@ -140,7 +140,12 @@ const fileAsTitle = (rows: IDownloadIntake[]) => {
   return lead.title || pathBase(lead.sourcePath);
 };
 
-const intakeBlocksOf = (rows: IDownloadIntake[]): IntakeBlock[] => {
+/**
+ * Blocks to file: one per movie/file, one per TV season group. A season block lists every episode
+ * of its group from `all` (the whole intake), because "Move to TV" files the whole group, including
+ * episodes that came in other downloads.
+ */
+const intakeBlocksOf = (rows: IDownloadIntake[], all: IDownloadIntake[] = rows): IntakeBlock[] => {
   const order: string[] = [];
   const map = new Map<string, IDownloadIntake[]>();
   for (const row of rows) {
@@ -152,7 +157,10 @@ const intakeBlocksOf = (rows: IDownloadIntake[]): IntakeBlock[] => {
     map.get(key)?.push(row);
   }
   return order.map((key) => {
-    const grouped = (map.get(key) || []).slice().sort((a, b) => (a.episodeNumber || 0) - (b.episodeNumber || 0));
+    const own = map.get(key) || [];
+    const groupKey = own[0]?.kind === 'episode' ? own[0].groupKey : null;
+    const members = groupKey ? all.filter((row) => row.kind === 'episode' && row.groupKey === groupKey) : own;
+    const grouped = (members.length ? members : own).slice().sort((a, b) => (a.episodeNumber || 0) - (b.episodeNumber || 0));
     return { key, rows: grouped, season: Boolean(grouped[0]?.kind === 'episode' && grouped[0]?.groupKey) };
   });
 };
@@ -282,7 +290,7 @@ export const DownloadsPage = () => {
   const foundLabel = found.length
     ? `${found.length} link${found.length === 1 ? '' : 's'} found · ${supported.length} Rapidgator${found.length - supported.length ? ` · ${found.length - supported.length} on a host without an adapter yet` : ''}`
     : 'No host links found yet';
-  const loose = useMemo(() => intakeBlocksOf(looseIntakeOf(packages, intake)), [packages, intake]);
+  const loose = useMemo(() => intakeBlocksOf(looseIntakeOf(packages, intake), intake), [packages, intake]);
 
   const add = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -414,7 +422,7 @@ export const DownloadsPage = () => {
           <PackageCard
             key={pkg.id}
             pkg={pkg}
-            files={intakeBlocksOf(intakeForPackage(pkg, intake))}
+            files={intakeBlocksOf(intakeForPackage(pkg, intake), intake)}
             open={openIds[pkg.id] ?? !['extracted', 'needs_password', 'failed'].includes(pkg.status)}
             password={passwords[pkg.id] || ''}
             onOpen={(value) => setOpenIds((prev) => ({ ...prev, [pkg.id]: value }))}
@@ -455,7 +463,7 @@ export const DownloadsPage = () => {
             <textarea
               autoFocus
               rows={8}
-              className="min-h-[168px] w-full resize-y rounded-lg bg-bg px-3 py-3 font-mono text-xs leading-[1.55] text-text-1 outline-none focus:border-accent"
+              className="min-h-[168px] w-full resize-y rounded-lg bg-bg px-3 py-3 font-mono text-xs leading-[1.55] text-text-1 outline-none"
               style={{ border: `1px solid ${pasteBorder}` }}
               placeholder="Paste a whole post or a list of links. Rapidgator links are picked out of the text; one paste becomes one package."
               value={text}
@@ -463,7 +471,7 @@ export const DownloadsPage = () => {
             />
             {hasText ? <span className="text-xs" style={{ color: foundColor }}>{foundLabel}</span> : null}
             <input
-              className="h-10 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none focus:border-accent"
+              className="h-10 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none"
               placeholder="Archive password (optional)"
               value={archivePassword}
               onChange={(event) => setArchivePassword(event.target.value)}
@@ -721,7 +729,7 @@ const PackageCard = ({
             <span className="text-[13px] text-text-2">Tried {pkg.passwordTriedCount} saved password{pkg.passwordTriedCount === 1 ? '' : 's'}. A password that works is saved to the list.</span>
           </div>
           <input
-            className="h-[38px] min-w-0 flex-[0_1_220px] rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none focus:border-accent"
+            className="h-[38px] min-w-0 flex-[0_1_220px] rounded-lg border border-line bg-bg px-3 font-mono text-[13px] outline-none"
             placeholder="Archive password"
             value={password}
             onChange={(event) => onPassword(event.target.value)}
@@ -904,7 +912,7 @@ const FilingBox = ({ rows, season }: { rows: IDownloadIntake[]; season: boolean 
   const warn = intakeWarn(lead) || moving;
   const pct = Math.round(rows.reduce((sum, row) => sum + (row.status === 'copied' ? 100 : row.filePercent || 0), 0) / Math.max(1, rows.length));
   const copied = rows.filter((row) => row.status === 'copied').length;
-  const pathValue = season
+  const pathValue = season && rows.length > 1
     ? pathDir(lead.destPath || lead.proposedPath || lead.sourcePath)
     : (lead.destPath || lead.proposedPath || lead.sourcePath);
   const noteColor = moving || unmatched || rows.some((row) => row.status === 'review') ? '#E8BC5A' : rows.some((row) => row.status === 'failed') ? '#FF6369' : '#85837D';
@@ -938,7 +946,12 @@ const FilingBox = ({ rows, season }: { rows: IDownloadIntake[]; season: boolean 
           {rows.map((row) => (
             <div key={row.id} className="flex min-w-0 items-baseline gap-2">
               <span className="w-[52px] shrink-0 font-mono text-[11px] text-text-3">{epCode(row) || '—'}</span>
-              <span className="min-w-0 flex-1 truncate text-[13px]">{row.episodeTitle || pathBase(row.proposedPath || row.sourcePath)}</span>
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-xs"
+                title={row.destPath || row.proposedPath || row.sourcePath}
+              >
+                {pathBase(row.destPath || row.proposedPath || row.sourcePath)}
+              </span>
               {row.status === 'copied' ? <span className="shrink-0 font-mono text-[10px] text-[#3DD68C]">done</span> : null}
               {row.status === 'moving' ? <span className="shrink-0 font-mono text-[10px] text-accent">{Math.round(row.filePercent || 0)}%</span> : null}
             </div>
@@ -969,7 +982,7 @@ const FilingBox = ({ rows, season }: { rows: IDownloadIntake[]; season: boolean 
                 });
               }}
             >
-              {moveLabel(lead.kind)}
+              {season && rows.length > 1 ? `Move ${rows.length} episodes to TV` : moveLabel(lead.kind)}
             </button>
           ) : null}
           <button
@@ -994,7 +1007,7 @@ const FilingBox = ({ rows, season }: { rows: IDownloadIntake[]; season: boolean 
       {open && !moving ? (
         <div className="flex max-w-[640px] flex-col gap-2.5 rounded-[10px] border border-line bg-surface-1 p-3">
           <span className="font-mono text-[10px] tracking-[0.08em] text-text-3">SEARCH TMDB FOR A DIFFERENT TITLE</span>
-          <div className="flex h-[38px] items-center gap-2 rounded-lg border border-line bg-bg px-3 focus-within:border-accent">
+          <div className="flex h-[38px] items-center gap-2 rounded-lg border border-line bg-bg px-3">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#85837D" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
             <input
               className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"

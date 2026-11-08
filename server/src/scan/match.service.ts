@@ -28,6 +28,11 @@ const MATCH_CONCURRENCY = 36;
 const LINK_CONCURRENCY = 8;
 const MUSIC_CONCURRENCY = 2;
 const IMAGE_BACKFILL_CONCURRENCY = 16;
+// TMDB had no still / season poster: ask again after this long (new episodes get stills later).
+const IMAGE_RECHECK_DAYS = 14;
+const imageCheckedRecently = (at: Date | string | null | undefined) => (
+  Boolean(at) && Date.now() - new Date(at as Date).getTime() < IMAGE_RECHECK_DAYS * 864e5
+);
 
 const isUniqueError = (err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
@@ -56,16 +61,17 @@ export class MatchService {
     private readonly tvMatcher: TvMatcher,
   ) {}
 
-  async matchStart(opts: { kind?: MatchKind; fileIds?: string[] } = {}): Promise<boolean> {
+  /** `rootIds`: only files in these library folders (a folder's own Scan / Match). */
+  async matchStart(opts: { kind?: MatchKind; fileIds?: string[]; rootIds?: string[] } = {}): Promise<boolean> {
     return this.jobs.run(() => this.matchUnmatched(opts));
   }
 
-  async matchUnmatched(opts: { kind?: MatchKind; fileIds?: string[] } = {}): Promise<void> {
+  async matchUnmatched(opts: { kind?: MatchKind; fileIds?: string[]; rootIds?: string[] } = {}): Promise<void> {
     this.movieMatcher.cacheClear();
     this.tvMatcher.cacheClear();
     const files = await this.unmatchedFiles(opts);
     if (!files.length) {
-      await this.episodeStillsBackfill();
+      await this.episodeStillsBackfill(undefined, opts.rootIds);
       this.jobs.emit('done', 0, 0, 'No unmatched files');
       return;
     }
@@ -126,7 +132,7 @@ export class MatchService {
       }
     });
     this.jobs.throwIfCancelled();
-    await this.episodeStillsBackfill();
+    await this.episodeStillsBackfill(undefined, opts.rootIds);
     const leftover = files.length - matched;
     this.jobs.emit('done', files.length, files.length, `Matched ${matched} file(s), ${leftover} still unmatched`);
   }
@@ -223,6 +229,40 @@ export class MatchService {
     await this.series.save(series);
     await this.seriesImagesBackfill(series);
     return series;
+  }
+
+  /**
+   * After a show is pointed at a different TMDB entry (Fix match): re-reads every season it has
+   * from the new entry and rewrites season / episode names, overviews, air dates and artwork in
+   * place, keeping their ids (so watch history and intro / credits markers stay). Episodes the
+   * new entry doesn't have keep their numbers with a placeholder name and no still.
+   */
+  async seriesEpisodesRefresh(series: Series): Promise<void> {
+    if (!series.tmdbId) return;
+    const seasons = await this.seasons.find({ where: { seriesId: series.id }, relations: ['episodes'] });
+    for (const season of seasons) {
+      const detail = await this.tmdb.seasonGet(series.tmdbId, season.seasonNumber);
+      await this.seasons.update({ id: season.id }, {
+        tmdbId: detail?.id || null,
+        title: detail?.name || `Season ${season.seasonNumber}`,
+        posterPath: detail?.posterPath
+          ? await this.tmdb.imageDownload(detail.posterPath, `seasons/${season.id}/poster.jpg`)
+          : null,
+        posterCheckedAt: detail && !detail.posterPath ? new Date() : null,
+      });
+      const byNumber = new Map((detail?.episodes || []).map((row) => [row.episodeNumber, row]));
+      await mapPool(season.episodes || [], IMAGE_BACKFILL_CONCURRENCY, async (episode) => {
+        const ep = byNumber.get(episode.episodeNumber);
+        await this.episodes.update({ id: episode.id }, {
+          tmdbId: ep?.id || null,
+          title: ep?.title || `Episode ${episode.episodeNumber}`,
+          overview: ep?.overview || null,
+          airDate: ep?.airDate || null,
+          stillPath: ep?.stillPath ? await this.tmdb.imageDownload(ep.stillPath, `episodes/${episode.id}/still.jpg`) : null,
+          stillCheckedAt: detail && !ep?.stillPath ? new Date() : null,
+        });
+      });
+    }
   }
 
   async musicIdentify(file: MediaFile) {
@@ -620,15 +660,32 @@ export class MatchService {
     return episode;
   }
 
-  private async episodeStillsBackfill(seriesId?: string): Promise<void> {
+  /** Missing stills / season posters: one show, the shows in `rootIds`' folders, or all shows. */
+  private async episodeStillsBackfill(seriesId?: string, rootIds?: string[]): Promise<void> {
     if (seriesId) {
       const series = await this.series.findOne({ where: { id: seriesId } });
       if (series) await this.seriesImagesBackfill(series);
       return;
     }
-    const missingEpisodes = await this.episodes.find({ where: { stillPath: IsNull() }, select: ['id', 'seriesId'] });
-    const missingSeasons = await this.seasons.find({ where: { posterPath: IsNull() }, select: ['id', 'seriesId'] });
-    const ids = [...new Set([...missingEpisodes, ...missingSeasons].map((row) => row.seriesId))];
+    const recheck = `datetime('now', '-${IMAGE_RECHECK_DAYS} days')`;
+    const missingEpisodes = await this.episodes.createQueryBuilder('e')
+      .select(['e.id', 'e.seriesId'])
+      .where(`e.stillPath IS NULL AND (e.stillCheckedAt IS NULL OR e.stillCheckedAt < ${recheck})`)
+      .getMany();
+    const missingSeasons = await this.seasons.createQueryBuilder('s')
+      .select(['s.id', 's.seriesId'])
+      .where(`s.posterPath IS NULL AND (s.posterCheckedAt IS NULL OR s.posterCheckedAt < ${recheck})`)
+      .getMany();
+    let ids = [...new Set([...missingEpisodes, ...missingSeasons].map((row) => row.seriesId))];
+    if (rootIds?.length && ids.length) {
+      const inFolders: Array<{ seriesId: string }> = await this.files.query(
+        `SELECT DISTINCT e.seriesId FROM media_files f JOIN episodes e ON e.id = f.episodeId
+          WHERE f.libraryRootId IN (${rootIds.map(() => '?').join(',')})`,
+        rootIds,
+      );
+      const keep = new Set(inFolders.map((row) => row.seriesId));
+      ids = ids.filter((id) => keep.has(id));
+    }
     if (!ids.length) return;
     const rows = await this.series.find({ where: { id: In(ids) } });
     await mapPool(rows, 4, (row) => this.seriesImagesBackfill(row));
@@ -638,11 +695,15 @@ export class MatchService {
     if (!series.tmdbId) return;
     const seasons = await this.seasons.find({ where: { seriesId: series.id }, relations: ['episodes'] });
     for (const season of seasons) {
-      const missingEps = (season.episodes || []).filter((episode) => !episode.stillPath);
-      if (season.posterPath && !missingEps.length) continue;
+      const missingEps = (season.episodes || []).filter((episode) => !episode.stillPath && !imageCheckedRecently(episode.stillCheckedAt));
+      const wantPoster = !season.posterPath && !imageCheckedRecently(season.posterCheckedAt);
+      if (!wantPoster && !missingEps.length) continue;
       const seasonDetail = await this.tmdb.seasonGet(series.tmdbId, season.seasonNumber);
       if (!seasonDetail) continue;
-      if (!season.posterPath && seasonDetail.posterPath) {
+      if (wantPoster && !seasonDetail.posterPath) {
+        await this.seasons.update({ id: season.id }, { posterCheckedAt: new Date() });
+      }
+      if (wantPoster && seasonDetail.posterPath) {
         const saved = await this.tmdb.imageDownload(seasonDetail.posterPath, `seasons/${season.id}/poster.jpg`);
         if (!saved) {
           this.logger.error(`Season poster download failed ${series.title} S${season.seasonNumber} ${seasonDetail.posterPath}`);
@@ -656,6 +717,7 @@ export class MatchService {
         const epDetail = byNumber.get(episode.episodeNumber);
         if (!epDetail?.stillPath) {
           this.logger.warn(`TMDB has no still for ${series.title} S${season.seasonNumber}E${episode.episodeNumber}`);
+          await this.episodes.update({ id: episode.id }, { stillCheckedAt: new Date() });
           return;
         }
         const saved = await this.tmdb.imageDownload(epDetail.stillPath, `episodes/${episode.id}/still.jpg`);
@@ -669,13 +731,14 @@ export class MatchService {
     }
   }
 
-  private async unmatchedFiles(opts: { kind?: MatchKind; fileIds?: string[] }): Promise<MediaFile[]> {
+  private async unmatchedFiles(opts: { kind?: MatchKind; fileIds?: string[]; rootIds?: string[] }): Promise<MediaFile[]> {
     const where: Record<string, unknown> = {
       movieId: IsNull(),
       episodeId: IsNull(),
       trackId: IsNull(),
       damageError: IsNull(),
     };
+    if (opts.rootIds?.length) where.libraryRootId = In(opts.rootIds);
     if (opts.fileIds?.length) {
       const chunks: MediaFile[] = [];
       for (let i = 0; i < opts.fileIds.length; i += 400) {

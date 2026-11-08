@@ -1,6 +1,7 @@
 import { MouseEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { posterTone } from '../lib/format';
+import { ArtImage } from './ArtImage';
 import { Menu } from './Menu';
 
 interface IPosterCardProps {
@@ -52,7 +53,7 @@ export const PosterCard = ({
           style={{ background: imageUrl ? '#141417' : posterTone(title) }}
         >
           {imageUrl ? (
-            <img src={imageUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" />
+            <ArtImage src={imageUrl} className="art-edge" />
           ) : (
             <span
               className={`relative z-[1] text-balance font-display font-bold leading-[1.05] text-white/80 transition-opacity duration-150 ${overlaySize} ${menuOpen ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0'}`}

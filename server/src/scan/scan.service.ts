@@ -2,14 +2,19 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import fs from 'fs';
 import path from 'path';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AUDIO_EXTENSIONS, HdrKind, LibraryKind, VIDEO_EXTENSIONS } from '../common/enums';
 import { mapPool } from '../common/limit';
-import { fingerprintsDirGet } from '../config/data-dir';
 import { LibraryRoot, MediaFile, MediaSegment, SegmentAnalysis } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { IScanProgress, isJobCancelled, LibraryJobService } from './library-job.service';
 import { MatchKind, MatchService } from './match.service';
+import { TitleSweepService } from './title-sweep.service';
+
+// More files than this gone from one folder at once looks like a moved / remapped drive, not
+// deletions: nothing is removed and the scan says so.
+const GONE_GUARD_MIN = 50;
+const GONE_GUARD_SHARE = 0.25;
 
 const SCAN_CONCURRENCY = (() => {
   const raw = Number(process.env.MEDIA_NINJA_SCAN_CONCURRENCY);
@@ -29,6 +34,7 @@ export class ScanService {
     private readonly ffmpeg: FfmpegService,
     private readonly jobs: LibraryJobService,
     private readonly match: MatchService,
+    private readonly sweep: TitleSweepService,
   ) {}
 
   progressGet(): IScanProgress {
@@ -47,28 +53,35 @@ export class ScanService {
         return;
       }
       let index = 0;
+      let removed = 0;
       for (const root of list) {
         this.jobs.throwIfCancelled();
         index += 1;
         this.jobs.emit('scanning', index, list.length, `Scanning ${root.path}`, root.id);
-        await this.rootScan(root);
+        removed += await this.rootScan(root);
       }
       this.jobs.throwIfCancelled();
       if (opts.matchAfter !== false) {
         await this.match.matchUnmatched(this.matchScope(list));
+        // After matching, so a renamed file is linked to its episode / movie again first and keeps
+        // its watch history; titles left with no files at all are then removed.
+        if (removed) await this.sweep.run();
         return;
       }
       this.jobs.emit('done', list.length, list.length, 'Scan complete');
     });
   }
 
-  private matchScope(list: LibraryRoot[]): { kind?: MatchKind } {
+  /** Match only what was just scanned: these folders' files (not every folder of the same type). */
+  private matchScope(list: LibraryRoot[]): { kind?: MatchKind; rootIds: string[] } {
     const kinds = [...new Set(list.map((root) => root.kind))];
-    if (kinds.length === 1 && kinds[0] !== LibraryKind.MIXED) return { kind: kinds[0] as MatchKind };
-    return {};
+    const rootIds = list.map((root) => root.id);
+    if (kinds.length === 1 && kinds[0] !== LibraryKind.MIXED) return { kind: kinds[0] as MatchKind, rootIds };
+    return { rootIds };
   }
 
-  private async rootScan(root: LibraryRoot) {
+  /** Scans one folder; returns how many entries were removed for files that are gone. */
+  private async rootScan(root: LibraryRoot): Promise<number> {
     const discovered = this.walk(root.path, root.kind);
     this.logger.log(`Probing ${discovered.length} file(s) in ${root.path} (${SCAN_CONCURRENCY} at a time)`);
     let current = 0;
@@ -84,6 +97,36 @@ export class ScanService {
       }
     });
     this.jobs.throwIfCancelled();
+    return this.goneFilesRemove(root, discovered);
+  }
+
+  /**
+   * Removes entries for files that no longer exist (renamed, moved or deleted on disk), so they
+   * don't linger and get matched again from their old name. Only when the folder itself is
+   * reachable, and only files confirmed missing: an unplugged drive or an unreadable subfolder
+   * never empties the library.
+   */
+  private async goneFilesRemove(root: LibraryRoot, discovered: string[]): Promise<number> {
+    if (!fs.existsSync(root.path)) return 0;
+    const seen = new Set(discovered.map((filePath) => filePath.toLowerCase()));
+    const rows = await this.files.find({ where: { libraryRootId: root.id }, select: ['id', 'path'] });
+    const gone = rows.filter((row) => !seen.has(row.path.toLowerCase()) && !fs.existsSync(row.path));
+    if (!gone.length) return 0;
+    if (gone.length > GONE_GUARD_MIN && gone.length > rows.length * GONE_GUARD_SHARE) {
+      const message = `${gone.length} of ${rows.length} files in ${root.path} are missing; left in the library in case the drive moved`;
+      this.logger.warn(message);
+      this.jobs.emit('scanning', 0, 0, message, root.id);
+      return 0;
+    }
+    const ids = gone.map((row) => row.id);
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      await this.segments.delete({ fileId: In(chunk) });
+      await this.analyses.delete({ fileId: In(chunk) });
+      await this.files.delete({ id: In(chunk) });
+    }
+    this.logger.log(`Removed ${gone.length} file(s) no longer on disk from ${root.path}: ${gone.slice(0, 5).map((row) => path.basename(row.path)).join(', ')}${gone.length > 5 ? ', …' : ''}`);
+    return gone.length;
   }
 
   private walk(rootPath: string, kind: LibraryKind): string[] {
@@ -170,9 +213,8 @@ export class ScanService {
       Object.assign(existing, payload);
       await this.files.save(existing);
       await this.segments.delete({ fileId: existing.id });
+      // Segment caches are named by size + mtime, so the changed file simply gets fresh ones.
       await this.analyses.delete({ fileId: existing.id });
-      const fingerprint = path.join(fingerprintsDirGet(), `${existing.id}.json`);
-      if (fs.existsSync(fingerprint)) fs.unlinkSync(fingerprint);
       return;
     }
     const file = this.files.create(payload);

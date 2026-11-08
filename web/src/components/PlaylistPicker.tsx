@@ -193,7 +193,7 @@ export const NewPlaylistDialog = ({
             onKeyDown={(event) => { if (event.key === 'Enter') void create(); if (event.key === 'Escape') onClose(); }}
             autoFocus
             placeholder="Playlist name"
-            className="h-11 rounded-lg border border-line bg-bg px-3.5 text-[15px] text-text-1 outline-none focus:border-accent"
+            className="h-11 rounded-lg border border-line bg-bg px-3.5 text-[15px] text-text-1 outline-none"
           />
           <div className="flex justify-end gap-2">
             <button type="button" className="flex h-10 items-center rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3" onClick={onClose}>Cancel</button>

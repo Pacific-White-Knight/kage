@@ -1,11 +1,13 @@
 import { randomUUID } from 'crypto';
-import { BeforeInsert, Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn, Unique } from 'typeorm';
+import { BeforeInsert, Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryColumn, Unique } from 'typeorm';
 import { Series } from './series.entity';
 import { Season } from './season.entity';
 import { MediaFile } from './media-file.entity';
 
 @Entity('episodes')
 @Unique(['seasonId', 'episodeNumber'])
+// A show's episodes (show page, TV list counts).
+@Index('IDX_episodes_series', ['seriesId'])
 export class Episode {
   @PrimaryColumn('text') id: string;
   @Column('text') seriesId: string;
@@ -15,6 +17,8 @@ export class Episode {
   @Column('text') title: string;
   @Column('text', { nullable: true }) overview: string | null;
   @Column('text', { nullable: true }) stillPath: string | null;
+  /** Last time TMDB was asked for a still and had none (rechecked after a while). */
+  @Column('datetime', { nullable: true }) stillCheckedAt: Date | null;
   @Column('text', { nullable: true }) airDate: string | null;
 
   @ManyToOne(() => Series, (series) => series.episodes, { onDelete: 'CASCADE' })

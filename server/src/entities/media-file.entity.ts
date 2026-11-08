@@ -9,6 +9,10 @@ import { Track } from './track.entity';
 @Entity('media_files')
 // Covers the movie-browse size lookup without reading each row's large ffprobeJson.
 @Index('IDX_media_files_movie_size', ['movieId', 'width', 'height'])
+// Episode / track -> files joins (show page, Continue Watching, album pages, music sync). Without
+// these, SQLite builds a temporary index over every file row (~43 MB of ffprobeJson) per query.
+@Index('IDX_media_files_episode', ['episodeId'])
+@Index('IDX_media_files_track', ['trackId'])
 export class MediaFile {
   @PrimaryColumn('text') id: string;
   @Index({ unique: true })

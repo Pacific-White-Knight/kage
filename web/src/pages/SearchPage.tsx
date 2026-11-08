@@ -85,7 +85,7 @@ export const SearchPage = () => {
 
   return (
     <PageShell className="flex flex-col gap-12">
-      <form className="flex h-12 max-w-xl items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-4 focus-within:border-accent" onSubmit={onSubmit}>
+      <form className="flex h-12 max-w-xl items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-4" onSubmit={onSubmit}>
         <span className="text-text-3">⌕</span>
         <input
           className="min-w-0 flex-1 bg-transparent text-text-1 outline-none"

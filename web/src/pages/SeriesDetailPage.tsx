@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
@@ -11,8 +12,9 @@ import { TitleHero } from '../components/TitleHero';
 import { filesByQuality, playVersionFromFile, posterTone, preferredFileId, progressRatio, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IEpisode, ISeriesCard } from '../types';
+import { artSized } from '../lib/art';
 
-const TAB_LIMIT = 6;
+const TAB_LIMIT = 9;
 
 const episodePlayTo = (episode: IEpisode, fileId?: string) => {
   const file = (fileId && episode.files.find((row) => row.id === fileId)) || episode.files[0];
@@ -22,8 +24,12 @@ const episodePlayTo = (episode: IEpisode, fileId?: string) => {
 
 export const SeriesDetailPage = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [series, setSeries] = useState<ISeriesCard | null>(null);
+  const [fixOpen, setFixOpen] = useState(false);
+  const [unmatchOpen, setUnmatchOpen] = useState(false);
+  const [toast, setToast] = useMatchToast();
   const [library, setLibrary] = useState<ISeriesCard[]>([]);
   const [seasonIndex, setSeasonIndex] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -49,6 +55,8 @@ export const SeriesDetailPage = () => {
     setVersionOpen(false);
     setFileId('');
     setEditing(false);
+    setFixOpen(false);
+    setUnmatchOpen(false);
   }, [id]);
   useEffect(() => { void getJson<ISeriesCard[]>('/api/series').then(setLibrary); }, []);
 
@@ -140,6 +148,7 @@ export const SeriesDetailPage = () => {
           ? `S${next.season.seasonNumber} · E${next.episode.episodeNumber} · ${next.episode.title}`
           : ''}
         synopsis={series.overview}
+        cast={series.cast}
         more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
@@ -167,13 +176,16 @@ export const SeriesDetailPage = () => {
                   </>
                 ) : null}
                 <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
+                <div className="mx-1 my-1.5 h-px bg-line" />
+                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
               </div>
             ) : null}
           </Menu>
         ) : undefined}
       />
 
-      <main className="flex max-w-[1440px] flex-col gap-14 px-10 pb-24 pt-4">
+      <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         {season ? (
           <section>
             {useTabs ? (
@@ -274,7 +286,7 @@ export const SeriesDetailPage = () => {
                       className={`relative aspect-video overflow-hidden rounded-md ${episode.stillUrl ? '' : 'art-edge'}`}
                       style={{ background: episode.stillUrl ? '#141417' : posterTone(episode.title) }}
                     >
-                      {episode.stillUrl ? <img src={episode.stillUrl} alt="" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
+                      {episode.stillUrl ? <img src={artSized(episode.stillUrl, 240)} alt="" loading="lazy" decoding="async" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
                       <div className="absolute inset-0 flex items-center justify-center opacity-[0.85]">
                         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0B0Daa] text-xs">▶</div>
                       </div>
@@ -351,6 +363,40 @@ export const SeriesDetailPage = () => {
           onDone={load}
         />
       ) : null}
+      {fixOpen ? (
+        <FixMatchModal
+          kind="tv"
+          id={series.id}
+          title={series.title}
+          year={series.year}
+          tmdbId={series.tmdbId}
+          filePath={(() => {
+            const first = allEpisodes.flatMap(({ episode }) => episode.files || [])[0];
+            return first ? `${first.folder}\\${first.basename}` : '';
+          })()}
+          onClose={() => setFixOpen(false)}
+          onDone={(result) => {
+            setFixOpen(false);
+            if (result.kind === 'series' && result.id === series.id) {
+              setToast(rematchToast(result));
+              load();
+            } else {
+              navigate(rematchPath(result), { state: { toast: rematchToast(result) } });
+            }
+          }}
+        />
+      ) : null}
+      {unmatchOpen ? (
+        <UnmatchDialog
+          kind="tv"
+          id={series.id}
+          title={series.title}
+          fileCount={allEpisodes.reduce((n, { episode }) => n + (episode.files?.length || 0), 0)}
+          onClose={() => setUnmatchOpen(false)}
+          onDone={() => navigate('/settings#unmatched')}
+        />
+      ) : null}
+      <MatchToast text={toast} />
     </div>
   );
 };

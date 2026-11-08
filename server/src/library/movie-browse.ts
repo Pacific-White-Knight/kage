@@ -53,7 +53,8 @@ export interface IMovieBrowseFacets {
   letters: IFacetCount[];
 }
 
-export const MOVIE_BROWSE_MAX_LIMIT = 200;
+// The web Movies page asks for the whole (filtered) library in one request: no paging while scrolling.
+export const MOVIE_BROWSE_MAX_LIMIT = 20_000;
 const DEFAULT_LIMIT = 48;
 const SORT_DEFAULT_DIR: Record<MovieBrowseSort, 'asc' | 'desc'> = {
   added: 'desc', title: 'asc', year: 'desc', score: 'desc', runtime: 'asc',
@@ -61,8 +62,13 @@ const SORT_DEFAULT_DIR: Record<MovieBrowseSort, 'asc' | 'desc'> = {
 const QUALITY_ORDER = ['4K', '1080p', '720p', 'SD'];
 const TITLE_LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
 
-/** Strip leading English articles so "The Dark Knight" sorts / filters as D. */
-export const titleSortKey = (title: string) => title.replace(/^(the|a|an)\s+/i, '');
+/**
+ * Sort title: leading punctuation and a leading English article are ignored, so "The Sopranos"
+ * sorts (and files under the letter) S, "The Beatles" B, "'Allo 'Allo!" A.
+ */
+export const titleSortKey = (title: string) => title
+  .replace(/^[^a-z0-9À-ɏ]+/i, '')
+  .replace(/^(the|a|an)\s+/i, '');
 
 export const titleLetter = (title: string) => {
   const c = (titleSortKey(title)[0] || '').toUpperCase();
@@ -160,7 +166,7 @@ const facetsBuild = (all: IMovieIndexRow[], query: MovieBrowseQuery, needle: str
 
 const sortValue = (row: IMovieIndexRow, sort: MovieBrowseSort): number | string => {
   if (sort === 'added') return new Date(row.createdAt || 0).getTime() || 0;
-  if (sort === 'title') return row.title.toLowerCase();
+  if (sort === 'title') return titleSortKey(row.title).toLowerCase();
   if (sort === 'year') return row.year || 0;
   if (sort === 'score') return row.score || 0;
   return row.runtime || 0;
@@ -181,7 +187,7 @@ export const moviesBrowseRun = (all: IMovieIndexRow[], query: MovieBrowseQuery) 
     const bv = sortValue(b, sort);
     const cmp = typeof av === 'string' ? av.localeCompare(String(bv)) : Number(av) - Number(bv);
     if (cmp) return cmp * sign;
-    return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+    return titleSortKey(a.title).localeCompare(titleSortKey(b.title)) || a.id.localeCompare(b.id);
   });
   return {
     page: filtered.slice(offset, offset + limit),

@@ -12,6 +12,8 @@ export class Season {
   @Column('integer', { nullable: true }) tmdbId: number | null;
   @Column('text', { nullable: true }) title: string | null;
   @Column('text', { nullable: true }) posterPath: string | null;
+  /** Last time TMDB was asked for a season poster and had none (rechecked after a while). */
+  @Column('datetime', { nullable: true }) posterCheckedAt: Date | null;
 
   @ManyToOne(() => Series, (series) => series.seasons, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'seriesId' })

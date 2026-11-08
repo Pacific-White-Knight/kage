@@ -1,21 +1,23 @@
-import { MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getJson, postJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
+import { ArtImage } from '../components/ArtImage';
 import { EqBars } from '../components/EqBars';
+import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
 import { Menu } from '../components/Menu';
 import { NewPlaylistDialog, PlaylistPicker } from '../components/PlaylistPicker';
 import { PageShell } from '../components/PageShell';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { TickBox } from '../components/TickBox';
-import { posterTone, timeLabel } from '../lib/format';
+import { posterTone, timeLabel, titleSortKey } from '../lib/format';
 import { trackAsQueue } from '../lib/music-queue';
 import { useMusic } from '../store/music';
+import { isBoolean, oneOf, stringList, useViewState } from '../store/views';
 import { AlbumKind, IAlbumCard, IMusicPlaylist, IMusicTrack } from '../types';
 
 type Tab = 'albums' | 'artists' | 'tracks' | 'playlists';
-type SortKey = 'title' | 'artist' | 'year' | 'added';
-type TypeKey = 'all' | AlbumKind;
+type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder';
 type PlFilter = 'any' | 'none' | string;
 
 const TABS: Array<[Tab, string]> = [
@@ -30,21 +32,24 @@ const SORTS: Array<[SortKey, string]> = [
   ['year', 'Release year'],
   ['added', 'Recently added'],
 ];
-const TYPES: Array<[TypeKey, string]> = [
-  ['all', 'All'],
+const TRACK_SORTS: Array<[SortKey, string]> = [
+  ...SORTS,
+  ['folder', 'Folder'],
+];
+const TYPES: Array<[AlbumKind, string]> = [
   ['album', 'Albums'],
   ['single', 'Singles & EPs'],
   ['compilation', 'Compilations'],
 ];
-const TRACK_TYPES: Array<[TypeKey, string]> = [
-  ['all', 'All tracks'],
+const TRACK_TYPES: Array<[AlbumKind, string]> = [
   ['album', 'From albums'],
   ['single', 'From singles'],
   ['compilation', 'From compilations'],
 ];
 
-const sortTitle = (title: string) => title.replace(/^[^a-z0-9]+/i, '').toLowerCase();
-const artistKey = (name: string) => name.replace(/^\W+/, '').toLowerCase();
+// Albums, artists and tracks sort by sort title ("The Beatles" under B), like movies and TV.
+const sortTitle = (title: string) => titleSortKey(title || '').toLowerCase();
+const artistKey = sortTitle;
 const initials = (name: string) => {
   const parts = name.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2);
   return (parts.map((part) => part[0]).join('') || '♪').toUpperCase();
@@ -63,18 +68,19 @@ export const MusicPage = () => {
   const [tracks, setTracks] = useState<IMusicTrack[] | null>(null);
   const [playlists, setPlaylists] = useState<IMusicPlaylist[]>([]);
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<SortKey>('title');
+  // Sort and filters are remembered per user (store/views): kept across refreshes and visits.
+  const [sort, setSort] = useViewState<SortKey>('music.sort', 'title', oneOf(TRACK_SORTS.map(([key]) => key)));
   const [sortOpen, setSortOpen] = useState(false);
-  const [type, setType] = useState<TypeKey>('all');
-  const [ttype, setTtype] = useState<TypeKey>('all');
-  const [plFilter, setPlFilter] = useState<PlFilter>('any');
+  const [types, setTypes] = useViewState<AlbumKind[]>('music.albumTypes', [], stringList);
+  const [ttypes, setTtypes] = useViewState<AlbumKind[]>('music.trackTypes', [], stringList);
+  const [typeOpen, setTypeOpen] = useState(false);
+  const [plFilter, setPlFilter] = useViewState<PlFilter>('music.playlistFilter', 'any', (value) => typeof value === 'string');
   const [plFilterOpen, setPlFilterOpen] = useState(false);
-  const [likedOnly, setLikedOnly] = useState(false);
+  const [likedOnly, setLikedOnly] = useViewState<boolean>('music.likedOnly', false, isBoolean);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [anchor, setAnchor] = useState<number | null>(null);
   const [picker, setPicker] = useState<{ ids: string[]; label: string } | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
   const playAlbum = useMusic((s) => s.playAlbum);
   const playItems = useMusic((s) => s.playItems);
   const queueAppend = useMusic((s) => s.queueAppend);
@@ -84,8 +90,13 @@ export const MusicPage = () => {
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const current = useMusic((s) => (s.ended ? null : s.queue[s.index] || null));
   const playing = useMusic((s) => s.playing);
+  useEffect(() => {
+    if (!playlists.length || plFilter === 'any' || plFilter === 'none') return;
+    if (!playlists.some((row) => row.id === plFilter)) setPlFilter('any');
+  }, [playlists, plFilter, setPlFilter]);
   const closeSort = useCallback(() => setSortOpen(false), []);
   const closePlFilter = useCallback(() => setPlFilterOpen(false), []);
+  const closeType = useCallback(() => setTypeOpen(false), []);
 
   const goTab = (next: Tab) => {
     const nextParams = new URLSearchParams(params);
@@ -96,6 +107,7 @@ export const MusicPage = () => {
     setParams(nextParams);
     setQ('');
     setSel({});
+    setTypeOpen(false);
   };
 
   useEffect(() => {
@@ -120,15 +132,12 @@ export const MusicPage = () => {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-      if (event.key === '/' && document.activeElement !== searchRef.current) {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
       if (event.key === 'Escape') {
         if (picker || newOpen) return;
         setSel({});
         setSortOpen(false);
         setPlFilterOpen(false);
+        setTypeOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -138,7 +147,7 @@ export const MusicPage = () => {
   const list = useMemo(() => albums || [], [albums]);
   const albumMap = useMemo(() => new Map(list.map((album) => [album.id, album])), [list]);
   const match = (album: IAlbumCard, skipType = false) => {
-    if (!skipType && type !== 'all' && album.albumKind !== type) return false;
+    if (!skipType && types.length && !(album.albumKind && types.includes(album.albumKind))) return false;
     if (artistFilter && album.artistName !== artistFilter) return false;
     if (q && !(album.title + ' ' + album.artistName).toLowerCase().includes(q.toLowerCase())) return false;
     return true;
@@ -153,7 +162,7 @@ export const MusicPage = () => {
       return sortTitle(a.title).localeCompare(sortTitle(b.title));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, type, artistFilter, q, sort]);
+  }, [list, types, artistFilter, q, sort]);
 
   const artists = useMemo(() => {
     const grouped = new Map<string, IAlbumCard[]>();
@@ -175,8 +184,8 @@ export const MusicPage = () => {
 
   const typeCounts = Object.fromEntries(TYPES.map(([key]) => [
     key,
-    list.filter((album) => match(album, true) && (key === 'all' || album.albumKind === key)).length,
-  ])) as Record<TypeKey, number>;
+    list.filter((album) => match(album, true) && album.albumKind === key).length,
+  ])) as Record<AlbumKind, number>;
 
   const userLists = playlists.filter((row) => row.kind !== 'liked');
   const plOf = useMemo(() => {
@@ -196,13 +205,13 @@ export const MusicPage = () => {
   const trackMatch = (track: IMusicTrack, skipType = false) => {
     const album = albumMap.get(track.albumId);
     const kind = album?.albumKind || 'album';
-    if (!skipType && ttype !== 'all' && kind !== ttype) return false;
+    if (!skipType && ttypes.length && !ttypes.includes(kind)) return false;
     if (likedOnly && !liked[track.id]) return false;
     const lists = plOf.get(track.id) || [];
     if (plFilter === 'none' && lists.length) return false;
     if (plFilter !== 'any' && plFilter !== 'none' && !lists.some((row) => row.id === plFilter)) return false;
     if (q) {
-      const hay = `${track.title} ${track.artistName} ${track.albumTitle}`.toLowerCase();
+      const hay = `${track.title} ${track.artistName} ${track.albumTitle} ${track.folder || ''}`.toLowerCase();
       if (!hay.includes(q.toLowerCase())) return false;
     }
     return true;
@@ -214,15 +223,20 @@ export const MusicPage = () => {
       if (sort === 'artist') return artistKey(a.artistName).localeCompare(artistKey(b.artistName)) || sortTitle(a.albumTitle).localeCompare(sortTitle(b.albumTitle)) || (a.trackNumber || 0) - (b.trackNumber || 0);
       if (sort === 'year') return (b.albumYear || 0) - (a.albumYear || 0) || (a.trackNumber || 0) - (b.trackNumber || 0);
       if (sort === 'added') return (b.createdAt || '').localeCompare(a.createdAt || '') || (a.trackNumber || 0) - (b.trackNumber || 0);
-      return a.title.localeCompare(b.title);
+      if (sort === 'folder') {
+        return (a.folder || '').localeCompare(b.folder || '', undefined, { numeric: true, sensitivity: 'base' })
+          || (a.trackNumber || 0) - (b.trackNumber || 0)
+          || sortTitle(a.title).localeCompare(sortTitle(b.title));
+      }
+      return sortTitle(a.title).localeCompare(sortTitle(b.title));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTracks, albumMap, ttype, likedOnly, liked, plFilter, plOf, q, sort]);
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, plFilter, plOf, q, sort]);
 
   const ttypeCounts = Object.fromEntries(TRACK_TYPES.map(([key]) => [
     key,
-    allTracks.filter((track) => trackMatch(track, true) && (key === 'all' || (albumMap.get(track.albumId)?.albumKind || 'album') === key)).length,
-  ])) as Record<TypeKey, number>;
+    allTracks.filter((track) => trackMatch(track, true) && (albumMap.get(track.albumId)?.albumKind || 'album') === key).length,
+  ])) as Record<AlbumKind, number>;
 
   const shownIds = shownTracks.map((track) => track.id);
   const selKeys = Object.keys(sel).filter((id) => sel[id]);
@@ -242,7 +256,7 @@ export const MusicPage = () => {
 
   const openArtist = (name: string) => {
     setParams({ artist: name });
-    setType('all');
+    setTypes([]);
     setQ('');
   };
 
@@ -303,214 +317,75 @@ export const MusicPage = () => {
     flash(`Added ${selKeys.length} to queue`);
   };
 
-  const artistsCount = new Set(list.map((album) => album.artistName)).size;
-  const sortLabel = SORTS.find((row) => row[0] === sort)?.[1] || '';
-  const qPlaceholder = {
-    albums: 'Filter albums or artists',
-    artists: 'Filter artists',
-    tracks: 'Filter title, artist or album',
-    playlists: 'Filter playlists',
-  }[tab];
-  const showSort = tab === 'albums' || tab === 'tracks';
+  const sortOptions = tab === 'tracks' ? TRACK_SORTS : SORTS;
+  const menuSort = tab === 'tracks' || sort !== 'folder' ? sort : 'title';
+  const sortLabel = sortOptions.find((row) => row[0] === menuSort)?.[1] || '';
+  const facetItems = (rows: Array<[AlbumKind, string]>, selected: AlbumKind[], counts: Record<AlbumKind, number>) => (
+    rows.map(([value, label]) => {
+      const on = selected.includes(value);
+      const n = counts[value] || 0;
+      return {
+        value,
+        label,
+        n,
+        on,
+        color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
+        ring: on ? '#E8BC5A' : '#4A4943',
+        box: on ? '#E8BC5A' : 'transparent',
+      };
+    })
+  );
+  const toggleKind = (value: string, selected: AlbumKind[], set: (next: AlbumKind[]) => void) => {
+    const key = value as AlbumKind;
+    set(selected.includes(key) ? selected.filter((item) => item !== key) : [...selected, key]);
+  };
 
   if (!albums) {
     return (
-      <PageShell>
-        <LibrarySkeleton title="Music" />
+      <PageShell flush>
+        <LibrarySkeleton />
       </PageShell>
     );
   }
 
   return (
-    <PageShell>
-      <div className="mb-7 flex flex-wrap items-end gap-x-6 gap-y-4">
-        <div className="mr-auto flex items-baseline gap-3.5">
-          <h1 className="font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Music</h1>
-          <span className="font-mono text-[13px] text-text-3">{`${list.length} releases · ${artistsCount} artists`}</span>
-        </div>
-        <div className="flex gap-0.5 rounded-lg border border-line bg-surface-1 p-[3px]">
-          {TABS.map(([key, label]) => {
-            const on = tab === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                className="flex h-8 items-center rounded-md px-3.5 text-[13px] font-medium"
-                style={{ background: on ? '#E8BC5A' : 'transparent', color: on ? '#1A1200' : '#A8A6A0' }}
-                onClick={() => goTab(key)}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex h-10 min-w-[180px] max-w-[280px] flex-[0_1_280px] items-center gap-2.5 rounded-lg border border-line bg-surface-1 px-3 focus-within:border-accent">
-          <span className="text-sm text-text-3">⌕</span>
-          <input
-            ref={searchRef}
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-            placeholder={qPlaceholder}
-            className="min-w-0 flex-1 bg-transparent text-sm text-text-1 outline-none"
+    <PageShell flush>
+      <LibraryToolbar dense>
+        <LibrarySegment
+          tall
+          options={TABS.map(([key, label]) => ({
+            key,
+            label,
+            on: tab === key,
+            onPick: () => goTab(key),
+          }))}
+        />
+        {tab === 'albums' ? (
+          <FilterMenu
+            label="Type"
+            count={types.length}
+            open={typeOpen}
+            active={types.length > 0}
+            items={facetItems(TYPES, types, typeCounts)}
+            onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); }}
+            onClose={closeType}
+            onPick={(value) => toggleKind(value, types, setTypes)}
+            onClear={() => { setTypes([]); setTypeOpen(false); }}
           />
-          {q ? <button type="button" className="text-sm text-text-3" onClick={() => setQ('')}>×</button> : null}
-        </div>
-        {showSort ? (
-          <Menu open={sortOpen} onClose={closeSort}>
-            <button
-              type="button"
-              className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-3.5 text-sm hover:bg-surface-1"
-              onClick={() => setSortOpen((open) => !open)}
-            >
-              <span className="text-text-3">Sort</span>
-              <span>{sortLabel}</span>
-              <span className="text-text-3">▾</span>
-            </button>
-            {sortOpen ? (
-              <div className="absolute right-0 top-[46px] z-[6] w-[200px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-                {SORTS.map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3"
-                    style={{ color: key === sort ? '#F2F0EB' : '#A8A6A0' }}
-                    onClick={() => { setSort(key); setSortOpen(false); }}
-                  >
-                    <span className="flex-1 text-left">{label}</span>
-                    <span className="font-mono text-xs text-accent">{key === sort ? '✓' : ''}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </Menu>
         ) : null}
-      </div>
-
-      {tab === 'albums' ? (
-        <>
-          <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-surface-2 pb-5">
-            {TYPES.map(([key, label]) => {
-              const on = type === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="flex h-[34px] items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium"
-                  style={{
-                    background: on ? '#E8BC5A' : 'transparent',
-                    color: on ? '#1A1200' : '#F2F0EB',
-                    borderColor: on ? '#E8BC5A' : '#2E2E36',
-                  }}
-                  onClick={() => setType(key)}
-                >
-                  {label}
-                  <span className="font-mono text-[11px] opacity-70">{typeCounts[key]}</span>
-                </button>
-              );
-            })}
-            <div className="ml-auto flex items-center gap-2">
-              {artistFilter ? (
-                <button
-                  type="button"
-                  className="flex h-[30px] items-center gap-2 whitespace-nowrap rounded bg-surface-3 px-2.5 text-[13px] hover:bg-line"
-                  onClick={() => setParams({})}
-                >
-                  Artist: {artistFilter}<span className="text-text-3">×</span>
-                </button>
-              ) : null}
-              <span className="whitespace-nowrap text-sm text-text-2">
-                {shown.length === list.length ? `All ${list.length}` : `${shown.length} of ${list.length}`}
-              </span>
-            </div>
-          </div>
-
-          {shown.length ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-x-5 gap-y-7">
-              {shown.map((album) => (
-                <AlbumCard
-                  key={album.id}
-                  to={`/music/albums/${album.id}`}
-                  title={album.title}
-                  artist={album.artistName}
-                  year={album.year}
-                  imageUrl={album.coverUrl}
-                  albumKind={album.albumKind}
-                  trackCount={album.trackCount}
-                  playing={current?.album.id === album.id}
-                  widthClass="w-full"
-                  onPlay={() => { void play(album); }}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">
-              <div className="font-display text-[22px] font-medium">Nothing matches</div>
-              <button
-                type="button"
-                className="flex h-10 items-center rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on"
-                onClick={() => { setType('all'); setQ(''); setParams({}); }}
-              >
-                Clear filters
-              </button>
-            </div>
-          )}
-        </>
-      ) : null}
-
-      {tab === 'artists' ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-8 pt-2">
-          {artists.map((artist) => (
-            <button
-              key={artist.name}
-              type="button"
-              className="flex min-w-0 flex-col items-center gap-3 text-center"
-              onClick={() => openArtist(artist.name)}
-            >
-              <div
-                className="aspect-square w-full overflow-hidden rounded-full outline outline-1 outline-offset-[-1px] outline-white/10 transition-[box-shadow] hover:shadow-[0_0_0_2px_#E8BC5A]"
-                style={{ background: artist.coverUrl ? '#141417' : posterTone(artist.name, 0.07, 0.30) }}
-              >
-                {artist.coverUrl ? (
-                  <img src={artist.coverUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <span className="flex h-full items-center justify-center font-display text-4xl font-bold text-white/70">
-                    {initials(artist.name)}
-                  </span>
-                )}
-              </div>
-              <span className="flex min-w-0 w-full flex-col gap-0.5">
-                <span className="truncate text-sm font-medium">{artist.name}</span>
-                <span className="font-mono text-[11px] text-text-3">
-                  {artist.count} {artist.count === 1 ? 'release' : 'releases'}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {tab === 'tracks' ? (
-        <>
-          <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-surface-2 pb-5">
-            {TRACK_TYPES.map(([key, label]) => {
-              const on = ttype === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="flex h-[34px] items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium"
-                  style={{
-                    background: on ? '#E8BC5A' : 'transparent',
-                    color: on ? '#1A1200' : '#F2F0EB',
-                    borderColor: on ? '#E8BC5A' : '#2E2E36',
-                  }}
-                  onClick={() => setTtype(key)}
-                >
-                  {label}
-                  <span className="font-mono text-[11px] opacity-70">{ttypeCounts[key]}</span>
-                </button>
-              );
-            })}
+        {tab === 'tracks' ? (
+          <>
+            <FilterMenu
+              label="Type"
+              count={ttypes.length}
+              open={typeOpen}
+              active={ttypes.length > 0}
+              items={facetItems(TRACK_TYPES, ttypes, ttypeCounts)}
+              onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); }}
+              onClose={closeType}
+              onPick={(value) => toggleKind(value, ttypes, setTtypes)}
+              onClear={() => { setTtypes([]); setTypeOpen(false); }}
+            />
             <div className="mx-1 h-5 w-px bg-line" />
             <Menu open={plFilterOpen} onClose={closePlFilter}>
               <button
@@ -520,7 +395,7 @@ export const MusicPage = () => {
                   background: plFilter === 'any' ? 'transparent' : '#E8BC5A1f',
                   borderColor: plFilter === 'any' ? '#2E2E36' : '#E8BC5A',
                 }}
-                onClick={() => setPlFilterOpen((open) => !open)}
+                onClick={() => { setPlFilterOpen((open) => !open); setTypeOpen(false); setSortOpen(false); }}
               >
                 {plFilter === 'any' ? 'Any playlist' : plFilter === 'none' ? 'Not in a playlist' : `In ${filterPlaylist?.name || '…'}`}
                 <span className="text-text-3">▾</span>
@@ -571,18 +446,123 @@ export const MusicPage = () => {
                 Adding to {target.name}<span>×</span>
               </button>
             ) : null}
-            <span className="ml-auto whitespace-nowrap text-sm text-text-2">
+          </>
+        ) : null}
+        <div className="ml-auto flex items-center gap-2">
+          {tab === 'albums' && artistFilter ? (
+            <button
+              type="button"
+              className="flex h-[30px] items-center gap-2 whitespace-nowrap rounded bg-surface-3 px-2.5 text-[13px] hover:bg-line"
+              onClick={() => setParams({})}
+            >
+              {artistFilter}<span className="text-text-3">×</span>
+            </button>
+          ) : null}
+          {tab === 'albums' ? (
+            <span className="mr-1 whitespace-nowrap text-sm text-text-2">
+              {shown.length === list.length ? `All ${list.length}` : `${shown.length} of ${list.length}`}
+            </span>
+          ) : null}
+          {tab === 'tracks' ? (
+            <span className="mr-1 whitespace-nowrap text-sm text-text-2">
               {shownTracks.length === allTracks.length ? `All ${allTracks.length}` : `${shownTracks.length} of ${allTracks.length}`} tracks
             </span>
-          </div>
+          ) : null}
+          <LibrarySort
+            open={sortOpen}
+            label={sortLabel}
+            widthClass="w-[200px]"
+            onClose={closeSort}
+            onToggle={() => { setSortOpen((open) => !open); setTypeOpen(false); setPlFilterOpen(false); }}
+            options={sortOptions.map(([key, label]) => ({
+              key,
+              label,
+              color: key === menuSort ? '#F2F0EB' : '#A8A6A0',
+              mark: key === menuSort ? '✓' : '',
+              onPick: () => { setSort(key); setSortOpen(false); },
+            }))}
+          />
+        </div>
+      </LibraryToolbar>
 
+      {tab === 'albums' ? (
+        <>
+
+          {shown.length ? (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-x-5 gap-y-7">
+              {shown.map((album) => (
+                <AlbumCard
+                  key={album.id}
+                  to={`/music/albums/${album.id}`}
+                  title={album.title}
+                  artist={album.artistName}
+                  year={album.year}
+                  imageUrl={album.coverUrl}
+                  albumKind={album.albumKind}
+                  trackCount={album.trackCount}
+                  playing={current?.album.id === album.id}
+                  widthClass="w-full"
+                  onPlay={() => { void play(album); }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">
+              <div className="font-display text-[22px] font-medium">Nothing matches</div>
+              <button
+                type="button"
+                className="flex h-10 items-center rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on"
+                onClick={() => { setTypes([]); setQ(''); setParams({}); }}
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {tab === 'artists' ? (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-8 pt-2">
+          {artists.map((artist) => (
+            <button
+              key={artist.name}
+              type="button"
+              className="flex min-w-0 flex-col items-center gap-3 text-center"
+              onClick={() => openArtist(artist.name)}
+            >
+              <div
+                className="relative aspect-square w-full overflow-hidden rounded-full outline outline-1 outline-offset-[-1px] outline-white/10 transition-[box-shadow] hover:shadow-[0_0_0_2px_#E8BC5A]"
+                style={{ background: artist.coverUrl ? '#141417' : posterTone(artist.name, 0.07, 0.30) }}
+              >
+                {artist.coverUrl ? (
+                  <ArtImage src={artist.coverUrl} width={220} />
+                ) : (
+                  <span className="flex h-full items-center justify-center font-display text-4xl font-bold text-white/70">
+                    {initials(artist.name)}
+                  </span>
+                )}
+              </div>
+              <span className="flex min-w-0 w-full flex-col gap-0.5">
+                <span className="truncate text-sm font-medium">{artist.name}</span>
+                <span className="font-mono text-[11px] text-text-3">
+                  {artist.count} {artist.count === 1 ? 'release' : 'releases'}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {tab === 'tracks' ? (
+        <>
           <div className="flex select-none flex-col">
-            <div className="sticky top-16 z-[2] grid grid-cols-[36px_40px_minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_56px_minmax(0,1.6fr)_56px] items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+            <div className="sticky z-[2] grid grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_minmax(0,1.2fr)_56px] items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3 top-[calc(var(--mn-header-h,4rem)+var(--mn-toolbar-h,4.5rem))]">
               <TickBox on={allOn} partial={someOn} title="Select all shown" onClick={(event) => { event.stopPropagation(); toggleAll(); }} />
               <span className="text-center">#</span>
               <span>Title</span>
               <span>Artist</span>
               <span>Album</span>
+              <span>Folder</span>
               <span>Year</span>
               <span>Playlists</span>
               <span className="text-right">Time</span>
@@ -595,7 +575,7 @@ export const MusicPage = () => {
               return (
                 <div
                   key={track.id}
-                  className="grid min-h-11 cursor-default grid-cols-[36px_40px_minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_56px_minmax(0,1.6fr)_56px] items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1"
+                  className="grid min-h-11 cursor-default grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_minmax(0,1.2fr)_56px] items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1"
                   style={{ background: on ? '#E8BC5A14' : undefined }}
                   onClick={(event) => clickRow(index, track.id, event)}
                   onDoubleClick={() => playItems(queueFromTracks(shownTracks), index)}
@@ -617,6 +597,7 @@ export const MusicPage = () => {
                   >
                     {track.albumTitle}
                   </Link>
+                  <span className="truncate font-mono text-xs text-text-3" title={track.folder || undefined}>{track.folder || ''}</span>
                   <span className="font-mono text-xs text-text-3">{track.albumYear || ''}</span>
                   <span className="flex min-w-0 items-center gap-1 overflow-hidden">
                     {mine.map((row) => (
