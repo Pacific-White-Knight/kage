@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { titleNormalize, titleScore } from '../../metadata/filename-parser';
+import { searchVariants, titleNormalize, titleScore } from '../../metadata/filename-parser';
 import { ITmdbSearchHit, TmdbService } from '../../metadata/tmdb.service';
 
 @Injectable()
@@ -27,12 +27,17 @@ export class MovieMatcher {
 
   private async lookup(title: string, year: number | null, key: string): Promise<ITmdbSearchHit | null> {
     try {
-      const hits = await this.tmdb.searchMovie(title, year);
-      const ranked = hits
-        .map((hit) => ({ hit, score: titleScore(hit.title, title, hit.year, year) }))
-        .filter((row) => row.score >= 50)
-        .sort((a, b) => b.score - a.score);
-      const best = ranked[0]?.hit || null;
+      let best: ITmdbSearchHit | null = null;
+      // TMDB search treats "and" / "&" differently: try both spellings.
+      for (const variant of searchVariants(title)) {
+        const hits = await this.tmdb.searchMovie(variant, year);
+        const ranked = hits
+          .map((hit) => ({ hit, score: titleScore(hit.title, variant, hit.year, year) }))
+          .filter((row) => row.score >= 50)
+          .sort((a, b) => b.score - a.score);
+        best = ranked[0]?.hit || null;
+        if (best) break;
+      }
       this.cache.set(key, best);
       return best;
     } finally {

@@ -8,6 +8,7 @@ import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { PlaylistPicker } from '../components/PlaylistPicker';
 import { AlbumDetailSkeleton } from '../components/Skeleton';
+import { StarRating } from '../components/StarRating';
 import { posterTone, timeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IQueueItem, useMusic } from '../store/music';
@@ -37,9 +38,11 @@ export const AlbumDetailPage = () => {
   const queueAppend = useMusic((s) => s.queueAppend);
   const flash = useMusic((s) => s.flash);
   const toggleLike = useMusic((s) => s.toggleLike);
+  const setStars = useMusic((s) => s.setStars);
   const current = useMusic((s) => s.ended ? null : s.queue[s.index] || null);
   const playing = useMusic((s) => s.playing);
   const liked = useMusic((s) => s.liked);
+  const rated = useMusic((s) => s.rated);
   const idRef = useRef(id);
   idRef.current = id;
   const closeMenu = useCallback(() => setMenu(false), []);
@@ -168,10 +171,11 @@ export const AlbumDetailPage = () => {
           </div>
 
           <div className="flex flex-col">
-            <div className="grid grid-cols-[48px_minmax(0,1fr)_44px_44px_64px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+            <div className="grid grid-cols-[48px_minmax(0,1fr)_44px_100px_44px_64px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
               <span className="text-center">#</span>
               <span>Title</span>
               <span />
+              <span>Rating</span>
               <span />
               <span className="text-right">Time</span>
             </div>
@@ -182,7 +186,7 @@ export const AlbumDetailPage = () => {
               return (
                 <div
                   key={track.id}
-                  className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
+                  className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_100px_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
                   style={{ background: on ? '#141417' : undefined }}
                   onClick={() => { if (on) setPlaying(!playing); else playFrom(index, false); }}
                 >
@@ -206,6 +210,7 @@ export const AlbumDetailPage = () => {
                       <path d="M12 5v14M5 12h14" />
                     </svg>
                   </button>
+                  <StarRating size="sm" value={rated[track.id] || 0} onChange={(stars) => setStars(track.id, stars)} />
                   <button
                     type="button"
                     title={heart ? 'Remove from liked' : 'Like'}

@@ -118,7 +118,7 @@ const isoDate = (raw: string | null | undefined): string | undefined => {
 };
 
 
-/** Mobile music API: home, artists, tracks, search, genres, likes, playlists, plays, stations. */
+/** Mobile music API: home, artists, tracks, search, genres, likes, ratings, playlists, plays, stations. */
 @Injectable()
 export class MusicService implements OnModuleInit {
   private readonly logger = new Logger(MusicService.name);
@@ -414,6 +414,31 @@ export class MusicService implements OnModuleInit {
     return { trackId, liked };
   }
 
+  // ---------- ratings (1–5 stars, per profile) ----------
+
+  async ratingList(userId: string) {
+    const rows: Array<{ trackId: string; stars: number }> = await this.db.query(
+      'SELECT trackId, stars FROM track_ratings WHERE userId = ? ORDER BY updatedAt DESC', [userId],
+    );
+    return { ratings: rows.map((row) => ({ trackId: row.trackId, stars: Number(row.stars) })) };
+  }
+
+  async ratingSet(userId: string, trackId: string, stars: number) {
+    const exists = await this.db.query('SELECT 1 FROM tracks WHERE id = ?', [trackId]);
+    if (!exists.length) throw new NotFoundException('Track not found');
+    if (!Number.isInteger(stars) || stars < 0 || stars > 5) {
+      throw new BadRequestException('stars must be 0–5');
+    }
+    await this.db.query('DELETE FROM track_ratings WHERE userId = ? AND trackId = ?', [userId, trackId]);
+    if (stars > 0) {
+      await this.db.query(
+        `INSERT INTO track_ratings (id, userId, trackId, stars, createdAt, updatedAt) VALUES (lower(hex(randomblob(16))), ?, ?, ?, datetime('now'), datetime('now'))`,
+        [userId, trackId, stars],
+      );
+    }
+    return { trackId, stars };
+  }
+
   // ---------- playlists ----------
 
   async playlists(userId: string) {
@@ -634,6 +659,9 @@ export class MusicService implements OnModuleInit {
     const likes: Array<{ trackId: string }> = await this.db.query(
       'SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId],
     );
+    const ratings: Array<{ trackId: string; stars: number }> = await this.db.query(
+      'SELECT trackId, stars FROM track_ratings WHERE userId = ?', [userId],
+    );
     const lists: Array<{ id: string; name: string; description: string | null }> = await this.db.query(
       'SELECT id, name, description FROM playlists WHERE userId = ? ORDER BY updatedAt DESC', [userId],
     );
@@ -660,6 +688,7 @@ export class MusicService implements OnModuleInit {
         ]),
       },
       likes: likes.map((l) => l.trackId),
+      ratings: Object.fromEntries(ratings.map((row) => [row.trackId, Number(row.stars)])),
       playlists: lists.map((l) => ({
         id: l.id,
         name: l.name,

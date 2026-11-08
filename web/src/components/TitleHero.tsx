@@ -4,6 +4,7 @@ import { heroBackdrop, progressRatio, scoreTone, titleSizeFor } from '../lib/for
 import { ICastMember, IPlayVersion } from '../types';
 import { CastSide } from './CastRow';
 import { PlayVersionButton } from './PlayVersionButton';
+import { StarRating } from './StarRating';
 import { artSized } from '../lib/art';
 
 const SYN_CLAMP = 260;
@@ -88,8 +89,7 @@ export const TitleHero = ({
     }
   }, [ratingKey]);
 
-  const setStars = (n: number) => {
-    const next = mine === n ? 0 : n;
+  const setStars = (next: number) => {
     setMine(next);
     if (!ratingKey) return;
     try {
@@ -165,24 +165,7 @@ export const TitleHero = ({
                 );
               })}
               {chips.length && ratingKey ? <div className="h-5 w-px bg-line" /> : null}
-              {ratingKey ? (
-                <div className="flex items-center">
-                  <div className="flex gap-0.5">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        title={`${n} star${n > 1 ? 's' : ''}`}
-                        className="px-0.5 text-lg leading-none hover:text-accent-hover"
-                        style={{ color: n <= mine ? '#E8BC5A' : '#4A4943' }}
-                        onClick={() => setStars(n)}
-                      >
-                        ★
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+              {ratingKey ? <StarRating value={mine} onChange={setStars} /> : null}
             </div>
           ) : null}
           {genres?.length ? (

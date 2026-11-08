@@ -12,6 +12,10 @@ export interface IParsedEpisode {
   year: number | null;
   season: number;
   episode: number;
+  /** Last episode of a multi-episode file ("S01E01-E02" -> 2). */
+  episodeEnd?: number;
+  /** Episode title from the name ("S01E03 - The Naked Now" -> "The Naked Now"), when present. */
+  episodeTitle?: string;
 }
 
 export type IParsedName = IParsedMovie | IParsedEpisode | null;
@@ -20,7 +24,7 @@ const VIDEO_JUNK = /\b(480p|720p|1080p|2160p|4k|uhd|bluray|blu-ray|webrip|web-dl
 const RESOLUTION = /\b\d{3,4}x\d{3,4}\b/gi;
 const SEASON_DIR = /^(?:season|series|specials)\s*\d{0,2}$/i;
 const EPISODE_MARKERS = [
-  /^(.*?)[ ._-]*[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})(?:[ ._-]?[Ee]\d{1,3})?/,
+  /^(.*?)[ ._-]*[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})(?:[ ._]?-?[ ._]?[Ee](\d{1,3}))?/,
   /^(.*?)[ ._-]*(\d{1,2})x(\d{2,3})\b/i,
   /^(.*?)[ ._-]*Season[ ._-]*(\d{1,2})[ ._-]*Episode[ ._-]*(\d{1,3})\b/i,
 ];
@@ -48,6 +52,22 @@ const yearStrip = (title: string): string => title
   .replace(/\s+/g, ' ')
   .trim();
 
+// Release tags left after stripJunk. Upper-case only, so title words ("Charlotte's Web") survive.
+const STREAM_TAGS = /\b(WEB|AMZN|NF|DSNP|HMAX|ATVP|HULU|PCOK|DSNY|DDP?\d?(?: \d)?|AAC\d?(?: \d)?|10bit|8bit|H ?26[45])\b/g;
+
+/** What follows the SxxEyy marker, minus release junk; generic names ("Episode 3") don't count. */
+const episodeTitleFrom = (rest: string): string => {
+  const title = stripJunk(rest)
+    .replace(STREAM_TAGS, ' ')
+    .replace(/\s-[A-Za-z0-9]+$/, '') // release group: "Title -GRP"
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:]+/, '')
+    .replace(/[\s\-–—]+$/, '')
+    .trim();
+  if (!title || /^(episode|ep|part)\s*\d+$/i.test(title) || /^\d+$/.test(title) && title.length < 3) return '';
+  return title;
+};
+
 const episodeFrom = (raw: string): IParsedEpisode | null => {
   const cleaned = raw.replace(RESOLUTION, ' ');
   for (const re of EPISODE_MARKERS) {
@@ -57,12 +77,16 @@ const episodeFrom = (raw: string): IParsedEpisode | null => {
     const episode = Number(match[3]);
     if (!Number.isFinite(season) || !Number.isFinite(episode) || season < 0 || episode < 1) continue;
     const title = showTitleClean(match[1] || '');
+    const end = match[4] ? Number(match[4]) : NaN;
+    const episodeTitle = episodeTitleFrom(cleaned.slice((match.index || 0) + match[0].length));
     return {
       kind: 'episode',
       title: yearStrip(title) || title,
       year: yearFrom(title) || yearFrom(raw),
       season,
       episode,
+      ...(Number.isFinite(end) && end > episode ? { episodeEnd: end } : {}),
+      ...(episodeTitle ? { episodeTitle } : {}),
     };
   }
   return null;
@@ -94,7 +118,8 @@ export const searchTitleFromQuery = (query: string): string => {
   return stripJunk(query) || query.trim();
 };
 
-const showContextFromAncestors = (filePath: string): { title: string; year: number | null } => {
+/** Show name (and year) from the folders above a file, skipping "Season NN". */
+export const showContextFromAncestors = (filePath: string): { title: string; year: number | null } => {
   let dir = path.dirname(filePath);
   for (let i = 0; i < 4; i += 1) {
     const name = path.basename(dir);
@@ -144,7 +169,30 @@ export const titleNormalize = (value: string): string => value
   .replace(/[^a-z0-9]+/g, ' ')
   .trim();
 
-export const titlesSimilar = (a: string, b: string): boolean => titleScore(a, b, null, null) >= 50;
+/**
+ * Query words that are the initials of consecutive candidate words, spelled out ("svu" with
+ * "special victims unit" in the candidate). Words the candidate already has are left alone.
+ */
+const acronymExpand = (query: string, candidate: string): string => {
+  const words = candidate.split(' ');
+  return query.split(' ').map((token) => {
+    if (token.length < 2 || token.length > 6 || !/^[a-z]+$/.test(token) || words.includes(token)) return token;
+    for (let i = 0; i + token.length <= words.length; i += 1) {
+      const run = words.slice(i, i + token.length);
+      if (run.map((word) => word[0]).join('') === token) return run.join(' ');
+    }
+    return token;
+  }).join(' ');
+};
+
+/** The query, then the same with "and" / "&" swapped (TMDB search treats them differently). */
+export const searchVariants = (query: string): string[] => {
+  const swapped = /&/.test(query) ? query.replace(/\s*&\s*/g, ' and ') : query.replace(/\band\b/gi, '&');
+  const clean = swapped.replace(/\s+/g, ' ').trim();
+  return clean !== query ? [query, clean] : [query];
+};
+
+export const titlesSimilar =(a: string, b: string): boolean => titleScore(a, b, null, null) >= 50;
 
 export const titleScore = (
   candidate: string,
@@ -158,7 +206,13 @@ export const titleScore = (
   let score = 0;
   if (left === right) score += 80;
   else if (left.includes(right) || right.includes(left)) score += 50;
-  else return 0;
+  else {
+    // "Black Adder" = "Blackadder"; "Law & Order SVU" = "Law & Order: Special Victims Unit".
+    const expanded = acronymExpand(right, left);
+    if (left.replace(/ /g, '') === right.replace(/ /g, '') || expanded === left) score += 70;
+    else if (expanded !== right && (left.includes(expanded) || expanded.includes(left))) score += 50;
+    else return 0;
+  }
   if (queryYear && candidateYear === queryYear) score += 20;
   else if (queryYear && candidateYear && Math.abs(candidateYear - queryYear) <= 1) score += 5;
   return score;

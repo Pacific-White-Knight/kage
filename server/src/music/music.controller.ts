@@ -37,7 +37,7 @@ export class MusicController {
   /** ?offset&limit&q */
   /**
    * The full catalogue for the app's library copy. Send the last ETag as If-None-Match:
-   * 304 when unchanged, otherwise {version, artists, albums, tracks, likes, playlists}.
+   * 304 when unchanged, otherwise {version, artists, albums, tracks, likes, ratings, playlists}.
    */
   @Get('sync')
   async sync(@CurrentUser() user: IAuthUser, @Headers('if-none-match') since: string | undefined, @Res() res: Response) {
@@ -85,6 +85,17 @@ export class MusicController {
   @Put('likes/:trackId')
   like(@Param('trackId') trackId: string, @Body() body: { liked?: boolean }, @CurrentUser() user: IAuthUser) {
     return this.music.likeSet(user.id, trackId, body?.liked !== false);
+  }
+
+  @Get('ratings')
+  ratings(@CurrentUser() user: IAuthUser) {
+    return this.music.ratingList(user.id);
+  }
+
+  /** { stars: 1–5 } to set, { stars: 0 } to clear. */
+  @Put('ratings/:trackId')
+  rating(@Param('trackId') trackId: string, @Body() body: { stars?: number }, @CurrentUser() user: IAuthUser) {
+    return this.music.ratingSet(user.id, trackId, Number(body?.stars));
   }
 
   /** All playable tracks with album year/date, for the web Tracks table. */

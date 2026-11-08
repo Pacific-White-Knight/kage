@@ -1,7 +1,7 @@
 import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
-  IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
+  ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -116,6 +116,10 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     likes: () => request<{ trackIds: string[] }>('/api/music/likes'),
     likeSet: (trackId: string, liked: boolean) => request<{ trackId: string; liked: boolean }>(
       `/api/music/likes/${encodeURIComponent(trackId)}`, { method: 'PUT', body: { liked } },
+    ),
+    ratings: () => request<{ ratings: ITrackRating[] }>('/api/music/ratings'),
+    ratingSet: (trackId: string, stars: number) => request<{ trackId: string; stars: number }>(
+      `/api/music/ratings/${encodeURIComponent(trackId)}`, { method: 'PUT', body: { stars } },
     ),
     playlists: () => request<IMusicPlaylist[]>('/api/music/playlists'),
     playlist: (id: string) => request<IMusicPlaylistDetail>(`/api/music/playlists/${encodeURIComponent(id)}`),

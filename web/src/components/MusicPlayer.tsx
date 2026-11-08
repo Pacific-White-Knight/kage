@@ -4,6 +4,7 @@ import { putJson } from '../api';
 import { posterTone, timeLabel } from '../lib/format';
 import { AudioQuality, useMusic } from '../store/music';
 import { EqBars } from './EqBars';
+import { StarRating } from './StarRating';
 import { artSized } from '../lib/art';
 
 const QUAL: Array<{ id: AudioQuality; label: string; sub: string; chip: string }> = [
@@ -66,6 +67,7 @@ export const MusicPlayer = () => {
   const barClosed = useMusic((s) => s.barClosed);
   const ended = useMusic((s) => s.ended);
   const liked = useMusic((s) => s.liked);
+  const rated = useMusic((s) => s.rated);
   const position = useMusic((s) => s.position);
   const duration = useMusic((s) => s.duration);
   const seekTo = useMusic((s) => s.seekTo);
@@ -80,6 +82,7 @@ export const MusicPlayer = () => {
   const setMuted = useMusic((s) => s.setMuted);
   const setQueueOpen = useMusic((s) => s.setQueueOpen);
   const toggleLike = useMusic((s) => s.toggleLike);
+  const setStars = useMusic((s) => s.setStars);
   const setProgress = useMusic((s) => s.setProgress);
   const seek = useMusic((s) => s.seek);
   const consumeSeek = useMusic((s) => s.consumeSeek);
@@ -360,6 +363,7 @@ export const MusicPlayer = () => {
                 {current.track.artistName || current.album.artistName} · {current.album.title}
               </button>
             </div>
+            <StarRating size="sm" value={rated[current.track.id] || 0} onChange={(stars) => setStars(current.track.id, stars)} />
           </div>
 
           <div className="flex min-w-0 flex-col items-stretch gap-0.5">

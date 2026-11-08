@@ -11,11 +11,12 @@ import {
   Album, Artist, Episode, LibraryRoot, MediaFile, Movie, Season, Series, Track,
 } from '../entities';
 import { dataDirEnsure } from '../config/data-dir';
-import { mediaPathParse } from '../metadata/filename-parser';
+import { mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
 import { trackArtStore } from '../music/cover-art';
 import { genreClean } from '../music/genre';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
-import { TmdbService } from '../metadata/tmdb.service';
+import { ITmdbSeason, TmdbService } from '../metadata/tmdb.service';
+import { episodeNumberByTitle, episodeTitleScore } from './episode-title';
 import { isJobCancelled, LibraryJobService } from './library-job.service';
 import { MovieMatcher } from './matchers/movie.matcher';
 import { TvMatcher } from './matchers/tv.matcher';
@@ -43,6 +44,8 @@ const isUniqueError = (err: unknown) => {
 export class MatchService {
   private readonly logger = new Logger(MatchService.name);
   private readonly inflight = new Map<string, Promise<unknown>>();
+  /** TMDB season episode lists for title matching, kept for one matching run. */
+  private readonly seasonLists = new Map<string, Promise<ITmdbSeason | null>>();
 
   constructor(
     @InjectRepository(MediaFile) private readonly files: Repository<MediaFile>,
@@ -69,6 +72,7 @@ export class MatchService {
   async matchUnmatched(opts: { kind?: MatchKind; fileIds?: string[]; rootIds?: string[] } = {}): Promise<void> {
     this.movieMatcher.cacheClear();
     this.tvMatcher.cacheClear();
+    this.seasonLists.clear();
     const files = await this.unmatchedFiles(opts);
     if (!files.length) {
       await this.episodeStillsBackfill(undefined, opts.rootIds);
@@ -168,9 +172,18 @@ export class MatchService {
     if (root.kind === LibraryKind.MUSIC || isAudio) return { file, action: 'music' };
     const parsed = mediaPathParse(file.path);
     if (parsed?.kind === 'episode') {
-      const hit = await this.tvMatcher.bestHit(parsed.title, parsed.year);
+      let hit = await this.tvMatcher.bestHit(parsed.title, parsed.year);
+      if (!hit) {
+        // The show name in the file can be wrong ("vking S01E01" in "Vikings\Season 01"):
+        // fall back to the show folder's name.
+        const folder = showContextFromAncestors(file.path);
+        if (folder.title && titleNormalize(folder.title) !== titleNormalize(parsed.title)) {
+          hit = await this.tvMatcher.bestHit(folder.title, folder.year || parsed.year);
+        }
+      }
       if (!hit) return { file, action: 'none' };
-      return { file, action: 'episode', tmdbId: hit.id, season: parsed.season, episode: parsed.episode };
+      const episode = await this.episodeNumberResolve(hit.id, parsed.season, parsed.episode, parsed.episodeTitle);
+      return { file, action: 'episode', tmdbId: hit.id, season: parsed.season, episode };
     }
     if (parsed?.kind === 'movie') {
       const hit = await this.movieMatcher.bestHit(parsed.title, parsed.year);
@@ -178,6 +191,70 @@ export class MatchService {
       return { file, action: 'movie', tmdbId: hit.id };
     }
     return { file, action: 'none' };
+  }
+
+  /**
+   * The episode a file belongs to: its number, unless the title in its name clearly names
+   * another episode of that season on TMDB (files numbered another way, e.g. old Plex / TVDB).
+   */
+  private async episodeNumberResolve(tmdbId: number, season: number, episode: number, title?: string): Promise<number> {
+    if (!title) return episode;
+    const key = `${tmdbId}:${season}`;
+    let list = this.seasonLists.get(key);
+    if (!list) {
+      list = this.tmdb.seasonGet(tmdbId, season);
+      this.seasonLists.set(key, list);
+    }
+    const detail = await list;
+    if (!detail?.episodes?.length) return episode;
+    return episodeNumberByTitle(detail.episodes.map((row) => ({ episodeNumber: row.episodeNumber, title: row.title })), episode, title);
+  }
+
+  /**
+   * Re-links already matched episode files whose name carries a title that doesn't match their
+   * episode but clearly matches another one in the season (numbering differences). Returns how
+   * many files moved; the caller removes episodes left without files.
+   */
+  async episodeTitlesRecheck(rootIds?: string[]): Promise<number> {
+    this.seasonLists.clear();
+    const scope = rootIds?.length ? `AND f.libraryRootId IN (${rootIds.map(() => '?').join(',')})` : '';
+    const rows: Array<{ id: string; path: string; tmdbId: number; seasonNumber: number; episodeNumber: number; title: string }> = await this.files.query(
+      `SELECT f.id, f.path, s.tmdbId, se.seasonNumber, e.episodeNumber, e.title
+         FROM media_files f
+         JOIN episodes e ON e.id = f.episodeId
+         JOIN seasons se ON se.id = e.seasonId
+         JOIN series s ON s.id = e.seriesId
+        WHERE s.tmdbId IS NOT NULL ${scope}
+        ORDER BY s.id, se.seasonNumber, e.episodeNumber`,
+      rootIds?.length ? rootIds : [],
+    );
+    const suspects = rows.filter((row) => {
+      const parsed = mediaPathParse(row.path);
+      return parsed?.kind === 'episode' && parsed.episodeTitle && episodeTitleScore(parsed.episodeTitle, row.title) < 1;
+    });
+    let moved = 0;
+    let checked = 0;
+    for (const row of suspects) {
+      this.jobs.throwIfCancelled();
+      checked += 1;
+      if (checked % 25 === 1) this.jobs.emit('matching', checked, suspects.length, `Checking episode titles · ${path.basename(row.path)}`);
+      const parsed = mediaPathParse(row.path);
+      if (parsed?.kind !== 'episode' || !parsed.episodeTitle) continue;
+      const target = await this.episodeNumberResolve(row.tmdbId, row.seasonNumber, row.episodeNumber, parsed.episodeTitle);
+      if (target === row.episodeNumber) continue;
+      const file = await this.files.findOne({ where: { id: row.id } });
+      if (!file) continue;
+      try {
+        await this.episodeLink(file, row.tmdbId, row.seasonNumber, target);
+        moved += 1;
+        this.logger.log(`Episode by title: ${path.basename(row.path)} -> S${row.seasonNumber}E${target} (was E${row.episodeNumber} "${row.title}")`);
+      } catch (err) {
+        if (isJobCancelled(err)) throw err;
+        this.logger.warn(`Episode recheck skip ${row.path}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    if (suspects.length) this.logger.log(`Episode titles: checked ${suspects.length} file(s), moved ${moved}`);
+    return moved;
   }
 
   async movieLink(file: MediaFile, tmdbId: number): Promise<Movie> {

@@ -9,6 +9,7 @@ import { Menu } from '../components/Menu';
 import { NewPlaylistDialog, PlaylistPicker } from '../components/PlaylistPicker';
 import { PageShell } from '../components/PageShell';
 import { LibrarySkeleton } from '../components/Skeleton';
+import { StarRating } from '../components/StarRating';
 import { TickBox } from '../components/TickBox';
 import { posterTone, timeLabel, titleSortKey } from '../lib/format';
 import { trackAsQueue } from '../lib/music-queue';
@@ -17,7 +18,7 @@ import { isBoolean, oneOf, stringList, useViewState } from '../store/views';
 import { AlbumKind, IAlbumCard, IMusicPlaylist, IMusicTrack } from '../types';
 
 type Tab = 'albums' | 'artists' | 'tracks' | 'playlists';
-type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder';
+type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder' | 'rating';
 type PlFilter = 'any' | 'none' | string;
 
 const TABS: Array<[Tab, string]> = [
@@ -35,6 +36,7 @@ const SORTS: Array<[SortKey, string]> = [
 const TRACK_SORTS: Array<[SortKey, string]> = [
   ...SORTS,
   ['folder', 'Folder'],
+  ['rating', 'Rating'],
 ];
 const TYPES: Array<[AlbumKind, string]> = [
   ['album', 'Albums'],
@@ -77,6 +79,7 @@ export const MusicPage = () => {
   const [plFilter, setPlFilter] = useViewState<PlFilter>('music.playlistFilter', 'any', (value) => typeof value === 'string');
   const [plFilterOpen, setPlFilterOpen] = useState(false);
   const [likedOnly, setLikedOnly] = useViewState<boolean>('music.likedOnly', false, isBoolean);
+  const [ratedOnly, setRatedOnly] = useViewState<boolean>('music.ratedOnly', false, isBoolean);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [anchor, setAnchor] = useState<number | null>(null);
   const [picker, setPicker] = useState<{ ids: string[]; label: string } | null>(null);
@@ -87,6 +90,8 @@ export const MusicPage = () => {
   const flash = useMusic((s) => s.flash);
   const setLikedIds = useMusic((s) => s.setLikedIds);
   const liked = useMusic((s) => s.liked);
+  const rated = useMusic((s) => s.rated);
+  const setStars = useMusic((s) => s.setStars);
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const current = useMusic((s) => (s.ended ? null : s.queue[s.index] || null));
   const playing = useMusic((s) => s.playing);
@@ -207,6 +212,7 @@ export const MusicPage = () => {
     const kind = album?.albumKind || 'album';
     if (!skipType && ttypes.length && !ttypes.includes(kind)) return false;
     if (likedOnly && !liked[track.id]) return false;
+    if (ratedOnly && !rated[track.id]) return false;
     const lists = plOf.get(track.id) || [];
     if (plFilter === 'none' && lists.length) return false;
     if (plFilter !== 'any' && plFilter !== 'none' && !lists.some((row) => row.id === plFilter)) return false;
@@ -228,10 +234,11 @@ export const MusicPage = () => {
           || (a.trackNumber || 0) - (b.trackNumber || 0)
           || sortTitle(a.title).localeCompare(sortTitle(b.title));
       }
+      if (sort === 'rating') return (rated[b.id] || 0) - (rated[a.id] || 0) || sortTitle(a.title).localeCompare(sortTitle(b.title));
       return sortTitle(a.title).localeCompare(sortTitle(b.title));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTracks, albumMap, ttypes, likedOnly, liked, plFilter, plOf, q, sort]);
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, plFilter, plOf, q, sort]);
 
   const ttypeCounts = Object.fromEntries(TRACK_TYPES.map(([key]) => [
     key,
@@ -432,6 +439,18 @@ export const MusicPage = () => {
               </svg>
               Liked
             </button>
+            <button
+              type="button"
+              className="flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium"
+              style={{
+                background: ratedOnly ? '#E8BC5A' : 'transparent',
+                color: ratedOnly ? '#1A1200' : '#F2F0EB',
+                borderColor: ratedOnly ? '#E8BC5A' : '#2E2E36',
+              }}
+              onClick={() => setRatedOnly((on) => !on)}
+            >
+              ★ Rated
+            </button>
             {target ? (
               <button
                 type="button"
@@ -556,7 +575,7 @@ export const MusicPage = () => {
       {tab === 'tracks' ? (
         <>
           <div className="flex select-none flex-col">
-            <div className="sticky z-[2] grid grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_minmax(0,1.2fr)_56px] items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3 top-[calc(var(--mn-header-h,4rem)+var(--mn-toolbar-h,4.5rem))]">
+            <div className="sticky z-[2] grid grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_88px_minmax(0,1.2fr)_56px] items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3 top-[calc(var(--mn-header-h,4rem)+var(--mn-toolbar-h,4.5rem))]">
               <TickBox on={allOn} partial={someOn} title="Select all shown" onClick={(event) => { event.stopPropagation(); toggleAll(); }} />
               <span className="text-center">#</span>
               <span>Title</span>
@@ -564,6 +583,7 @@ export const MusicPage = () => {
               <span>Album</span>
               <span>Folder</span>
               <span>Year</span>
+              <span>Rating</span>
               <span>Playlists</span>
               <span className="text-right">Time</span>
             </div>
@@ -575,7 +595,7 @@ export const MusicPage = () => {
               return (
                 <div
                   key={track.id}
-                  className="grid min-h-11 cursor-default grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_minmax(0,1.2fr)_56px] items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1"
+                  className="grid min-h-11 cursor-default grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_88px_minmax(0,1.2fr)_56px] items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1"
                   style={{ background: on ? '#E8BC5A14' : undefined }}
                   onClick={(event) => clickRow(index, track.id, event)}
                   onDoubleClick={() => playItems(queueFromTracks(shownTracks), index)}
@@ -599,6 +619,7 @@ export const MusicPage = () => {
                   </Link>
                   <span className="truncate font-mono text-xs text-text-3" title={track.folder || undefined}>{track.folder || ''}</span>
                   <span className="font-mono text-xs text-text-3">{track.albumYear || ''}</span>
+                  <StarRating size="sm" value={rated[track.id] || 0} onChange={(stars) => setStars(track.id, stars)} />
                   <span className="flex min-w-0 items-center gap-1 overflow-hidden">
                     {mine.map((row) => (
                       <span key={row.id} className="flex h-[22px] max-w-[120px] min-w-0 shrink items-center overflow-hidden text-ellipsis whitespace-nowrap rounded border border-line bg-surface-2 px-2 text-[11px]">

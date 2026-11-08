@@ -62,10 +62,14 @@ export class ScanService {
       }
       this.jobs.throwIfCancelled();
       if (opts.matchAfter !== false) {
-        await this.match.matchUnmatched(this.matchScope(list));
+        const scope = this.matchScope(list);
+        await this.match.matchUnmatched(scope);
+        // Episode files whose name title names another episode than they're linked to (numbering
+        // from another source): re-linked by title.
+        const moved = scope.kind === 'movie' || scope.kind === 'music' ? 0 : await this.match.episodeTitlesRecheck(scope.rootIds);
         // After matching, so a renamed file is linked to its episode / movie again first and keeps
         // its watch history; titles left with no files at all are then removed.
-        if (removed) await this.sweep.run();
+        if (removed || moved) await this.sweep.run();
         return;
       }
       this.jobs.emit('done', list.length, list.length, 'Scan complete');

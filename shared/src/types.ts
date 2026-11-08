@@ -391,6 +391,12 @@ export interface IMusicStationTracks {
   tracks: IMusicTrack[];
 }
 
+/** GET /api/music/ratings: one 1–5 star score per track for the current profile. */
+export interface ITrackRating {
+  trackId: string;
+  stars: number;
+}
+
 export type MusicPlaylistKind = 'liked' | 'user';
 
 export interface IMusicPlaylist {

@@ -5,6 +5,7 @@ import { EqBars } from '../components/EqBars';
 import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
 import { AlbumDetailSkeleton } from '../components/Skeleton';
+import { StarRating } from '../components/StarRating';
 import { posterTone, timeLabel } from '../lib/format';
 import { trackAsQueue } from '../lib/music-queue';
 import { useMusic } from '../store/music';
@@ -22,6 +23,8 @@ export const PlaylistPage = () => {
   const setPlaying = useMusic((s) => s.setPlaying);
   const flash = useMusic((s) => s.flash);
   const setLikedIds = useMusic((s) => s.setLikedIds);
+  const setStars = useMusic((s) => s.setStars);
+  const rated = useMusic((s) => s.rated);
   const current = useMusic((s) => (s.ended ? null : s.queue[s.index] || null));
   const playing = useMusic((s) => s.playing);
   const idRef = useRef(id);
@@ -216,11 +219,12 @@ export const PlaylistPage = () => {
 
         {tracks.length ? (
           <div className="flex flex-col">
-            <div className="grid grid-cols-[48px_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_64px_44px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+            <div className="grid grid-cols-[48px_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_100px_64px_44px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
               <span className="text-center">#</span>
               <span>Title</span>
               <span>Artist</span>
               <span>Album</span>
+              <span>Rating</span>
               <span className="text-right">Time</span>
               <span />
             </div>
@@ -229,7 +233,7 @@ export const PlaylistPage = () => {
               return (
                 <div
                   key={`${track.id}-${index}`}
-                  className="grid min-h-[52px] cursor-pointer grid-cols-[48px_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_64px_44px] items-center gap-3 rounded-lg px-3 py-1 hover:bg-surface-1"
+                  className="grid min-h-[52px] cursor-pointer grid-cols-[48px_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_100px_64px_44px] items-center gap-3 rounded-lg px-3 py-1 hover:bg-surface-1"
                   style={{ background: on ? '#141417' : undefined }}
                   onClick={() => { if (on) setPlaying(!playing); else playFrom(index, false); }}
                 >
@@ -245,6 +249,7 @@ export const PlaylistPage = () => {
                   >
                     {track.albumTitle}
                   </Link>
+                  <StarRating size="sm" value={rated[track.id] || 0} onChange={(stars) => setStars(track.id, stars)} />
                   <span className="text-right font-mono text-[13px] text-text-3">{track.duration ? timeLabel(track.duration) : ''}</span>
                   <button
                     type="button"

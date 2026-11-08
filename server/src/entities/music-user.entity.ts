@@ -16,6 +16,23 @@ export class TrackLike {
   }
 }
 
+/** A user's 1–5 star rating for a track (same control as movies/TV, stored per profile). */
+@Entity('track_ratings')
+@Unique(['userId', 'trackId'])
+export class TrackRating {
+  @PrimaryColumn('text') id: string;
+  @Column('text') userId: string;
+  @Column('text') trackId: string;
+  @Column('integer') stars: number;
+  @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
+  @Column('datetime', { default: () => "datetime('now')" }) updatedAt: Date;
+
+  @BeforeInsert()
+  assignId() {
+    if (!this.id) this.id = randomUUID();
+  }
+}
+
 /** One listen, reported by the app's audio engine (feeds Jump back in, Popular, Rediscover). */
 @Entity('music_plays')
 @Index(['userId', 'playedAt'])

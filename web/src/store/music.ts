@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { getJson, putJson } from '../api';
-import { IAlbumCard, ITrack } from '../types';
+import { IAlbumCard, ITrack, ITrackRating } from '../types';
 
 export type AudioQuality = 'original' | 320 | 128;
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -24,6 +24,7 @@ interface IMusicState {
   barClosed: boolean;
   ended: boolean;
   liked: Record<string, boolean>;
+  rated: Record<string, number>;
   position: number;
   duration: number;
   seekTo: number | null;
@@ -50,6 +51,8 @@ interface IMusicState {
   toggleLike: (trackId: string) => void;
   hydrateLikes: () => Promise<void>;
   setLikedIds: (ids: string[]) => void;
+  setStars: (trackId: string, stars: number) => void;
+  hydrateRatings: () => Promise<void>;
   setProgress: (position: number, duration: number) => void;
   seek: (position: number) => void;
   consumeSeek: () => void;
@@ -60,6 +63,7 @@ interface IMusicState {
 const qualityKey = 'mn-audio-quality';
 const volumeKey = 'mn-audio-volume';
 const likedKey = 'mn-liked-tracks';
+const ratedKey = 'mn-rated-tracks';
 
 const qualityLoad = (): AudioQuality => {
   const raw = localStorage.getItem(qualityKey);
@@ -77,6 +81,16 @@ const likedLoad = (): Record<string, boolean> => {
   try {
     const raw = JSON.parse(localStorage.getItem(likedKey) || '{}') as Record<string, boolean>;
     return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+};
+
+const ratedLoad = (): Record<string, number> => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ratedKey) || '{}') as Record<string, number>;
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, stars]) => stars >= 1 && stars <= 5));
   } catch {
     return {};
   }
@@ -117,6 +131,7 @@ export const useMusic = create<IMusicState>((set, get) => ({
   barClosed: false,
   ended: false,
   liked: likedLoad(),
+  rated: ratedLoad(),
   position: 0,
   duration: 0,
   seekTo: null,
@@ -252,6 +267,29 @@ export const useMusic = create<IMusicState>((set, get) => ({
     const liked = Object.fromEntries(ids.map((id) => [id, true]));
     localStorage.setItem(likedKey, JSON.stringify(liked));
     set({ liked });
+  },
+  setStars: (trackId, stars) => {
+    const next = stars >= 1 && stars <= 5 ? stars : 0;
+    const rated = { ...get().rated };
+    if (next) rated[trackId] = next;
+    else delete rated[trackId];
+    localStorage.setItem(ratedKey, JSON.stringify(rated));
+    set({ rated });
+    void putJson(`/api/music/ratings/${encodeURIComponent(trackId)}`, { stars: next }).catch(() => undefined);
+  },
+  hydrateRatings: async () => {
+    try {
+      const server = await getJson<{ ratings: ITrackRating[] }>('/api/music/ratings');
+      const rated = Object.fromEntries(
+        (server.ratings || [])
+          .filter((row) => row.stars >= 1 && row.stars <= 5)
+          .map((row) => [row.trackId, row.stars]),
+      );
+      localStorage.setItem(ratedKey, JSON.stringify(rated));
+      set({ rated });
+    } catch {
+      /* keep local ratings */
+    }
   },
   setProgress: (position, duration) => set({
     position: Number.isFinite(position) ? Math.max(0, position) : get().position,
