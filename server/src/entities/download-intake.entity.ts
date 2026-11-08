@@ -14,6 +14,11 @@ export class DownloadIntake {
   @Column('text', { default: 'pending' }) status: DownloadIntakeStatus;
   @Column('text', { nullable: true }) kind: DownloadIntakeKind | null;
   @Column('text', { nullable: true }) title: string | null;
+  @Column('integer', { nullable: true }) tmdbId: number | null;
+  @Column('integer', { nullable: true }) seasonNumber: number | null;
+  @Column('integer', { nullable: true }) episodeNumber: number | null;
+  @Column('text', { nullable: true }) episodeTitle: string | null;
+  @Column('text', { nullable: true }) groupKey: string | null;
   @Column('text', { nullable: true }) error: string | null;
   @Column('real', { default: 0 }) filePercent: number;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;

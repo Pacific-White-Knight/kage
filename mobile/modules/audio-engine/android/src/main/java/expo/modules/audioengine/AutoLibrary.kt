@@ -44,7 +44,7 @@ internal class AutoLibrary(private val context: Context, private val queueStore:
       parentId == ARTISTS -> {
         val json = api.getObject("/api/music/artists?offset=$offset&limit=${pageSize.coerceIn(1, 200)}")
         json.getJSONArray("items").objects().map { artist ->
-          folder("artist/${artist.getString("id")}", artist.getString("name"), artistSub(artist), grid = true)
+          folder("artist/${artist.getString("id")}", artist.getString("name"), artistSub(artist), grid = true, art = artist.optStringOrNull("imageUrl"))
         }
       }
       parentId == PLAYLISTS -> api.getArray("/api/music/playlists").objects().map { playlist ->
@@ -106,7 +106,7 @@ internal class AutoLibrary(private val context: Context, private val queueStore:
   fun search(query: String): List<MediaItem> {
     val json = api.getObject("/api/music/search?q=${KageApi.enc(query)}")
     val artists = json.getJSONArray("artists").objects().map { artist ->
-      folder("artist/${artist.getString("id")}", artist.getString("name"), artistSub(artist), grid = true, group = "Artists")
+      folder("artist/${artist.getString("id")}", artist.getString("name"), artistSub(artist), grid = true, group = "Artists", art = artist.optStringOrNull("imageUrl"))
     }
     val albums = json.getJSONArray("albums").objects().map { albumItem(it, "Albums") }
     val tracks = json.getJSONArray("tracks").objects().map { t ->
@@ -219,12 +219,13 @@ internal class AutoLibrary(private val context: Context, private val queueStore:
     return playable("t/$kind/$containerId/${t.id}", t.title, sub, t.coverPath, group = null, durationMs = t.durationMs)
   }
 
-  private fun folder(id: String, title: String, subtitle: String?, grid: Boolean, group: String? = null): MediaItem = MediaItem.Builder()
+  private fun folder(id: String, title: String, subtitle: String?, grid: Boolean, group: String? = null, art: String? = null): MediaItem = MediaItem.Builder()
     .setMediaId(id)
     .setMediaMetadata(
       MediaMetadata.Builder()
         .setTitle(title)
         .setSubtitle(subtitle)
+        .setArtworkUri(ArtworkProvider.coverUri(context, art, ArtworkProvider.SIZE_TILE))
         .setIsBrowsable(true)
         .setIsPlayable(false)
         .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)

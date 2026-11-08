@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { searchTitleFromQuery, titleNormalize, titleScore } from '../../metadata/filename-parser';
-import { ITmdbSearchHit, TmdbService } from '../../metadata/tmdb.service';
+import { ITmdbEpisode, ITmdbSearchHit, TmdbService } from '../../metadata/tmdb.service';
 
 @Injectable()
 export class TvMatcher {
@@ -12,6 +12,12 @@ export class TvMatcher {
   cacheClear() {
     this.cache.clear();
     this.inflight.clear();
+  }
+
+  async seasonEpisodes(tmdbId: number, season: number): Promise<ITmdbEpisode[]> {
+    if (!this.tmdb.enabled() || !tmdbId) return [];
+    const detail = await this.tmdb.seasonGet(tmdbId, season);
+    return detail?.episodes || [];
   }
 
   async bestHit(title: string, year?: number | null): Promise<ITmdbSearchHit | null> {

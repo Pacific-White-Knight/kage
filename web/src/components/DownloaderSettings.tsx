@@ -22,7 +22,7 @@ const HOST_STATUS: Record<HostStatus, [string, string]> = {
 
 const DEST = [
   { field: 'moviesDir' as const, label: 'Movies', short: 'MOV', tint: '#E8BC5A26', ink: '#E8BC5A', note: 'Matched movies are renamed and copied here', noteColor: '#3DD68C' },
-  { field: 'tvDir' as const, label: 'TV', short: 'TV', tint: '#6E9BD626', ink: '#8FB3E3', note: 'Saved for when TV and music filing are added', noteColor: '#85837D' },
+  { field: 'tvDir' as const, label: 'TV', short: 'TV', tint: '#6E9BD626', ink: '#8FB3E3', note: 'Matched episodes are renamed into Season folders here', noteColor: '#3DD68C' },
   { field: 'musicDir' as const, label: 'Music', short: 'MUS', tint: '#3DD68C22', ink: '#3DD68C', note: 'Saved for when TV and music filing are added', noteColor: '#85837D' },
 ];
 

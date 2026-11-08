@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
+import fs from 'fs';
+import path from 'path';
 import { Repository } from 'typeorm';
 import { DownloadIntake, DownloadPackage, DownloadPart } from '../entities';
 import { archivePasswordList, downloadConfigRead } from './download-config';
@@ -69,8 +71,15 @@ export interface IDownloadIntakeDto {
   status: DownloadIntake['status'];
   kind: DownloadIntake['kind'];
   title: string | null;
+  tmdbId: number | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  episodeTitle: string | null;
+  groupKey: string | null;
   error: string | null;
   filePercent: number;
+  packageId: string | null;
+  size: number;
   createdAt: string;
 }
 
@@ -126,7 +135,21 @@ export const packageDto = (pkg: DownloadPackage): IDownloadPackageDto => {
   };
 };
 
-export const intakeDto = (row: DownloadIntake): IDownloadIntakeDto => ({
+const pathUnder = (filePath: string, dir: string) => {
+  const rel = path.relative(path.resolve(dir), path.resolve(filePath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+const fileSizeOf = (filePath: string | null) => {
+  if (!filePath) return 0;
+  try {
+    return fs.existsSync(filePath) ? fs.statSync(filePath).size : 0;
+  } catch {
+    return 0;
+  }
+};
+
+export const intakeDto = (row: DownloadIntake, packageId: string | null = null): IDownloadIntakeDto => ({
   id: row.id,
   sourcePath: row.sourcePath,
   destPath: row.destPath,
@@ -134,8 +157,15 @@ export const intakeDto = (row: DownloadIntake): IDownloadIntakeDto => ({
   status: row.status,
   kind: row.kind,
   title: row.title,
+  tmdbId: row.tmdbId ?? null,
+  seasonNumber: row.seasonNumber ?? null,
+  episodeNumber: row.episodeNumber ?? null,
+  episodeTitle: row.episodeTitle,
+  groupKey: row.groupKey,
   error: row.error,
   filePercent: row.filePercent || 0,
+  packageId,
+  size: fileSizeOf(row.status === 'copied' && row.destPath ? row.destPath : row.sourcePath),
   createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
 });
 
@@ -240,7 +270,10 @@ export class DownloadProgressService {
         chunkLimit: cfg.chunkLimit,
       },
       packages,
-      intake: intakeRows.map(intakeDto),
+      intake: intakeRows.map((row) => {
+        const pkg = rows.find((item) => item.destDir && pathUnder(row.sourcePath, item.destDir));
+        return intakeDto(row, pkg?.id ?? null);
+      }),
     };
   }
 }

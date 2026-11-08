@@ -39,6 +39,7 @@ export const Layout = () => {
   useEffect(() => {
     if (playing) useMusic.getState().setPlaying(false);
   }, [playing]);
+  useEffect(() => { void useMusic.getState().hydrateLikes(); }, []);
 
   useEffect(() => {
     setHist((prev) => {

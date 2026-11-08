@@ -6,11 +6,12 @@ import { EditMetadataModal } from '../components/EditMetadataModal';
 import { EqBars } from '../components/EqBars';
 import { Menu } from '../components/Menu';
 import { PageShell } from '../components/PageShell';
+import { PlaylistPicker } from '../components/PlaylistPicker';
 import { AlbumDetailSkeleton } from '../components/Skeleton';
 import { posterTone, timeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IQueueItem, useMusic } from '../store/music';
-import { IAlbumCard } from '../types';
+import { IAlbumCard, IMusicPlaylist } from '../types';
 
 const kindLabel = (kind?: IAlbumCard['albumKind']) => {
   if (kind === 'single') return 'SINGLE';
@@ -27,6 +28,8 @@ export const AlbumDetailPage = () => {
   const [album, setAlbum] = useState<IAlbumCard | null>(null);
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [playlists, setPlaylists] = useState<IMusicPlaylist[]>([]);
+  const [picker, setPicker] = useState<{ ids: string[]; label: string } | null>(null);
   const playAlbum = useMusic((s) => s.playAlbum);
   const setPlaying = useMusic((s) => s.setPlaying);
   const queueNext = useMusic((s) => s.queueNext);
@@ -50,6 +53,9 @@ export const AlbumDetailPage = () => {
   }, [id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setEditing(false); setMenu(false); }, [id]);
+  useEffect(() => {
+    void getJson<IMusicPlaylist[]>('/api/music/playlists').then(setPlaylists);
+  }, []);
 
   if (!album) return <AlbumDetailSkeleton />;
   const tracks = album.tracks || [];
@@ -140,6 +146,7 @@ export const AlbumDetailPage = () => {
                       {[
                         { label: 'Play next', run: () => { queueNext(queued(album)); flash(`${album.title} will play next`); } },
                         { label: 'Add to queue', run: () => { queueAppend(queued(album)); flash(`Added ${tracks.length} tracks to queue`); } },
+                        { label: 'Add to playlist…', run: () => setPicker({ ids: tracks.map((track) => track.id), label: `${album.title} · ${tracks.length} tracks` }) },
                         { label: 'Go to artist', run: goArtist },
                         ...(admin ? [{ label: 'Edit metadata', run: () => setEditing(true) }] : []),
                       ].map((item) => (
@@ -160,9 +167,10 @@ export const AlbumDetailPage = () => {
           </div>
 
           <div className="flex flex-col">
-            <div className="grid grid-cols-[48px_minmax(0,1fr)_44px_64px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+            <div className="grid grid-cols-[48px_minmax(0,1fr)_44px_44px_64px] items-center gap-3 border-b border-surface-2 px-3 pb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
               <span className="text-center">#</span>
               <span>Title</span>
+              <span />
               <span />
               <span className="text-right">Time</span>
             </div>
@@ -173,7 +181,7 @@ export const AlbumDetailPage = () => {
               return (
                 <div
                   key={track.id}
-                  className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
+                  className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
                   style={{ background: on ? '#141417' : undefined }}
                   onClick={() => { if (on) setPlaying(!playing); else playFrom(index, false); }}
                 >
@@ -184,6 +192,19 @@ export const AlbumDetailPage = () => {
                     <span className="truncate text-[15px] font-medium" style={{ color: on ? '#E8BC5A' : '#F2F0EB' }}>{track.title}</span>
                     {showArtist && track.artistName ? <span className="text-[13px] text-text-3">{track.artistName}</span> : null}
                   </span>
+                  <button
+                    type="button"
+                    title="Add to playlist"
+                    className="flex h-9 w-9 items-center justify-center rounded-full text-text-3 hover:bg-surface-3 hover:text-text-1"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setPicker({ ids: [track.id], label: `${track.title} · ${track.artistName || album.artistName}` });
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  </button>
                   <button
                     type="button"
                     title={heart ? 'Remove from liked' : 'Like'}
@@ -223,6 +244,15 @@ export const AlbumDetailPage = () => {
           ) : null}
         </div>
       </PageShell>
+      {picker ? (
+        <PlaylistPicker
+          trackIds={picker.ids}
+          label={picker.label}
+          playlists={playlists}
+          onClose={() => setPicker(null)}
+          onChanged={setPlaylists}
+        />
+      ) : null}
       {editing ? (
         <EditMetadataModal
           kind="album"

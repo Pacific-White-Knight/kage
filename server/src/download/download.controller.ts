@@ -20,17 +20,9 @@ export class DownloadController {
 
   @Sse('progress')
   stream(): Observable<MessageEvent> {
-    const first = this.progress.snapshotGet() || {
-      overall: {
-        bytesDone: 0, bytesTotal: 0, percent: 0, bytesPerSecond: 0, waitingChunks: 0, etaSeconds: null,
-        activePackages: 0, activeChunks: 0, packageLimit: 5, chunkLimit: 20,
-      },
-      packages: [],
-    };
-    return this.progress.progress$.pipe(
-      startWith(first),
-      map((data) => ({ data }) as MessageEvent),
-    );
+    const first = this.progress.snapshotGet();
+    const source$ = first ? this.progress.progress$.pipe(startWith(first)) : this.progress.progress$;
+    return source$.pipe(map((data) => ({ data }) as MessageEvent));
   }
 
   @Get('settings')
@@ -79,6 +71,11 @@ export class DownloadController {
     return this.downloads.passwordRemove(Number(index));
   }
 
+  @Post('inbox/scan')
+  inboxScan() {
+    return this.downloads.inboxScan();
+  }
+
   @Post('intake/:id/propose')
   intakePropose(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; destPath?: string }) {
     return this.downloads.intakePropose(id, body);
@@ -92,6 +89,31 @@ export class DownloadController {
   @Post('intake/:id/skip')
   intakeSkip(@Param('id') id: string) {
     return this.downloads.intakeSkip(id);
+  }
+
+  @Delete('intake/:id')
+  intakeDismiss(@Param('id') id: string) {
+    return this.downloads.intakeDismiss(id);
+  }
+
+  @Post('intake/:id/group-propose')
+  intakeGroupPropose(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; tmdbId?: number | null }) {
+    return this.downloads.intakeGroupPropose(id, body);
+  }
+
+  @Post('intake/:id/group-file')
+  intakeGroupFile(@Param('id') id: string) {
+    return this.downloads.intakeGroupFile(id);
+  }
+
+  @Post('intake/:id/group-skip')
+  intakeGroupSkip(@Param('id') id: string) {
+    return this.downloads.intakeGroupSkip(id);
+  }
+
+  @Delete('intake/:id/group')
+  intakeGroupDismiss(@Param('id') id: string) {
+    return this.downloads.intakeGroupDismiss(id);
   }
 
   @Post()

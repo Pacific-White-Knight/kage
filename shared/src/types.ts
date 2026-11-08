@@ -221,6 +221,9 @@ export interface IAlbumCard {
   audioSummary?: string | null;
   moreBy?: IAlbumCard[];
   tracks?: ITrack[];
+  /** App only: how many of its tracks are downloaded, and whether all of them are. */
+  downloadedCount?: number;
+  downloaded?: boolean;
 }
 
 export interface ITrack {
@@ -236,6 +239,8 @@ export interface ITrack {
   /** The track's own embedded art when it has one, else the album cover. */
   coverUrl?: string | null;
   coverColor?: string | null;
+  loudness?: number | null;
+  peak?: number | null;
   files: IMediaFile[];
   playback: IPlayback;
 }
@@ -273,6 +278,14 @@ export interface IMusicTrack {
   artistName: string;
   coverUrl: string | null;
   coverColor: string | null;
+  /** App only: the file is on the phone (from its library copy). */
+  downloaded?: boolean;
+  /** Integrated loudness (LUFS) and true peak (dBTP), for loudness leveling. */
+  loudness?: number | null;
+  peak?: number | null;
+  /** Present on GET /api/music/library-tracks (web Tracks table). */
+  albumYear?: number | null;
+  createdAt?: string;
 }
 
 export interface IMusicArtist {
@@ -282,6 +295,12 @@ export interface IMusicArtist {
   genre: string | null;
   albumCount: number;
   trackCount: number;
+  /** App only: tracks downloaded to the phone. */
+  downloadedCount?: number;
+  /** Home mixes: up to two similar artists in the library ("With A and B"). */
+  similarNames?: string[];
+  /** Artist photo (from Deezer), or null: show initials. */
+  imageUrl?: string | null;
 }
 
 export interface IMusicPage<T> {
@@ -291,11 +310,38 @@ export interface IMusicPage<T> {
   limit: number;
 }
 
+/** Album page data in the app (from the server's album detail or the phone's library copy). */
+export interface IMusicAlbumDetail extends Omit<IAlbumCard, 'tracks' | 'moreBy' | 'audioSummary'> {
+  audioSummary: string | null;
+  moreBy: IAlbumCard[];
+  tracks: IMusicTrack[];
+}
+
 /** GET /api/music/artists/:id */
 export interface IMusicArtistDetail extends IMusicArtist {
   albums: IAlbumCard[];
   /** Most played by this user; falls back to opening tracks. */
   popular: IMusicTrack[];
+  /** Similar artists in the library (Deezer's related artists). */
+  similar?: IMusicArtist[];
+}
+
+export type MusicRadioType = 'track' | 'album' | 'artist' | 'playlist' | 'mix' | 'mood';
+
+/** GET /api/music/radio?type&id */
+export interface IMusicRadio {
+  name: string;
+  /** "Track radio", "Mood", "Mix"… (the "Playing from" kind). */
+  kind: string;
+  tracks: IMusicTrack[];
+}
+
+/** GET /api/music/tracks/:id/lyrics; `t` is seconds. */
+export interface IMusicLyrics {
+  lines: { t: number; text: string }[];
+  plain: string | null;
+  instrumental: boolean;
+  source: 'tags' | 'lrclib' | '';
 }
 
 /** GET /api/music/search?q= (matches names, titles and genres) */
@@ -348,6 +394,8 @@ export interface IMusicPlaylist {
   description: string | null;
   trackCount: number;
   durationSeconds: number;
+  /** Track ids in playlist order (web library + add-to-playlist dialog). */
+  trackIds?: string[];
 }
 
 export interface IMusicPlaylistDetail extends IMusicPlaylist {
@@ -592,8 +640,15 @@ export interface IDownloadIntake {
   status: DownloadIntakeStatus;
   kind: DownloadIntakeKind | null;
   title: string | null;
+  tmdbId: number | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  episodeTitle: string | null;
+  groupKey: string | null;
   error: string | null;
   filePercent: number;
+  packageId: string | null;
+  size: number;
   createdAt: string;
 }
 

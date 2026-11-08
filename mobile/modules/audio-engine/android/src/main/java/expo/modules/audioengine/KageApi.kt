@@ -44,6 +44,29 @@ internal class KageApi(private val context: Context) {
 
   fun getArray(path: String) = JSONArray(get(path))
 
+  /** GET with If-None-Match: (304, null) when unchanged, else (200, body, etag). Not cached. */
+  fun getIfChanged(path: String, etag: String?): Triple<Int, String?, String?> {
+    val server = EnginePrefs.serverUrl(context)
+    val token = EnginePrefs.token(context)
+    if (server.isNullOrEmpty() || token.isNullOrEmpty()) throw NotSignedIn()
+    val conn = URL("$server$path").openConnection() as HttpURLConnection
+    try {
+      conn.connectTimeout = 8_000
+      conn.readTimeout = 60_000
+      conn.setRequestProperty("Accept", "application/json")
+      conn.setRequestProperty("Authorization", "Bearer $token")
+      if (etag != null) conn.setRequestProperty("If-None-Match", "\"$etag\"")
+      val code = conn.responseCode
+      if (code == 401) throw NotSignedIn()
+      if (code == 304) return Triple(304, null, etag)
+      if (code !in 200..299) throw IOException("HTTP $code for $path")
+      val body = conn.inputStream.bufferedReader().use { it.readText() }
+      return Triple(code, body, conn.getHeaderField("ETag")?.trim('"'))
+    } finally {
+      conn.disconnect()
+    }
+  }
+
   fun post(path: String, body: JSONObject): String = request("POST", path, body.toString())
 
   fun put(path: String, body: JSONObject): String = request("PUT", path, body.toString())

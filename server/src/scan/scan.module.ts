@@ -26,6 +26,6 @@ import { ScanService } from './scan.service';
     TvMatcher,
     FfmpegService,
   ],
-  exports: [ScanService, MatchService, FfmpegService, LibraryJobService, MovieMatcher],
+  exports: [ScanService, MatchService, FfmpegService, LibraryJobService, MovieMatcher, TvMatcher],
 })
 export class ScanModule {}

@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -7,19 +6,22 @@ import { Icon } from '@/components/Icon';
 import { TrackRow } from '@/components/rows';
 import { ToneBox } from '@/components/ui';
 import { lengthText, plural } from '@/lib/format';
-import { keys } from '@/lib/library';
+import { useLibrary, usePlaylistDetail } from '@/lib/data';
+import { useDownloadButton } from '@/lib/downloads';
 import { IPlaySource, trackItem, usePlayer } from '@/lib/player';
-import { useApi } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
-import { SOON, useUi } from '@/lib/ui';
+import { useRadio } from '@/lib/radio';
+import { useUi } from '@/lib/ui';
 import { colors, fonts } from '@/theme';
 
 export default function PlaylistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const api = useApi();
   const player = usePlayer();
+  const { offline } = useLibrary();
   const { flash, openSheet } = useUi();
-  const { data: playlist, error, refetch } = useQuery({ queryKey: keys.playlist(id), queryFn: () => api.playlist(id) });
+  const { data: playlist, error, refetch } = usePlaylistDetail(id);
+  const radio = useRadio();
+  const download = useDownloadButton('playlist', playlist?.id, playlist?.name ?? '', null);
 
   if (!playlist) return <DetailLoading error={error ? error.message : null} onRetry={() => void refetch()} />;
 
@@ -48,12 +50,12 @@ export default function PlaylistScreen() {
       playState={here ? (player.playWhenReady ? 'pause' : 'resume') : 'play'}
       onPlay={() => {
         if (here) player.toggle();
-        else if (items.length) void player.playTracks(items, 0, source);
-        else flash('Nothing to play yet');
+        else void player.playTracks(items, 0, source).then((ok) => { if (!ok) flash(offline ? 'Not downloaded' : 'Nothing to play yet'); });
       }}
-      onShuffle={() => (items.length ? void player.playTracks(items, -1, source, { shuffle: true }) : flash('Nothing to play yet'))}
-      onRadio={() => flash(SOON.radio)}
-      onDownload={() => flash(SOON.download)}
+      onShuffle={() => void player.playTracks(items, -1, source, { shuffle: true }).then((ok) => { if (!ok) flash(offline ? 'Not downloaded' : 'Nothing to play yet'); })}
+      onRadio={() => (playlist.trackCount ? void radio('playlist', playlist.id) : flash('Nothing to play yet'))}
+      radioDisabled={offline}
+      download={playlist.trackCount ? download : undefined}
       onMore={() => openSheet({ kind: 'actions', target: { kind: 'playlist', playlist } })}
     >
       {playlist.tracks.map((track, i) => (
@@ -61,6 +63,7 @@ export default function PlaylistScreen() {
           key={`${track.id}-${i}`}
           track={track}
           showDuration
+          inPlaylist={liked ? undefined : playlist}
           onPress={() => (player.track?.id === track.id && here ? player.toggle() : void player.playTracks(items, i, source))}
         />
       ))}

@@ -73,34 +73,57 @@ export const LibrarySkeleton = ({ title }: { title: string }) => (
   </div>
 );
 
+const PosterRowBones = ({ count = 8 }: { count?: number }) => (
+  <>
+    {range(count).map((index) => (
+      <div key={index} className="skeleton-fade w-[180px] shrink-0" style={{ animationDelay: `${index * 0.03}s` }}>
+        <Bone className="aspect-[2/3] w-full rounded-lg" />
+        <Bone className="mt-2.5 h-3" style={{ width: POSTER_WIDTHS[index % POSTER_WIDTHS.length] }} />
+        <Bone className="mt-1.5 h-2.5 w-[36%]" />
+      </div>
+    ))}
+  </>
+);
+
 export const HomeSkeleton = () => (
   <div aria-busy="true" aria-label="Loading">
     <section className="relative overflow-hidden" style={{ minHeight: 320, height: 'min(44vh, 420px)', background: 'radial-gradient(90% 100% at 80% 0%, #16161B 0%, #0B0B0D 70%)' }}>
       <div className="relative flex h-full flex-col justify-end px-10 pb-9">
-        <Bone className="mb-4 h-3 w-32" />
-        <Bone className="mb-4 h-16 w-[min(520px,70%)] rounded-lg" />
+        <Bone className="mb-3.5 h-3 w-32" />
+        <Bone className="mb-3.5 h-16 w-[min(520px,70%)] rounded-lg" />
+        <Bone className="mb-1.5 h-4 w-56" />
         <Bone className="mb-6 h-3 w-48" />
+        <div className="mb-7 flex max-w-[420px] items-center gap-3.5">
+          <Bone quiet className="h-1 flex-1 rounded-sm" />
+          <Bone className="h-3 w-16" />
+        </div>
         <div className="flex gap-3">
           <div className="h-12 w-[150px] rounded-lg" style={{ background: '#E8BC5A1f', border: '1px solid #E8BC5A33' }} />
-          <Bone quiet className="h-12 w-[110px] rounded-lg" />
+          <Bone quiet className="h-12 w-[148px] rounded-lg" />
         </div>
       </div>
     </section>
     <main className="flex flex-col gap-12 px-10 pb-24 pt-6">
-      {range(2).map((row) => (
-        <div key={row}>
-          <Bone className="mb-5 h-5 w-44" />
-          <div className="flex gap-4 overflow-hidden">
-            {range(8).map((index) => (
-              <div key={index} className="skeleton-fade w-[180px] shrink-0" style={{ animationDelay: `${index * 0.03}s` }}>
-                <Bone className="aspect-[2/3] w-full rounded-lg" />
-                <Bone className="mt-2.5 h-3" style={{ width: POSTER_WIDTHS[index % POSTER_WIDTHS.length] }} />
-                <Bone className="mt-1.5 h-2.5 w-[36%]" />
+      <Row title="Continue watching">
+        {range(5).map((index) => (
+          <div key={index} className="skeleton-fade w-[320px] shrink-0" style={{ animationDelay: `${index * 0.03}s` }}>
+            <div className="relative">
+              <Bone className="aspect-video w-full rounded-lg" />
+              <div className="absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-lg bg-black/40">
+                <Bone quiet className="h-full" style={{ width: `${32 + ((index * 17) % 48)}%` }} />
               </div>
-            ))}
+            </div>
+            <Bone className="mt-2.5 h-3.5" style={{ width: POSTER_WIDTHS[index % POSTER_WIDTHS.length] }} />
+            <Bone className="mt-1.5 h-2.5 w-[40%]" />
           </div>
-        </div>
-      ))}
+        ))}
+      </Row>
+      <Row title="Recently added movies">
+        <PosterRowBones />
+      </Row>
+      <Row title="Recently added TV">
+        <PosterRowBones />
+      </Row>
     </main>
   </div>
 );

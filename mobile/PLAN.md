@@ -67,6 +67,74 @@ screen and control is present; features whose backend comes later are visible bu
   (shows the designed empty state), crossfade, loudness leveling, EQ, downloads + offline mode,
   "keep playing similar music", drag-to-reorder. The visualizer animates like the design but
   isn't driven by the audio yet. "Data saver" is MP3 128 (the server has no AAC transcode yet).
+**Phase 3 (offline) built (2026-11-07):**
+- Library copy: `GET /api/music/sync` sends the whole catalogue (artists, albums, tracks, likes,
+  playlists) as column lists with an ETag (~0.5 MB for ~1,500 tracks; 304 when unchanged). The
+  engine keeps it in SQLite (`LibraryDb`), syncing at sign-in, app foreground (2 min gap), back
+  online, pull-to-refresh and service start for Auto (30 min). Library tabs, search, album and
+  playlist pages, likes and genres read it first; artist pages use the server online (Popular from
+  plays) and the copy offline.
+- Downloads (`DownloadEngine` + `DownloadService`, foreground `dataSync`): albums and playlists
+  (incl. Liked tracks), one track at a time, original files in app-private storage, shared between
+  downloads; pause/resume/retry/cancel, pause all/resume all, Wi-Fi only with "Download now",
+  waiting for connection, progress notification. Playlists re-check their tracks after each sync.
+  The player plays the file instead of streaming whenever one exists.
+- Offline mode (switch in Playback settings, or the server unreachable): banner variants (Shuffle
+  all / Go online), Downloaded filter forced on, non-downloaded music dimmed ("Not downloaded"),
+  Home shows Downloaded albums, playing a list keeps only downloaded tracks, and the current track
+  switches to downloaded music (paused) when it isn't downloaded. Forced offline refuses to stream.
+- Tested on the emulator against a copy of the database: sync, download (progress %, tab ring,
+  gold ✓, track badges), then with the server stopped: banner, dimming, Downloaded filter, and the
+  downloaded album playing from the file. Real phone (2026-11-07): downloaded an album, offline
+  mode on/off, and playback in airplane mode all work.
+- Not yet: Android Auto doesn't read the library copy / show downloads (it uses its own response
+  cache), download quality choice, auto-download rules, single-track downloads.
+
+**Phase 4 (partial) built (2026-11-07):** items 1, 2, 4, 5, 6, 8 of the remaining list.
+- Lyrics: `GET /api/music/tracks/:id/lyrics`, from the file's tags, else LRCLIB (free), cached in
+  `track_lyrics` (a miss is retried after 14 days). Now Playing scrolls synced lines (current line
+  bright, tap to seek), shows plain lyrics, or the "No lyrics yet" / "Instrumental" states.
+- Radios: `GET /api/music/radio?type=track|album|artist|playlist|mix|mood&id=`, built from the
+  artist, similar artists (Deezer "related", free, no key, looked up monthly in the background and
+  kept only when in the library: `artist_similar`) and genre; same artist never twice in a row.
+  Moods map to genre keywords. Wired to the radio buttons, ⋮ menus, mood chips, Your mixes ("With
+  A and B"), "Similar artists" on artist pages and "Sonically similar" (albums by similar artists).
+- Loudness leveling: server task (ReplayGain tags, else ffmpeg `ebur128`) stores LUFS + true peak
+  per track; the engine turns each track down towards −16 LUFS with 1 dB of headroom (player
+  volume, so it never boosts quiet tracks).
+- Equalizer: an ExoPlayer audio processor with the design's six bands (shelves at 60 Hz / 15 kHz,
+  peaks between) and presets; same on every phone. Visualizer: a second processor computes a
+  30-band FFT only while the visualizer is open (no microphone permission).
+- Data saver = AAC 128 (`/api/audio/:id?format=aac`, cached .m4a).
+- Tuned on the phone: lyrics estimate the position between the engine's 1 s progress ticks and
+  light each line 0.5 s early (`LEAD_S`); the text fades at the edges with a mask (no overlay).
+  Visualizer frames are queued and released at a steady 30/s (the backlog matches the audio lead,
+  so no latency guess), with fast-rise / slow-fall bars and linear 40 ms glides on the UI thread.
+- Playlists (2026-11-07, design's sheets): "New playlist" row in Library › Playlists, "Add to
+  playlist…" on track and album ⋮ menus (tick / untick each playlist, New playlist from there),
+  "Remove from this playlist" on a playlist's track rows, "Delete playlist" (with Undo). Uses the
+  server's `POST/PUT/DELETE /api/music/playlists…` (built with the web version); each answer is
+  written into the library copy at once (`libPlaylistPut` / `libPlaylistDelete`), and a
+  downloaded playlist fetches tracks it gained. Edits need the server (offline says so). No rename
+  in the design yet.
+- Keep playing similar music (queue sheet toggle, default on): when the last queued track starts
+  (repeat off), the engine appends 25 tracks from that track's radio, so it carries on gaplessly,
+  also in the car; "Playing similar music" shows when it gets there. Skipped in offline mode.
+- Artist photos: Deezer's picture for each matched artist (600 px, `images/music-artists/<id>/`),
+  as `imageUrl` on artists (API + sync) and in Android Auto. Matching now prefers an exact name,
+  then the most fans (v1 matched Eminem to "Emine'm"); `matchVersion` re-checks every artist when
+  the rules change.
+- Deferred (2026-11-07): crossfade, sonic similarity (and Sonic journey); they stay SOON.
+- Release setup (phase 6, 2026-11-07): version 1.0.0 (versionCode 3). Own signing key in
+  `~/.kageamp/` (outside the repo), wired by `plugins/with-release-signing.js`; `npm run release`
+  bumps the version and builds a signed APK + Play bundle. Play internal testing is documented in
+  the README (needs a developer account); not set up.
+- Decided not to do (2026-11-07): Android Auto Downloads/Radios tabs and offline browsing from the
+  library copy; drag-to-reorder in the queue (the drag handles stay decorative, tap shows "coming
+  soon").
+- Deferred (not now, maybe later): download extras (single songs, download quality, auto-download
+  Liked / recently played, storage limit).
+
 - Not in the design but needed: an Account section (server, user, sign out) at the bottom of the
   Playback sheet.
 

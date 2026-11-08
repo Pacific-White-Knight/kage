@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ConnectionProvider } from '@/lib/connection';
+import { LibraryProvider } from '@/lib/data';
 import { PlayerProvider } from '@/lib/player';
 import { SessionProvider, useSession } from '@/lib/session';
 import { UiProvider } from '@/lib/ui';
@@ -56,14 +57,16 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <QueryClientProvider client={queryClient}>
           <SessionProvider>
-            <PlayerProvider>
-              <UiProvider>
-                <ConnectionProvider>
-                  <StatusBar style="light" />
-                  <RootStack />
-                </ConnectionProvider>
-              </UiProvider>
-            </PlayerProvider>
+            <ConnectionProvider>
+              <LibraryProvider>
+                <PlayerProvider>
+                  <UiProvider>
+                    <StatusBar style="light" />
+                    <RootStack />
+                  </UiProvider>
+                </PlayerProvider>
+              </LibraryProvider>
+            </ConnectionProvider>
           </SessionProvider>
         </QueryClientProvider>
       </ThemeProvider>

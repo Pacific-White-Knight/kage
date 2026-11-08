@@ -37,18 +37,19 @@ const CHIP: Record<IDownloadPackage['status'], { label: string; bg: string; fg: 
   failed: { label: 'FAILED', bg: '#FF636922', fg: '#FF6369' },
 };
 
-const INTAKE_DOT: Record<IDownloadIntake['status'], string> = {
-  copied: '#3DD68C',
-  review: '#E8BC5A',
-  moving: '#E8BC5A',
-  unmatched: '#E8BC5A',
-  skipped: '#4A4943',
-  pending: '#A8A6A0',
-  failed: '#FF6369',
+const INTAKE_CHIP: Record<IDownloadIntake['status'], { label: string; bg: string; fg: string; spin?: boolean }> = {
+  pending: { label: 'PENDING', bg: '#26262D', fg: '#A8A6A0' },
+  review: { label: 'NEEDS REVIEW', bg: '#E8BC5A22', fg: '#E8BC5A' },
+  moving: { label: 'MOVING', bg: '#E8BC5A22', fg: '#E8BC5A', spin: true },
+  copied: { label: 'FILED', bg: '#3DD68C22', fg: '#3DD68C' },
+  unmatched: { label: 'NO MATCH', bg: '#E8BC5A22', fg: '#E8BC5A' },
+  skipped: { label: 'SKIPPED', bg: '#26262D', fg: '#A8A6A0' },
+  failed: { label: 'FAILED', bg: '#FF636922', fg: '#FF6369' },
 };
 
 type ToastKind = 'ok' | 'warn' | 'err';
 type Toast = { text: string; kind: ToastKind };
+type IntakeBlock = { key: string; rows: IDownloadIntake[]; season: boolean };
 
 const urlShort = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, '');
 
@@ -66,21 +67,110 @@ const countsLabel = (pkg: IDownloadPackage) => [
   pkg.checkingCount ? `${pkg.checkingCount} checking` : null,
 ].filter(Boolean).join(', ');
 
-const intakeNote = (row: IDownloadIntake) => {
-  if (row.status === 'copied') return 'Moved into the movies folder · library scan queued';
+const intakeNote = (row: IDownloadIntake, season: boolean, count: number) => {
+  if (row.status === 'copied') return season
+    ? `Moved ${count} episode${count === 1 ? '' : 's'} into Season ${String(row.seasonNumber || 0).padStart(2, '0')} · library scan queued`
+    : 'Moved into the library · copy verified, source deleted · scan queued';
   if (row.status === 'moving') {
     const pct = Math.round(row.filePercent || 0);
-    return pct > 0 ? `Copying into the movies folder · ${pct}%` : 'Starting the move…';
+    const dest = row.kind === 'episode' ? 'TV folder' : 'movies folder';
+    return pct > 0 ? `Copying into the ${dest} · ${pct}%` : 'Starting the move…';
   }
-  if (row.status === 'review') return 'This is the Plex folder and file name. Move it if it looks right, or pick a different title.';
-  if (row.status === 'unmatched') return row.error || 'No TMDB match · pick a title before moving';
-  if (row.status === 'skipped') {
-    if (row.error === 'Left in the download folder') return 'Left in the download folder';
-    if (row.kind === 'music') return 'Music is recorded and skipped until music filing is added';
-    return 'Episodes are recorded and skipped until TV filing is added';
-  }
+  if (row.status === 'review') return season
+    ? (count > 1
+      ? `These ${count} episodes will be renamed and moved into Season ${String(row.seasonNumber || 0).padStart(2, '0')}.`
+      : `This episode will be renamed and moved into Season ${String(row.seasonNumber || 0).padStart(2, '0')}.`)
+    : 'This is the Plex folder and file name. Move it if it looks right, or pick a different title.';
+  if (row.status === 'unmatched') return row.error || 'No TMDB match. Search for the title to file it.';
+  if (row.status === 'skipped') return 'Skipped · left in the download folder';
   if (row.status === 'failed') return row.error || 'Filing failed';
   return 'Waiting to file';
+};
+
+const epCode = (row: IDownloadIntake) => {
+  if (row.seasonNumber == null || row.episodeNumber == null) return '';
+  return `S${String(row.seasonNumber).padStart(2, '0')}E${String(row.episodeNumber).padStart(2, '0')}`;
+};
+
+const pathDir = (value: string) => {
+  const cut = Math.max(value.lastIndexOf('\\'), value.lastIndexOf('/'));
+  return cut > 0 ? value.slice(0, cut) : value;
+};
+
+const pathBase = (value: string) => {
+  const cut = Math.max(value.lastIndexOf('\\'), value.lastIndexOf('/'));
+  return cut >= 0 ? value.slice(cut + 1) : value;
+};
+
+const pathUnder = (filePath: string, dir: string | null) => {
+  if (!dir) return false;
+  const file = filePath.replace(/\//g, '\\').toLowerCase();
+  const root = dir.replace(/\//g, '\\').toLowerCase().replace(/\\+$/, '');
+  return file === root || file.startsWith(`${root}\\`);
+};
+
+const kindLabel = (kind: IDownloadIntake['kind']) => {
+  if (kind === 'episode') return 'EPISODE';
+  if (kind === 'movie') return 'MOVIE';
+  if (kind === 'music') return 'MUSIC';
+  return 'UNKNOWN';
+};
+
+const moveLabel = (kind: IDownloadIntake['kind']) => {
+  if (kind === 'episode') return 'Move to TV';
+  if (kind === 'music') return 'Move to music';
+  return 'Move to movies';
+};
+
+const pathCaption = (row: IDownloadIntake) => {
+  if (row.status === 'copied') return 'NOW AT';
+  if (row.status === 'review' && (row.proposedPath || row.destPath)) return 'WILL BE FILED AS';
+  return 'IN DOWNLOAD FOLDER';
+};
+
+const intakeWarn = (row: IDownloadIntake) => row.status === 'review' || row.status === 'unmatched' || row.status === 'moving';
+
+const fileAsTitle = (rows: IDownloadIntake[]) => {
+  const lead = rows[0];
+  if (lead.kind === 'episode') {
+    const season = lead.seasonNumber != null ? `Season ${String(lead.seasonNumber).padStart(2, '0')}` : '';
+    if (rows.length > 1) return `${lead.title || 'TV'}${season ? ` · ${season}` : ''}`;
+    return `${lead.title || 'TV'}${epCode(lead) ? ` · ${epCode(lead)}` : season ? ` · ${season}` : ''}`;
+  }
+  return lead.title || pathBase(lead.sourcePath);
+};
+
+const intakeBlocksOf = (rows: IDownloadIntake[]): IntakeBlock[] => {
+  const order: string[] = [];
+  const map = new Map<string, IDownloadIntake[]>();
+  for (const row of rows) {
+    const key = row.kind === 'episode' && row.groupKey ? `g:${row.groupKey}` : `r:${row.id}`;
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)?.push(row);
+  }
+  return order.map((key) => {
+    const grouped = (map.get(key) || []).slice().sort((a, b) => (a.episodeNumber || 0) - (b.episodeNumber || 0));
+    return { key, rows: grouped, season: Boolean(grouped[0]?.kind === 'episode' && grouped[0]?.groupKey) };
+  });
+};
+
+const intakeForPackage = (pkg: IDownloadPackage, intake: IDownloadIntake[]) =>
+  intake.filter((row) => row.packageId === pkg.id || (!row.packageId && pathUnder(row.sourcePath, pkg.destDir)));
+
+const looseIntakeOf = (packages: IDownloadPackage[], intake: IDownloadIntake[]) =>
+  intake.filter((row) => !packages.some((pkg) => row.packageId === pkg.id || (!row.packageId && pathUnder(row.sourcePath, pkg.destDir))));
+
+const blockChip = (rows: IDownloadIntake[]) => {
+  if (rows.some((row) => row.status === 'moving')) return INTAKE_CHIP.moving;
+  if (rows.some((row) => row.status === 'unmatched')) return INTAKE_CHIP.unmatched;
+  if (rows.some((row) => row.status === 'review')) return INTAKE_CHIP.review;
+  if (rows.some((row) => row.status === 'failed')) return INTAKE_CHIP.failed;
+  if (rows.every((row) => row.status === 'copied')) return INTAKE_CHIP.copied;
+  if (rows.every((row) => row.status === 'skipped')) return INTAKE_CHIP.skipped;
+  return INTAKE_CHIP[rows[0].status];
 };
 
 const Spin = ({ size = 9 }: { size?: number }) => (
@@ -90,6 +180,13 @@ const Spin = ({ size = 9 }: { size?: number }) => (
   />
 );
 
+const StatusChip = ({ chip }: { chip: { label: string; bg: string; fg: string; spin?: boolean } }) => (
+  <span className="flex h-[22px] shrink-0 items-center gap-1.5 rounded px-2 font-mono text-[10px] font-medium tracking-[0.06em]" style={{ background: chip.bg, color: chip.fg }}>
+    {chip.spin ? <Spin /> : null}
+    {chip.label}
+  </span>
+);
+
 export const DownloadsPage = () => {
   const [packages, setPackages] = useState<IDownloadPackage[]>([]);
   const [progress, setProgress] = useState<IDownloadProgress | null>(null);
@@ -97,6 +194,8 @@ export const DownloadsPage = () => {
   const [text, setText] = useState('');
   const [archivePassword, setArchivePassword] = useState('');
   const [adding, setAdding] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [passwords, setPasswords] = useState<Record<string, string>>({});
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<Toast | null>(null);
@@ -105,13 +204,22 @@ export const DownloadsPage = () => {
   const toastTimer = useRef<number>(0);
   const desktop = Boolean(window.mediaNinja);
 
-  const flash = (text: string, kind: ToastKind = 'ok') => {
+  const flash = (message: string, kind: ToastKind = 'ok') => {
     window.clearTimeout(toastTimer.current);
-    setToast({ text, kind });
+    setToast({ text: message, kind });
     toastTimer.current = window.setTimeout(() => setToast(null), 2800);
   };
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [addOpen]);
 
   useEffect(() => {
     let source: EventSource | null = null;
@@ -119,14 +227,11 @@ export const DownloadsPage = () => {
     let stopped = false;
 
     const applySnapshot = (data: IDownloadSnapshot | IDownloadProgress) => {
-      const packages = 'packages' in data ? data.packages : [];
-      const progress = 'progress' in data ? data.progress : data;
-      setProgress(progress);
-      if (progress.packages.length || packages.length) {
-        setPackages(progress.packages.length ? progress.packages : packages);
-      }
-      const intake = 'intake' in data ? data.intake : progress.intake;
-      if (intake) setIntake(intake);
+      const next = 'progress' in data ? data.progress : data;
+      setProgress(next);
+      if (Array.isArray(next.packages)) setPackages(next.packages);
+      const nextIntake = 'intake' in data ? data.intake : next.intake;
+      if (nextIntake) setIntake(nextIntake);
     };
 
     const pull = () => {
@@ -177,6 +282,7 @@ export const DownloadsPage = () => {
   const foundLabel = found.length
     ? `${found.length} link${found.length === 1 ? '' : 's'} found · ${supported.length} Rapidgator${found.length - supported.length ? ` · ${found.length - supported.length} on a host without an adapter yet` : ''}`
     : 'No host links found yet';
+  const loose = useMemo(() => intakeBlocksOf(looseIntakeOf(packages, intake)), [packages, intake]);
 
   const add = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -191,13 +297,13 @@ export const DownloadsPage = () => {
         source: 'paste',
         archivePassword: archivePassword.trim() || undefined,
       });
+      setAddOpen(false);
+      setText('');
+      setArchivePassword('');
+      setOpenIds((prev) => ({ ...prev, [result.package.id]: true }));
       if (result.created) {
-        setText('');
-        setArchivePassword('');
-        setOpenIds((prev) => ({ ...prev, [result.package.id]: true }));
         flash(`Added ${result.partCount} links · checking with the host`);
       } else {
-        setOpenIds((prev) => ({ ...prev, [result.package.id]: true }));
         flash(`Already in the queue as ${result.package.name}`, 'warn');
         window.setTimeout(() => cardRefs.current[result.package.id]?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
       }
@@ -208,10 +314,31 @@ export const DownloadsPage = () => {
     }
   };
 
+  const scanInbox = async () => {
+    if (scanning) return;
+    setScanning(true);
+    try {
+      const result = await postJson<{ videos: number; removed: number; created: number }>('/api/downloads/inbox/scan');
+      flash(result.created
+        ? `Found ${result.created} new file${result.created === 1 ? '' : 's'} in the download folder`
+        : 'No new files in the download folder');
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Could not scan the download folder', 'err');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const dropPackage = (id: string) => {
+    setPackages((prev) => prev.filter((row) => row.id !== id));
+    setIntake((prev) => prev.filter((row) => row.packageId !== id));
+  };
+
   const overall = progress?.overall;
   const overallPct = overall?.percent || 0;
   const toastMark = toast?.kind === 'warn' ? '!' : toast?.kind === 'err' ? '✕' : '✓';
   const toastColor = toast?.kind === 'warn' ? '#E8BC5A' : toast?.kind === 'err' ? '#FF6369' : '#3DD68C';
+  const empty = packages.length === 0 && loose.length === 0;
 
   return (
     <PageShell>
@@ -223,61 +350,112 @@ export const DownloadsPage = () => {
           </div>
           <p className="m-0 text-sm text-text-2">Links are checked with the host before anything downloads. Finished archives are extracted, and movies are filed into your library.</p>
         </div>
-        <Link to="/settings#downloader" className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg bg-surface-2 px-4 text-sm font-medium text-text-1 hover:bg-surface-3">
-          Downloader settings
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            title={scanning ? 'Scanning the download folder…' : 'Scan folder · find files you copied into the download folder'}
+            disabled={scanning}
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-2 text-text-1 hover:bg-surface-3 disabled:opacity-70"
+            onClick={() => { void scanInbox(); }}
+          >
+            <span className={scanning ? 'kg-spin flex' : 'flex'}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+                <path d="M20 4v7h-7" />
+              </svg>
+            </span>
+          </button>
+          <Link
+            to="/settings#downloader"
+            title="Downloader settings"
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-2 text-text-1 hover:bg-surface-3"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+              <circle cx="15" cy="7" r="2" />
+              <circle cx="9" cy="17" r="2" />
+            </svg>
+          </Link>
+          <button
+            type="button"
+            className="flex h-10 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent pl-3 pr-4 text-sm font-semibold text-accent-on hover:bg-accent-hover"
+            onClick={() => setAddOpen(true)}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+            Add links
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="flex min-w-0 flex-[1_1_640px] flex-col gap-4">
-          <div className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-1 p-5">
-            <div className="flex flex-wrap items-baseline gap-3">
-              <span className="text-[15px] font-semibold">Overall</span>
-              <span className="font-mono text-[13px]">{bytesLabel(overall?.bytesDone || 0)} of {bytesLabel(overall?.bytesTotal || 0)}</span>
-              <span className="font-mono text-[13px] text-text-3">{overallPct}%</span>
-              <span className="ml-auto font-mono text-[13px] text-accent">{speedLabel(overall?.bytesPerSecond || 0)}</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded bg-surface-3">
-              <div className="h-full rounded bg-accent transition-[width] duration-[400ms] ease-linear" style={{ width: `${Math.min(100, Math.max(0, overallPct))}%` }} />
-            </div>
-            <div className="flex flex-wrap gap-x-7 gap-y-2 text-[13px] text-text-2">
-              <span>Packages <span className="font-mono text-text-1">{overall?.activePackages || 0} / {overall?.packageLimit || 5}</span></span>
-              <span>Chunks <span className="font-mono text-text-1">{overall?.activeChunks || 0} / {overall?.chunkLimit || 20}</span></span>
-              <span>Waiting for a slot <span className="font-mono text-text-1">{overall?.waitingChunks || 0}</span></span>
-              <span className="ml-auto font-mono text-text-3">{etaLabel(overall?.etaSeconds)}</span>
-            </div>
+      <div className="flex flex-col gap-4 pb-16">
+        <div className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface-1 p-5">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <span className="text-[15px] font-semibold">Overall</span>
+            <span className="font-mono text-[13px]">{bytesLabel(overall?.bytesDone || 0)} of {bytesLabel(overall?.bytesTotal || 0)}</span>
+            <span className="font-mono text-[13px] text-text-3">{overallPct}%</span>
+            <span className="ml-auto font-mono text-[13px] text-accent">{speedLabel(overall?.bytesPerSecond || 0)}</span>
           </div>
-
-          {packages.map((pkg) => (
-            <PackageCard
-              key={pkg.id}
-              pkg={pkg}
-              open={openIds[pkg.id] ?? !['extracted', 'needs_password', 'failed'].includes(pkg.status)}
-              password={passwords[pkg.id] || ''}
-              onOpen={(value) => setOpenIds((prev) => ({ ...prev, [pkg.id]: value }))}
-              onPassword={(value) => setPasswords((prev) => ({ ...prev, [pkg.id]: value }))}
-              onToast={flash}
-              cardRef={(node) => { cardRefs.current[pkg.id] = node; }}
-            />
-          ))}
-
-          {packages.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line px-6 py-[72px] text-center">
-              <span className="font-display text-[22px] font-medium">Nothing in the queue</span>
-              <span className="text-sm text-text-3">Paste a post with host links, or copy one in the desktop app.</span>
-            </div>
-          ) : null}
+          <div className="h-2 overflow-hidden rounded bg-surface-3">
+            <div className="h-full rounded bg-accent transition-[width] duration-[400ms] ease-linear" style={{ width: `${Math.min(100, Math.max(0, overallPct))}%` }} />
+          </div>
+          <div className="flex flex-wrap gap-x-7 gap-y-2 text-[13px] text-text-2">
+            <span className="flex items-baseline gap-2"><span>Packages</span><span className="font-mono text-text-1">{overall?.activePackages || 0} / {overall?.packageLimit || 5}</span></span>
+            <span className="flex items-baseline gap-2"><span>Chunks</span><span className="font-mono text-text-1">{overall?.activeChunks || 0} / {overall?.chunkLimit || 20}</span></span>
+            <span className="flex items-baseline gap-2"><span>Waiting for a slot</span><span className="font-mono text-text-1">{overall?.waitingChunks || 0}</span></span>
+            <span className="ml-auto font-mono text-text-3">{etaLabel(overall?.etaSeconds)}</span>
+          </div>
         </div>
 
-        <div className="flex w-full min-w-0 flex-[1_1_340px] flex-col gap-4 lg:sticky lg:top-24 lg:max-w-[440px]">
-          <form className="flex flex-col gap-3 rounded-xl border border-line bg-surface-1 p-5" onSubmit={(event) => { void add(event); }}>
-            <div className="flex items-baseline">
-              <span className="text-[15px] font-semibold">Add links</span>
+        {loose.map((block) => (
+          <ScanCard key={block.key} block={block} />
+        ))}
+
+        {packages.map((pkg) => (
+          <PackageCard
+            key={pkg.id}
+            pkg={pkg}
+            files={intakeBlocksOf(intakeForPackage(pkg, intake))}
+            open={openIds[pkg.id] ?? !['extracted', 'needs_password', 'failed'].includes(pkg.status)}
+            password={passwords[pkg.id] || ''}
+            onOpen={(value) => setOpenIds((prev) => ({ ...prev, [pkg.id]: value }))}
+            onPassword={(value) => setPasswords((prev) => ({ ...prev, [pkg.id]: value }))}
+            onToast={flash}
+            onRemoved={dropPackage}
+            cardRef={(node) => { cardRefs.current[pkg.id] = node; }}
+          />
+        ))}
+
+        {empty ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line px-6 py-[72px] text-center">
+            <span className="font-display text-[22px] font-medium">Nothing in the queue</span>
+            <span className="text-sm text-text-3">Add links from a post, or copy files into the download folder and press Scan.</span>
+          </div>
+        ) : null}
+      </div>
+
+      {addOpen ? (
+        <>
+          <div className="fixed inset-0 z-50 bg-[#000000a6]" onClick={() => setAddOpen(false)} />
+          <form
+            className="fixed left-1/2 top-1/2 z-[51] flex w-[560px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-[14px] border border-line bg-surface-1 p-5 shadow-[0_30px_80px_#000000cc]"
+            onSubmit={(event) => { void add(event); }}
+          >
+            <div className="flex items-center gap-3">
+              <span className="font-display text-[22px] font-bold">Add links</span>
               <button type="button" className="ml-auto text-[13px] text-accent hover:text-accent-hover" onClick={() => setText(SAMPLE)}>Paste sample post</button>
+              <button
+                type="button"
+                title="Close"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-text-2 hover:bg-surface-2 hover:text-text-1"
+                onClick={() => setAddOpen(false)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
             </div>
             <textarea
-              rows={6}
-              className="min-h-[132px] w-full resize-y rounded-lg bg-bg px-3 py-3 font-mono text-xs leading-[1.55] outline-none focus:border-accent"
+              autoFocus
+              rows={8}
+              className="min-h-[168px] w-full resize-y rounded-lg bg-bg px-3 py-3 font-mono text-xs leading-[1.55] text-text-1 outline-none focus:border-accent"
               style={{ border: `1px solid ${pasteBorder}` }}
               placeholder="Paste a whole post or a list of links. Rapidgator links are picked out of the text; one paste becomes one package."
               value={text}
@@ -290,37 +468,25 @@ export const DownloadsPage = () => {
               value={archivePassword}
               onChange={(event) => setArchivePassword(event.target.value)}
             />
-            <button
-              type="submit"
-              disabled={!found.length || adding}
-              className="flex h-[42px] items-center justify-center rounded-lg text-sm font-semibold disabled:cursor-not-allowed"
-              style={{ background: found.length ? '#E8BC5A' : '#1C1C21', color: found.length ? '#1A1200' : '#4A4943' }}
-            >
-              {adding ? 'Adding…' : 'Add and check links'}
-            </button>
-            <div className="flex items-start gap-2 border-t border-surface-2 pt-3 text-xs text-text-3">
-              <span className="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: desktop ? '#3DD68C' : '#4A4943' }} />
-              <span className="pt-2 leading-[1.45]">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <span className="flex min-w-0 flex-[1_1_240px] items-center gap-2 text-xs leading-[1.45] text-text-3">
+                <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: desktop ? '#3DD68C' : '#4A4943' }} />
                 {desktop
                   ? 'Clipboard watcher is on in the desktop app. Links you copy on this PC land here automatically.'
                   : 'Open the desktop app on this PC to grab copied links automatically.'}
               </span>
+              <button
+                type="submit"
+                disabled={!found.length || adding}
+                className="flex h-[42px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-[18px] text-sm font-semibold disabled:cursor-not-allowed"
+                style={{ background: found.length ? '#E8BC5A' : '#1C1C21', color: found.length ? '#1A1200' : '#4A4943' }}
+              >
+                {adding ? 'Adding…' : 'Add and check links'}
+              </button>
             </div>
           </form>
-
-          <div className="rounded-xl border border-line bg-surface-1">
-            <div className="flex items-baseline gap-2.5 border-b border-line px-5 pb-3 pt-4">
-              <span className="text-[15px] font-semibold">Filed from downloads</span>
-              <span className="font-mono text-[11px] text-text-3">{intake.length}</span>
-            </div>
-            {intake.length === 0 ? (
-              <p className="px-5 py-4 text-[13px] text-text-3">Finished movies show up here so you can confirm the Plex name before they move into the library.</p>
-            ) : intake.map((row, index) => (
-              <IntakeRow key={row.id} row={row} first={index === 0} />
-            ))}
-          </div>
-        </div>
-      </div>
+        </>
+      ) : null}
 
       {toast ? (
         <div className="fixed bottom-6 left-6 z-40 flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-2 px-4 py-3 text-sm shadow-[0_12px_32px_#00000099]">
@@ -332,25 +498,76 @@ export const DownloadsPage = () => {
   );
 };
 
+const ScanCard = ({ block }: { block: IntakeBlock }) => {
+  const lead = block.rows[0];
+  const chip = blockChip(block.rows);
+  const warn = block.rows.some(intakeWarn);
+  const size = block.rows.reduce((sum, row) => sum + (row.size || 0), 0);
+  const [busy, setBusy] = useState('');
+
+  const remove = async () => {
+    setBusy('dismiss');
+    try {
+      await deleteJson(block.season ? `/api/downloads/intake/${lead.id}/group` : `/api/downloads/intake/${lead.id}`);
+    } catch { /* list refresh follows */ }
+    setBusy('');
+  };
+
+  return (
+    <section className="rounded-xl bg-surface-1" style={{ border: `1px solid ${warn ? '#E8BC5A4d' : '#2E2E36'}` }}>
+      <div className="flex items-center gap-3 px-4 py-4 pl-3">
+        <div title="Found in the download folder" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-3">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+        </div>
+        <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="truncate text-[15px] font-semibold" title={pathBase(lead.sourcePath)}>{pathBase(lead.sourcePath)}</span>
+            <StatusChip chip={chip} />
+          </div>
+          <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[13px] text-text-3">
+            {size ? <span className="font-mono text-xs">{bytesLabel(size)}</span> : null}
+            <span>Found by scan · {relativeTimeLabel(lead.createdAt)}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          title={lead.status === 'copied' ? 'Clear from list' : 'Remove from this list'}
+          disabled={Boolean(busy)}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-3 hover:bg-surface-2 hover:text-danger disabled:opacity-50"
+          onClick={() => { void remove(); }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
+        </button>
+      </div>
+      <FilingBox rows={block.rows} season={block.season} />
+    </section>
+  );
+};
+
 const PackageCard = ({
   pkg,
+  files,
   open,
   password,
   onOpen,
   onPassword,
   onToast,
+  onRemoved,
   cardRef,
 }: {
   pkg: IDownloadPackage;
+  files: IntakeBlock[];
   open: boolean;
   password: string;
   onOpen: (open: boolean) => void;
   onPassword: (value: string) => void;
   onToast: (text: string, kind?: ToastKind) => void;
+  onRemoved: (id: string) => void;
   cardRef: (node: HTMLElement | null) => void;
 }) => {
   const [busy, setBusy] = useState('');
-  const chip = CHIP[pkg.status];
+  const filingChip = files.length ? blockChip(files.flatMap((block) => block.rows)) : null;
+  const chip = filingChip || CHIP[pkg.status];
   const { done, total, pct } = pkgBytes(pkg);
   const partial = done > 0 && done < total;
   const canStart = pkg.status === 'collected';
@@ -361,20 +578,29 @@ const PackageCard = ({
   const runningChunks = pkg.parts.filter((part) => part.status === 'downloading').length;
   const hasBar = downloading || pkg.status === 'queued' || partial;
   const badCount = pkg.offlineCount + pkg.unsupportedCount;
-  const border = pkg.status === 'needs_password' ? '#E8BC5A4d' : pkg.status === 'incomplete' ? '#FF636940' : '#2E2E36';
+  const waiting = files.some((block) => block.rows.some(intakeWarn));
+  const border = waiting
+    ? '#E8BC5A4d'
+    : pkg.status === 'needs_password'
+      ? '#E8BC5A4d'
+      : pkg.status === 'incomplete'
+        ? '#FF636940'
+        : '#2E2E36';
   const startTip = canStart
     ? 'Queue this package'
     : pkg.status === 'checking'
       ? 'Waiting for the link check'
       : 'Every link must be online before starting';
   const barLabel = `${bytesLabel(done)} of ${bytesLabel(total)} · ${pct}%${downloading ? ` · ${runningChunks} chunks running` : pkg.status === 'queued' ? ' · waiting for a package slot' : ' · paused'}`;
-  const note = pkg.status === 'incomplete'
-    ? 'Remove the bad links and press Recheck, or Recheck later if a file may be back.'
-    : pkg.status === 'checking'
-      ? 'Checking each link with the host. Start unlocks when every part is online.'
-      : pkg.status === 'extracted'
-        ? 'Finished. Files are in the download folder. Archives are extracted in place; movies are filed when a movies folder is set.'
-        : '';
+  const note = files.length
+    ? ''
+    : pkg.status === 'incomplete'
+      ? 'Remove the bad links and press Recheck, or Recheck later if a file may be back.'
+      : pkg.status === 'checking'
+        ? 'Checking each link with the host. Start unlocks when every part is online.'
+        : pkg.status === 'extracted'
+          ? 'Extracted with 7-Zip. Archive parts are left in the download folder.'
+          : '';
 
   const run = async (label: string, work: () => Promise<unknown>, ok?: string, kind?: ToastKind) => {
     setBusy(label);
@@ -408,10 +634,7 @@ const PackageCard = ({
         <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="truncate text-[15px] font-semibold" title={pkg.name}>{pkg.name}</span>
-            <span className="flex h-[22px] shrink-0 items-center gap-1.5 rounded px-2 font-mono text-[10px] font-medium tracking-[0.06em]" style={{ background: chip.bg, color: chip.fg }}>
-              {chip.spin ? <Spin /> : null}
-              {chip.label}
-            </span>
+            <StatusChip chip={chip} />
           </div>
           <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[13px] text-text-3">
             <span style={{ color: badCount ? '#FF6369' : pkg.checkingCount ? '#A8A6A0' : '#85837D' }}>{countsLabel(pkg)}</span>
@@ -458,7 +681,12 @@ const PackageCard = ({
             type="button"
             title="Delete package"
             className="flex h-9 w-9 items-center justify-center rounded-lg text-text-3 hover:bg-surface-2 hover:text-danger"
-            onClick={() => { void run('delete', () => deleteJson(`/api/downloads/${pkg.id}`), `Deleted ${pkg.name}`); }}
+            onClick={() => {
+              void run('delete', async () => {
+                await deleteJson(`/api/downloads/${pkg.id}`);
+                onRemoved(pkg.id);
+              }, `Deleted ${pkg.name}`);
+            }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
           </button>
@@ -507,6 +735,10 @@ const PackageCard = ({
       {note ? (
         <div className="px-4 pb-4 pl-14 text-[13px]" style={{ color: pkg.status === 'extracted' ? '#85837D' : '#A8A6A0' }}>{note}</div>
       ) : null}
+
+      {files.map((block) => (
+        <FilingBox key={block.key} rows={block.rows} season={block.season} />
+      ))}
 
       {open ? <PartTable pkg={pkg} /> : null}
     </section>
@@ -618,38 +850,36 @@ interface IMatchHit {
   year?: number | null;
 }
 
-const IntakeRow = ({ row, first }: { row: IDownloadIntake; first: boolean }) => {
-  const [open, setOpen] = useState(false);
+const FilingBox = ({ rows, season }: { rows: IDownloadIntake[]; season: boolean }) => {
+  const lead = rows[0];
+  const [open, setOpen] = useState(lead.status === 'unmatched');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<IMatchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState('');
   const [startedMove, setStartedMove] = useState(false);
-  const [dest, setDest] = useState(row.proposedPath || '');
   const [busy, setBusy] = useState('');
 
   useEffect(() => {
-    setDest(row.proposedPath || '');
-  }, [row.proposedPath]);
+    if (rows.every((row) => row.status === 'copied')) setStartedMove(false);
+    if (rows.some((row) => row.status === 'review' && row.error)) setStartedMove(false);
+  }, [rows]);
 
-  useEffect(() => {
-    if (row.status === 'copied') setStartedMove(false);
-    if (row.status === 'review' && row.error) setStartedMove(false);
-  }, [row.status, row.error]);
+  const searchType = season || lead.kind === 'episode' ? 'tv' : 'movie';
 
   const search = async () => {
     const q = query.trim();
     if (!q) {
-      setError('Type a title to search');
+      setError('Type a title and press Enter');
       return;
     }
     setError('');
     setSearching(true);
     try {
-      const data = await getJson<IMatchHit[]>(`/api/metadata/search?type=movie&q=${encodeURIComponent(q)}`);
+      const data = await getJson<IMatchHit[]>(`/api/metadata/search?type=${searchType}&q=${encodeURIComponent(q)}`);
       setHits(data);
-      if (!data.length) setError('No TMDB results for that title');
+      if (!data.length) setError('No results on TMDB');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
     } finally {
@@ -666,118 +896,147 @@ const IntakeRow = ({ row, first }: { row: IDownloadIntake; first: boolean }) => 
     setBusy('');
   };
 
-  const moving = row.status === 'moving' || busy === 'file' || startedMove;
-  const needsAction = row.status === 'review' || row.status === 'unmatched' || row.status === 'failed';
-  const noteColor = row.status === 'review' || row.status === 'unmatched' || row.status === 'moving' || startedMove ? '#E8BC5A' : row.status === 'failed' ? '#FF6369' : '#85837D';
-  const pct = Math.min(100, Math.max(0, Math.round(row.filePercent || 0)));
-  const note = picked && row.status === 'review' && !moving
+  const moving = rows.some((row) => row.status === 'moving') || busy === 'file' || startedMove;
+  const unmatched = rows.some((row) => row.status === 'unmatched') && !rows.some((row) => row.status === 'review');
+  const needsAction = !moving && rows.some((row) => row.status === 'review' || row.status === 'unmatched' || row.status === 'failed');
+  const canMove = rows.some((row) => row.status === 'review');
+  const hasMatch = Boolean(lead.title) && !unmatched;
+  const warn = intakeWarn(lead) || moving;
+  const pct = Math.round(rows.reduce((sum, row) => sum + (row.status === 'copied' ? 100 : row.filePercent || 0), 0) / Math.max(1, rows.length));
+  const copied = rows.filter((row) => row.status === 'copied').length;
+  const pathValue = season
+    ? pathDir(lead.destPath || lead.proposedPath || lead.sourcePath)
+    : (lead.destPath || lead.proposedPath || lead.sourcePath);
+  const noteColor = moving || unmatched || rows.some((row) => row.status === 'review') ? '#E8BC5A' : rows.some((row) => row.status === 'failed') ? '#FF6369' : '#85837D';
+  const note = picked && !moving
     ? `Updated name to ${picked}. Move it if the path looks right.`
-    : moving && row.status !== 'moving'
-      ? 'Starting the move…'
-      : intakeNote(row);
+    : moving
+      ? (pct > 0 ? (season ? `Moving ${copied}/${rows.length} · ${pct}%` : `Copying · ${pct}%`) : 'Starting the move…')
+      : intakeNote(lead, season, rows.length);
+  const resultsLabel = !query.trim()
+    ? 'Type a title and press Enter'
+    : searching
+      ? 'Searching…'
+      : error || (hits.length ? `${hits.length} result${hits.length === 1 ? '' : 's'}` : '');
 
   return (
-    <div className="flex items-start gap-3 px-5 py-3" style={{ borderTop: first ? 0 : '1px solid #1C1C21' }}>
-      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: INTAKE_DOT[row.status] }} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="truncate text-[13px] font-medium" title={row.title || row.sourcePath}>{row.title || row.sourcePath}</span>
-        <span className="text-xs leading-[1.4]" style={{ color: noteColor }}>{note}</span>
-        {row.status === 'review' && !moving ? (
-          <input
-            className="h-9 w-full rounded-lg border border-line bg-bg px-2.5 font-mono text-[11px] outline-none focus:border-accent"
-            value={dest}
-            onChange={(event) => setDest(event.target.value)}
-            title="Destination path"
-          />
-        ) : (
-          <span className="break-all font-mono text-[11px] leading-[1.45] text-text-3">{row.destPath || row.proposedPath || row.sourcePath}</span>
-        )}
-        {moving ? (
-          <div className="flex items-center gap-2.5 pt-1">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-surface-3">
-              <div className="h-full rounded-[3px] bg-accent transition-[width] duration-300" style={{ width: `${pct > 0 ? pct : 4}%` }} />
+    <div className="mx-4 mb-4 ml-14 flex flex-col gap-3 rounded-[10px] border bg-bg p-3.5" style={{ borderColor: warn ? '#E8BC5A4d' : '#2E2E36' }}>
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="font-mono text-[10px] tracking-[0.08em] text-text-3">FILE AS</span>
+          <span className="min-w-0 truncate text-sm font-semibold" title={fileAsTitle(rows)}>{fileAsTitle(rows)}</span>
+          <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.08em] text-text-2">{kindLabel(lead.kind)}</span>
+        </div>
+        <span className="text-xs leading-[1.45]" style={{ color: noteColor }}>{note}</span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="font-mono text-[10px] tracking-[0.08em] text-text-3">{pathCaption(lead)}</span>
+        <span className="break-all rounded-lg border border-line bg-surface-1 px-3 py-[9px] font-mono text-xs leading-[1.45]">{pathValue}</span>
+      </div>
+      {season && rows.length > 1 ? (
+        <div className="flex flex-col gap-0.5 rounded-lg border border-line bg-surface-1 px-2.5 py-2">
+          {rows.map((row) => (
+            <div key={row.id} className="flex min-w-0 items-baseline gap-2">
+              <span className="w-[52px] shrink-0 font-mono text-[11px] text-text-3">{epCode(row) || '—'}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px]">{row.episodeTitle || pathBase(row.proposedPath || row.sourcePath)}</span>
+              {row.status === 'copied' ? <span className="shrink-0 font-mono text-[10px] text-[#3DD68C]">done</span> : null}
+              {row.status === 'moving' ? <span className="shrink-0 font-mono text-[10px] text-accent">{Math.round(row.filePercent || 0)}%</span> : null}
             </div>
-            <span className="shrink-0 font-mono text-[11px] text-accent">{pct > 0 ? `${pct}%` : '…'}</span>
+          ))}
+        </div>
+      ) : null}
+      {moving ? (
+        <div className="flex items-center gap-2.5">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-surface-3">
+            <div className="h-full rounded-[3px] bg-accent transition-[width] duration-300" style={{ width: `${pct > 0 ? pct : 4}%` }} />
           </div>
-        ) : null}
-        {needsAction && !moving ? (
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {row.status === 'review' ? (
-              <button
-                type="button"
-                disabled={Boolean(busy)}
-                className="flex h-8 items-center rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
-                onClick={() => {
-                  setOpen(false);
-                  void run('file', async () => {
-                    await postJson(`/api/downloads/intake/${row.id}/file`, { destPath: dest });
-                    setStartedMove(true);
-                  });
-                }}
-              >
-                Move as this
-              </button>
-            ) : null}
+          <span className="shrink-0 font-mono text-[11px] text-accent">{pct > 0 ? `${pct}%` : '…'}</span>
+        </div>
+      ) : null}
+      {needsAction ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {canMove ? (
             <button
               type="button"
-              className="flex h-8 items-center rounded-md px-3 text-[12px] font-medium"
-              style={{ background: open ? 'transparent' : '#26262D', color: '#F2F0EB', border: `1px solid ${open ? '#2E2E36' : '#26262D'}` }}
-              onClick={() => setOpen((value) => !value)}
+              disabled={Boolean(busy)}
+              className="flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-lg bg-accent px-3 text-[13px] font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
+              onClick={() => {
+                setOpen(false);
+                void run('file', async () => {
+                  if (season) await postJson(`/api/downloads/intake/${lead.id}/group-file`);
+                  else await postJson(`/api/downloads/intake/${lead.id}/file`);
+                  setStartedMove(true);
+                });
+              }}
             >
-              {open ? 'Hide matches' : row.status === 'unmatched' ? 'Find a match' : 'Wrong title?'}
+              {moveLabel(lead.kind)}
             </button>
-            {row.status !== 'failed' ? (
-              <button
-                type="button"
-                disabled={Boolean(busy)}
-                className="flex h-8 items-center rounded-md px-3 text-[12px] font-medium text-text-3 hover:bg-surface-2 hover:text-text-1"
-                onClick={() => { void run('skip', () => postJson(`/api/downloads/intake/${row.id}/skip`)); }}
-              >
-                Skip
-              </button>
-            ) : null}
+          ) : null}
+          <button
+            type="button"
+            className="flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-lg border border-line bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? 'Hide matches' : hasMatch ? 'Wrong title?' : 'Find a match'}
+          </button>
+          {lead.status !== 'failed' ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              className="flex h-[34px] shrink-0 items-center whitespace-nowrap px-2 text-[13px] text-text-3 hover:text-text-1"
+              onClick={() => { void run('skip', () => postJson(season ? `/api/downloads/intake/${lead.id}/group-skip` : `/api/downloads/intake/${lead.id}/skip`)); }}
+            >
+              Skip
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {open && !moving ? (
+        <div className="flex max-w-[640px] flex-col gap-2.5 rounded-[10px] border border-line bg-surface-1 p-3">
+          <span className="font-mono text-[10px] tracking-[0.08em] text-text-3">SEARCH TMDB FOR A DIFFERENT TITLE</span>
+          <div className="flex h-[38px] items-center gap-2 rounded-lg border border-line bg-bg px-3 focus-within:border-accent">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#85837D" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            <input
+              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void search(); } }}
+              placeholder="Title, optionally with year"
+            />
+            <button type="button" className="shrink-0 py-1.5 pl-1.5 text-[13px] font-semibold text-accent" onClick={() => { void search(); }}>
+              Go
+            </button>
           </div>
-        ) : null}
-        {error ? <span className="text-xs text-danger">{error}</span> : null}
-        {open && !moving ? (
-          <div className="flex flex-col gap-2 rounded-lg border border-line bg-bg p-2.5">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-text-3">Search TMDB for a different title</span>
-            <div className="flex h-[34px] items-center gap-2 rounded-md border border-line px-2.5 focus-within:border-accent">
-              <span className="text-text-3">⌕</span>
-              <input
-                className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void search(); } }}
-                placeholder="e.g. Ferris Bueller"
-              />
-              <button type="button" className="text-[12px] font-medium text-accent" onClick={() => { void search(); }}>
-                {searching ? 'Searching…' : 'Go'}
-              </button>
-            </div>
-            {hits.length ? <span className="text-[11px] text-text-3">{hits.length} result{hits.length === 1 ? '' : 's'}</span> : null}
-            {hits.map((hit) => (
-              <div key={String(hit.id)} className="flex items-center gap-2 rounded-md px-1 py-1.5">
-                <span className="min-w-0 flex-1 truncate text-[13px]">{hit.title} {hit.year ? <span className="font-mono text-xs text-text-3">{hit.year}</span> : null}</span>
+          <span className="text-xs text-text-3">{resultsLabel}</span>
+          {hits.length ? (
+            <div className="flex max-h-[264px] flex-col overflow-y-auto">
+              {hits.map((hit) => (
                 <button
+                  key={String(hit.id)}
                   type="button"
-                  className="shrink-0 text-[12px] font-semibold text-accent"
+                  className="flex min-h-10 items-center gap-2.5 rounded-md px-2 text-left hover:bg-surface-2"
                   onClick={() => {
                     void run('propose', async () => {
-                      await postJson(`/api/downloads/intake/${row.id}/propose`, { title: hit.title, year: hit.year ?? null });
+                      if (season) {
+                        await postJson(`/api/downloads/intake/${lead.id}/group-propose`, { title: hit.title, year: hit.year ?? null, tmdbId: Number(hit.id) });
+                      } else {
+                        await postJson(`/api/downloads/intake/${lead.id}/propose`, { title: hit.title, year: hit.year ?? null });
+                      }
                       setPicked(hit.year ? `${hit.title} (${hit.year})` : hit.title);
                       setOpen(false);
                       setHits([]);
                     });
                   }}
                 >
-                  Use this name
+                  <span className="min-w-0 flex-1 truncate text-[13px]">{hit.title} {hit.year ? <span className="font-mono text-[11px] text-text-3">{hit.year}</span> : null}</span>
+                  <span className="shrink-0 font-mono text-[10px] tracking-[0.08em] text-text-3">{searchType === 'tv' ? 'TV' : 'MOVIE'}</span>
+                  <span className="shrink-0 text-xs font-semibold text-accent">Use this name</span>
                 </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 };

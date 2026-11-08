@@ -10,6 +10,7 @@ import { WhoIsWatchingPage } from './pages/WhoIsWatchingPage';
 import { MovieDetailPage } from './pages/MovieDetailPage';
 import { MoviesPage } from './pages/MoviesPage';
 import { MusicPage } from './pages/MusicPage';
+import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
 import { SeriesDetailPage } from './pages/SeriesDetailPage';
 import { DownloadsPage } from './pages/DownloadsPage';
@@ -43,6 +44,7 @@ export const App = () => {
         <Route path="/tv/:id" element={<SeriesDetailPage />} />
         <Route path="/music" element={<MusicPage />} />
         <Route path="/music/albums/:id" element={<AlbumDetailPage />} />
+        <Route path="/music/playlists/:id" element={<PlaylistPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/play/:fileId" element={<VideoPlayerPage />} />
         {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}

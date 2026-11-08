@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getJson, putJson } from '../api';
 import { IAlbumCard, ITrack } from '../types';
 
 export type AudioQuality = 'original' | 320 | 128;
@@ -28,6 +29,7 @@ interface IMusicState {
   seekTo: number | null;
   toast: string | null;
   playAlbum: (album: IAlbumCard, startIndex?: number, shuffle?: boolean) => void;
+  playItems: (items: IQueueItem[], startIndex?: number, shuffle?: boolean) => void;
   playQueueAt: (index: number) => void;
   queueNext: (items: IQueueItem[]) => void;
   queueAppend: (items: IQueueItem[]) => void;
@@ -46,6 +48,8 @@ interface IMusicState {
   toggleBar: () => void;
   endSession: () => void;
   toggleLike: (trackId: string) => void;
+  hydrateLikes: () => Promise<void>;
+  setLikedIds: (ids: string[]) => void;
   setProgress: (position: number, duration: number) => void;
   seek: (position: number) => void;
   consumeSeek: () => void;
@@ -131,6 +135,21 @@ export const useMusic = create<IMusicState>((set, get) => ({
       ended: false,
     });
   },
+  playItems: (items, startIndex = 0, shuffle = false) => {
+    if (!items.length) return;
+    const at = Math.max(0, Math.min(startIndex, items.length - 1));
+    const queue = shuffle ? shuffleRest(items[at], items.filter((_, index) => index !== at)) : items;
+    set({
+      queue,
+      index: shuffle ? 0 : at,
+      playing: true,
+      shuffle,
+      position: 0,
+      seekTo: 0,
+      barClosed: false,
+      ended: false,
+    });
+  },
   playQueueAt: (index) => {
     const { queue } = get();
     if (index < 0 || index >= queue.length) return;
@@ -208,7 +227,29 @@ export const useMusic = create<IMusicState>((set, get) => ({
     seekTo: 0,
   }),
   toggleLike: (trackId) => {
-    const liked = { ...get().liked, [trackId]: !get().liked[trackId] };
+    const on = !get().liked[trackId];
+    const liked = { ...get().liked, [trackId]: on };
+    localStorage.setItem(likedKey, JSON.stringify(liked));
+    set({ liked });
+    void putJson(`/api/music/likes/${encodeURIComponent(trackId)}`, { liked: on }).catch(() => undefined);
+  },
+  hydrateLikes: async () => {
+    try {
+      const server = await getJson<{ trackIds: string[] }>('/api/music/likes');
+      const localIds = Object.keys(get().liked).filter((id) => get().liked[id]);
+      if (!server.trackIds.length && localIds.length) {
+        await Promise.all(localIds.map((id) => putJson(`/api/music/likes/${encodeURIComponent(id)}`, { liked: true }).catch(() => undefined)));
+        return;
+      }
+      const liked = Object.fromEntries(server.trackIds.map((id) => [id, true]));
+      localStorage.setItem(likedKey, JSON.stringify(liked));
+      set({ liked });
+    } catch {
+      /* keep local likes */
+    }
+  },
+  setLikedIds: (ids) => {
+    const liked = Object.fromEntries(ids.map((id) => [id, true]));
     localStorage.setItem(likedKey, JSON.stringify(liked));
     set({ liked });
   },

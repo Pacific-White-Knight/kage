@@ -18,7 +18,10 @@ import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.CacheBitmapLoader
@@ -77,6 +80,12 @@ class PlaybackService : MediaLibraryService() {
   /** Search results per query, between the car's onSearch and onGetSearchResult calls. */
   private val searchResults = ConcurrentHashMap<String, List<MediaItem>>()
 
+  /** Similar music: the last track the queue was topped up from (once per track). */
+  private var extendedFrom: String? = null
+
+  /** First track similar music added; reaching it tells the UI ("Playing similar music"). */
+  private var autoStartId: String? = null
+
   private val saveRunnable = Runnable { persist() }
   private val periodicSave = object : Runnable {
     override fun run() {
@@ -93,7 +102,15 @@ class PlaybackService : MediaLibraryService() {
     val dataSourceFactory = dataSourceFactory()
     val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
       .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(LOAD_RETRIES))
-    player = ExoPlayer.Builder(this)
+    // Equalizer + visualizer tap run inside the player's audio pipeline (no extra permissions).
+    EqSettings.set(EnginePrefs.eqOn(this), EnginePrefs.eqGains(this))
+    val renderers = object : DefaultRenderersFactory(this) {
+      override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context)
+          .setAudioProcessors(arrayOf(EqProcessor(), SpectrumTap()))
+          .build()
+    }
+    player = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(mediaSourceFactory)
       .setAudioAttributes(
         AudioAttributes.Builder()
@@ -111,6 +128,15 @@ class PlaybackService : MediaLibraryService() {
         skipAfterError()
       }
 
+      override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        applyLeveling()
+        val id = mediaItem?.mediaId
+        if (id != null && id == autoStartId) {
+          autoStartId = null
+          autoplayListener?.invoke()
+        }
+      }
+
       override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(
             Player.EVENT_TIMELINE_CHANGED,
@@ -123,6 +149,9 @@ class PlaybackService : MediaLibraryService() {
         }
         if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_REPEAT_MODE_CHANGED)) {
           refreshButtons()
+        }
+        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) {
+          keepPlayingSimilar()
         }
         if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
           persistSoon()
@@ -139,7 +168,10 @@ class PlaybackService : MediaLibraryService() {
       }
     })
     restore()
+    applyLeveling()
     reporter.start(player)
+    // Keep the phone's library copy fresh for Android Auto (the app syncs it too).
+    io.execute { LibrarySync.syncIfStale(this, LIBRARY_MAX_AGE_MS) }
 
     // Artwork for the notification / lock screen / Bluetooth: content:// covers from
     // ArtworkProvider (which adds the token), loaded through the same data source stack.
@@ -229,6 +261,56 @@ class PlaybackService : MediaLibraryService() {
     persistSoon()
   }
 
+  // ---------- keep playing similar music ----------
+
+  /** The setting changed: top up now if we're already on the last track. */
+  internal fun autoplayChanged() {
+    extendedFrom = null
+    keepPlayingSimilar()
+  }
+
+  /**
+   * When the last track in the queue starts (repeat off), fetch that track's radio and append it,
+   * so playback carries on gaplessly instead of stopping. Runs here, so it works in the car and
+   * with the app closed. Needs the server; offline mode skips it.
+   */
+  private fun keepPlayingSimilar() {
+    if (!EnginePrefs.autoplay(this) || EnginePrefs.offlineMode(this) || !EnginePrefs.signedIn(this)) return
+    if (player.repeatMode != Player.REPEAT_MODE_OFF || player.mediaItemCount == 0) return
+    if (player.currentMediaItemIndex < player.mediaItemCount - 1) return
+    val seed = currentTrack() ?: return
+    if (seed.id == extendedFrom) return
+    extendedFrom = seed.id
+    val have = queue().map { it.id }.toSet()
+    io.execute {
+      val more = try {
+        val tracks = KageApi(this).getObject("/api/music/radio?type=track&id=${KageApi.enc(seed.id)}").getJSONArray("tracks")
+        (0 until tracks.length()).map { tracks.getJSONObject(it) }
+          .filter { it.optString("id") !in have }
+          .take(AUTOPLAY_COUNT)
+          .mapIndexed { i, t -> EngineTrack.fromServer(t, i.toDouble()) }
+      } catch (_: Exception) {
+        emptyList()
+      }
+      if (more.isEmpty()) return@execute
+      handler.post {
+        // Only if nothing changed meanwhile: still on that last track, setting still on.
+        if (currentTrack()?.id != seed.id || player.currentMediaItemIndex < player.mediaItemCount - 1) return@post
+        if (!EnginePrefs.autoplay(this) || player.repeatMode != Player.REPEAT_MODE_OFF) return@post
+        val ended = player.playbackState == Player.STATE_ENDED
+        val next = player.mediaItemCount
+        autoStartId = more.first().id
+        append(more)
+        // The last track already finished while we fetched: carry on with the first new one.
+        if (ended) {
+          player.seekTo(next, 0)
+          player.prepare()
+          player.play()
+        }
+      }
+    }
+  }
+
   internal fun remove(index: Int) {
     if (index in 0 until player.mediaItemCount && index != player.currentMediaItemIndex) player.removeMediaItem(index)
   }
@@ -236,6 +318,27 @@ class PlaybackService : MediaLibraryService() {
   internal fun move(from: Int, to: Int) {
     val count = player.mediaItemCount
     if (from in 0 until count && to in 0 until count && from != to) player.moveMediaItem(from, to)
+  }
+
+  /** Swipe-to-dismiss: stop and drop the notification, keeping the queue for Undo. */
+  internal fun stopKeepingQueue() {
+    player.stop()
+    persistSoon()
+  }
+
+  /** Undo after a dismiss: back where it was, playing or paused. */
+  internal fun resumeAfterStop(play: Boolean) {
+    if (player.mediaItemCount == 0) return
+    player.prepare()
+    player.playWhenReady = play
+  }
+
+  /** Dismiss confirmed: forget the queue (mini player, notification and saved queue go). */
+  internal fun clearQueue() {
+    source = null
+    shuffle = false
+    player.clearMediaItems()
+    store.clear()
   }
 
   /** Clear: everything after the current track. */
@@ -286,11 +389,33 @@ class PlaybackService : MediaLibraryService() {
 
   private fun currentTrack(): EngineTrack? = player.currentMediaItem?.let { EngineTrack.fromMediaItem(it) }
 
+  // ---------- loudness leveling ----------
+
+  /**
+   * Turns loud tracks down to about [LEVEL_TARGET_LUFS] (never up: player volume can't exceed
+   * 1.0), keeping 1 dB of headroom under the true peak. Unmeasured tracks get a typical value.
+   */
+  internal fun applyLeveling() {
+    if (!::player.isInitialized) return
+    val track = currentTrack()
+    if (!EnginePrefs.leveling(this) || track == null) {
+      player.volume = 1f
+      return
+    }
+    val loudness = track.loudness ?: ASSUMED_LUFS
+    var gainDb = minOf(LEVEL_TARGET_LUFS - loudness, 0.0)
+    // Keep the true peak at least 1 dB under full scale after the gain.
+    track.peak?.let { peak -> if (peak + gainDb > -1.0) gainDb = -1.0 - peak }
+    gainDb = gainDb.coerceIn(-20.0, 0.0)
+    player.volume = Math.pow(10.0, gainDb / 20).toFloat()
+  }
+
   // ---------- likes + car / notification buttons ----------
 
   /** The app changed a like: keep the heart button in step. */
   internal fun setLiked(trackId: String, on: Boolean) {
     if (on) liked.add(trackId) else liked.remove(trackId)
+    io.execute { LibraryDb.get(this).setLiked(trackId, on) }
     refreshButtons()
   }
 
@@ -419,25 +544,36 @@ class PlaybackService : MediaLibraryService() {
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(20_000)
       .setAllowCrossProtocolRedirects(true)
-    // kageamp://track/<id> → the server's audio URL (current address + streaming quality), plus
-    // the Bearer token on every request to our server.
-    val resolving = ResolvingDataSource.Factory(http) { spec ->
+    // kageamp://track/<id> → the downloaded file when there is one, else the server's audio URL
+    // (current address + streaming quality). Offline mode refuses tracks that aren't downloaded
+    // (the player then skips them). The Bearer token goes on every request to our server.
+    val downloads = DownloadEngine.get(this)
+    return ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
       val server = EnginePrefs.serverUrl(this)
       val token = EnginePrefs.token(this)
-      val resolved = if (spec.uri.scheme == EngineTrack.SCHEME && spec.uri.host == "track" && server != null) {
+      val resolved = if (spec.uri.scheme == EngineTrack.SCHEME && spec.uri.host == "track") {
         val id = spec.uri.lastPathSegment ?: ""
-        val quality = EnginePrefs.quality(this)
-        val bitrate = if (quality == EnginePrefs.QUALITY_ORIGINAL) "" else "?bitrate=$quality"
-        spec.withUri(Uri.parse("$server/api/audio/${Uri.encode(id)}$bitrate"))
+        val file = downloads.fileFor(id)
+        when {
+          file != null -> spec.withUri(Uri.fromFile(file))
+          EnginePrefs.offlineMode(this) -> throw java.io.IOException("Not downloaded (offline mode)")
+          server == null -> throw java.io.IOException("Not signed in")
+          else -> {
+            val quality = EnginePrefs.quality(this)
+            val bitrate = when (quality) {
+              EnginePrefs.QUALITY_ORIGINAL -> ""
+              "aac128" -> "?format=aac&bitrate=128"
+              else -> "?bitrate=$quality"
+            }
+            spec.withUri(Uri.parse("$server/api/audio/${Uri.encode(id)}$bitrate"))
+          }
+        }
       } else {
         spec
       }
       val isHttp = resolved.uri.scheme?.startsWith("http") == true
       if (token.isNullOrEmpty() || !isHttp) resolved else resolved.withAdditionalHeaders(mapOf("Authorization" to "Bearer $token"))
     }
-    // DefaultDataSource handles content:// (artwork) and file:// (downloads later); everything
-    // else, including our kageamp:// scheme, goes to the resolving HTTP source.
-    return DefaultDataSource.Factory(this, resolving)
   }
 
   /** After retries are exhausted: move on instead of stopping the queue (only while playing). */
@@ -607,6 +743,11 @@ class PlaybackService : MediaLibraryService() {
   companion object {
     private const val LOAD_RETRIES = 6
     private const val SAVE_INTERVAL_MS = 15_000L
+    /** Tracks added each time the queue runs out. */
+    private const val AUTOPLAY_COUNT = 25
+    private const val LIBRARY_MAX_AGE_MS = 30 * 60_000L
+    private const val LEVEL_TARGET_LUFS = -16.0
+    private const val ASSUMED_LUFS = -12.0
     private const val USER_AGENT = "KageAmp-Android"
     private val COMMAND_LIKE = SessionCommand("kageamp.LIKE", Bundle.EMPTY)
     private val COMMAND_SHUFFLE = SessionCommand("kageamp.SHUFFLE", Bundle.EMPTY)
@@ -619,6 +760,10 @@ class PlaybackService : MediaLibraryService() {
     /** Set by the React module: a like changed from the car or notification. Main thread. */
     @Volatile
     internal var likeListener: ((String, Boolean) -> Unit)? = null
+
+    /** Set by the React module: playback moved on into similar music. Main thread. */
+    @Volatile
+    internal var autoplayListener: (() -> Unit)? = null
 
     /** The running service (same process as the React module), or null. Main thread only. */
     @Volatile

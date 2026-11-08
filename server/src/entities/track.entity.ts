@@ -23,6 +23,11 @@ export class Track {
   @Column('text', { nullable: true }) coverPath: string | null;
   /** Tint of coverPath (#rrggbb), like Album.coverColor. */
   @Column('text', { nullable: true }) coverColor: string | null;
+  /** Integrated loudness (LUFS) and true peak (dBTP), for loudness leveling in the app. */
+  @Column('real', { nullable: true }) loudness: number | null;
+  @Column('real', { nullable: true }) truePeak: number | null;
+  /** 'tags' (ReplayGain) | 'ebur128' (measured) | '' (couldn't measure); null = not done yet. */
+  @Column('text', { nullable: true }) loudnessSource: string | null;
 
   @ManyToOne(() => Artist, (artist) => artist.tracks, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'artistId' })

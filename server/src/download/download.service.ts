@@ -15,7 +15,7 @@ import {
   downloadConfigWrite,
 } from './download-config';
 import { DownloadPoolService } from './download-pool.service';
-import { DownloadProgressService, intakeDto, IDownloadIntakeDto, IDownloadProgressDto, packageDto } from './download-progress.service';
+import { DownloadProgressService, IDownloadIntakeDto, IDownloadProgressDto, packageDto } from './download-progress.service';
 import { ExtractService } from './extract.service';
 import { InboxService } from './inbox.service';
 import { HostAuthError } from './hosts/host-adapter';
@@ -54,7 +54,7 @@ export class DownloadService implements OnModuleInit {
     const rows = await this.packages.find({ relations: ['parts'], order: { createdAt: 'DESC' } });
     const intake = await this.intake.find({ order: { createdAt: 'DESC' }, take: 80 });
     const progress = this.progress.fromRows(rows, intake);
-    return { packages: rows.map(packageDto), progress, intake: intake.map(intakeDto) };
+    return { packages: rows.map(packageDto), progress, intake: progress.intake || [] };
   }
 
   async settingsGet() {
@@ -167,6 +167,30 @@ export class DownloadService implements OnModuleInit {
 
   intakeSkip(id: string) {
     return this.inbox.fileSkip(id);
+  }
+
+  intakeDismiss(id: string) {
+    return this.inbox.fileDismiss(id);
+  }
+
+  intakeGroupPropose(id: string, body: { title?: string; year?: number | null; tmdbId?: number | null }) {
+    return this.inbox.groupPropose(id, body);
+  }
+
+  intakeGroupFile(id: string) {
+    return this.inbox.groupFile(id);
+  }
+
+  intakeGroupSkip(id: string) {
+    return this.inbox.groupSkip(id);
+  }
+
+  intakeGroupDismiss(id: string) {
+    return this.inbox.groupDismiss(id);
+  }
+
+  inboxScan() {
+    return this.inbox.scanNow();
   }
 
   async packageAdd(body: { text?: string; urls?: string[]; source?: 'paste' | 'clipboard'; archivePassword?: string }) {
@@ -285,8 +309,13 @@ export class DownloadService implements OnModuleInit {
   }
 
   async packageDelete(id: string) {
-    const pkg = await this.packageGet(id);
+    const pkg = await this.packages.findOne({ where: { id }, relations: ['parts'] });
+    if (!pkg) {
+      await this.progress.emit(true);
+      return { ok: true };
+    }
     if (pkg.status === 'downloading' || pkg.status === 'extracting') this.pool.cancel(id);
+    await this.inbox.dismissForPackage(pkg.destDir);
     await this.packages.remove(pkg);
     await this.progress.emit(true);
     return { ok: true };

@@ -1,18 +1,17 @@
 import { IAlbumCard, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { OfflineBanner } from '@/components/chrome';
 import { Icon } from '@/components/Icon';
 import { AlbumTile, ArtistRow, TrackRow } from '@/components/rows';
 import { Chip, Pressy, ToneBox } from '@/components/ui';
 import { plural } from '@/lib/format';
-import { keys } from '@/lib/library';
+import { useLibrary, useLibraryPages, usePlaylists } from '@/lib/data';
 import { useNav } from '@/lib/nav';
+import { usePlaylistEdit } from '@/lib/playlists';
 import { trackItem, usePlayer } from '@/lib/player';
-import { useApi } from '@/lib/session';
+import { useUi } from '@/lib/ui';
 import { hueFor } from '@/lib/tone';
 import { CHROME_BOTTOM, colors, fonts } from '@/theme';
 
@@ -23,55 +22,38 @@ const TABS: { key: LibTab; label: string }[] = [
   { key: 'tracks', label: 'Tracks' },
   { key: 'playlists', label: 'Playlists' },
 ];
-const PAGE = 60;
-
-const nextOffset = (last: { offset: number; limit: number; total: number }) =>
-  (last.offset + last.limit < last.total ? last.offset + last.limit : undefined);
 
 type Row =
   | { kind: 'albums'; pair: IAlbumCard[] }
   | { kind: 'artist'; artist: IMusicArtist }
   | { kind: 'track'; track: IMusicTrack; index: number }
-  | { kind: 'playlist'; playlist: IMusicPlaylist };
+  | { kind: 'playlist'; playlist: IMusicPlaylist }
+  | { kind: 'newPlaylist' };
 
 export default function LibraryScreen() {
-  const api = useApi();
   const nav = useNav();
   const player = usePlayer();
+  const { flash, openSheet } = useUi();
+  const edit = usePlaylistEdit();
+  const { offline, downloads } = useLibrary();
   const [tab, setTab] = useState<LibTab>('albums');
-  const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [downloadedChip, setDownloadedChip] = useState(false);
+  // Offline shows only downloaded music, and the chip stays on.
+  const downloadedOnly = downloadedChip || offline;
 
-  const albums = useInfiniteQuery({
-    queryKey: ['music', 'albums', 'title'],
-    queryFn: ({ pageParam }) => api.albums({ sort: 'title', offset: pageParam, limit: PAGE }),
-    initialPageParam: 0,
-    getNextPageParam: nextOffset,
-    enabled: tab === 'albums',
-  });
-  const artists = useInfiniteQuery({
-    queryKey: ['music', 'artists'],
-    queryFn: ({ pageParam }) => api.artists({ offset: pageParam, limit: PAGE }),
-    initialPageParam: 0,
-    getNextPageParam: nextOffset,
-    enabled: tab === 'artists',
-  });
-  const tracks = useInfiniteQuery({
-    queryKey: ['music', 'tracks', 'title'],
-    queryFn: ({ pageParam }) => api.tracks({ offset: pageParam, limit: 100 }),
-    initialPageParam: 0,
-    getNextPageParam: nextOffset,
-    enabled: tab === 'tracks',
-  });
-  const playlists = useQuery({ queryKey: keys.playlists, queryFn: () => api.playlists(), enabled: tab === 'playlists' });
+  const albums = useLibraryPages<IAlbumCard>('albums', { downloadedOnly, enabled: tab === 'albums' });
+  const artists = useLibraryPages<IMusicArtist>('artists', { downloadedOnly, enabled: tab === 'artists' });
+  const tracks = useLibraryPages<IMusicTrack>('tracks', { downloadedOnly, enabled: tab === 'tracks' });
+  const playlists = usePlaylists(tab === 'playlists');
+  const downloadedPlaylists = new Set(downloads.filter((d) => d.kind === 'playlist' && d.state === 'done').map((d) => d.refId));
+  const playlistRows = (playlists.data ?? []).filter((p) => !downloadedOnly || downloadedPlaylists.has(p.id));
 
   const active = tab === 'albums' ? albums : tab === 'artists' ? artists : tab === 'tracks' ? tracks : null;
-  const total = downloadedOnly ? 0
-    : tab === 'playlists' ? playlists.data?.length ?? 0
-      : active?.data?.pages[0]?.total ?? 0;
+  const total = tab === 'playlists' ? playlistRows.length : active?.data?.pages[0]?.total ?? 0;
 
   const allTracks = tracks.data?.pages.flatMap((page) => page.items) ?? [];
   let rows: Row[] = [];
-  if (!downloadedOnly) {
+  {
     if (tab === 'albums') {
       const list = albums.data?.pages.flatMap((page) => page.items) ?? [];
       for (let i = 0; i < list.length; i += 2) rows.push({ kind: 'albums', pair: list.slice(i, i + 2) });
@@ -80,10 +62,13 @@ export default function LibraryScreen() {
     } else if (tab === 'tracks') {
       rows = allTracks.map((track, index) => ({ kind: 'track' as const, track, index }));
     } else {
-      rows = (playlists.data ?? []).map((playlist) => ({ kind: 'playlist' as const, playlist }));
+      rows = playlistRows.map((playlist) => ({ kind: 'playlist' as const, playlist }));
+      // The design's "New playlist" row leads the list (not while loading, and not over the
+      // "Nothing downloaded here" note).
+      if (!playlists.isLoading && (!downloadedOnly || rows.length)) rows.unshift({ kind: 'newPlaylist' });
     }
   }
-  const loading = !downloadedOnly && (tab === 'playlists' ? playlists.isLoading : !!active?.isLoading);
+  const loading = tab === 'playlists' ? playlists.isLoading : !!active?.isLoading;
   const error = tab === 'playlists' ? playlists.error : active?.error;
 
   const renderRow = ({ item }: { item: Row }) => {
@@ -103,8 +88,17 @@ export default function LibraryScreen() {
             <TrackRow
               track={item.track}
               sub={`${item.track.artistName} · ${item.track.albumTitle}`}
-              onPress={() => void player.playTracks(allTracks.map(trackItem), item.index, { kind: 'Library', name: 'All tracks', nav: null })}
+              onPress={() => void player.playTracks(allTracks.map(trackItem), item.index, { kind: 'Library', name: downloadedOnly ? 'Downloaded tracks' : 'All tracks', nav: null })}
             />
+          </View>
+        );
+      case 'newPlaylist':
+        return (
+          <View style={{ paddingHorizontal: 8 }}>
+            <Pressy onPress={() => { if (edit.guard()) openSheet({ kind: 'newPlaylist' }); }} style={styles.playlistRow}>
+              <View style={styles.newArt}><Icon name="plus" size={22} color={colors.accent} /></View>
+              <Text style={[styles.rowTitle, { flex: 1 }]}>New playlist</Text>
+            </Pressy>
           </View>
         );
       default: {
@@ -118,7 +112,10 @@ export default function LibraryScreen() {
               </ToneBox>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text style={styles.rowTitle} numberOfLines={1}>{p.name}</Text>
-                <Text style={styles.rowSub}>{plural(p.trackCount, 'track')}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  {downloadedPlaylists.has(p.id) ? <Icon name="downloaded" size={12} /> : null}
+                  <Text style={styles.rowSub}>{plural(p.trackCount, 'track')}</Text>
+                </View>
               </View>
               <Icon name="chevronRight" size={16} color={colors.text3} />
             </Pressy>
@@ -130,11 +127,10 @@ export default function LibraryScreen() {
 
   const header = (
     <View style={{ gap: 16, paddingTop: 6, paddingBottom: 12 }}>
-      <OfflineBanner />
       <View style={styles.header}>
         <Text style={styles.h1}>Library</Text>
         <Pressable
-          onPress={() => setDownloadedOnly((on) => !on)}
+          onPress={() => (offline ? flash('Offline · showing downloads only') : setDownloadedChip((on) => !on))}
           style={[styles.dlChip, downloadedOnly && { backgroundColor: colors.accent, borderColor: colors.accent }]}
         >
           <Icon name="download" size={15} color={downloadedOnly ? colors.onAccent : colors.text1} strokeWidth={2} />
@@ -150,10 +146,12 @@ export default function LibraryScreen() {
     </View>
   );
 
-  const empty = downloadedOnly ? (
+  const empty = loading ? (
+    <ActivityIndicator color={colors.accent} style={{ marginTop: 40 }} />
+  ) : downloadedOnly && !error ? (
     <View style={styles.emptyBox}>
       <Text style={styles.emptyTitle}>Nothing downloaded here</Text>
-      <Text style={styles.emptyText}>Tap the download button on an album or playlist to keep it on this device. Downloads are coming soon.</Text>
+      <Text style={styles.emptyText}>Tap the download button on an album or playlist to keep it on this device.</Text>
     </View>
   ) : loading ? (
     <ActivityIndicator color={colors.accent} style={{ marginTop: 40 }} />
@@ -166,7 +164,7 @@ export default function LibraryScreen() {
       <FlatList
         data={rows}
         keyExtractor={(row, i) => (row.kind === 'albums' ? `a${row.pair[0]?.id}` : row.kind === 'artist' ? row.artist.id
-          : row.kind === 'track' ? `${row.track.id}-${row.index}` : row.kind === 'playlist' ? row.playlist.id : String(i))}
+          : row.kind === 'track' ? `${row.track.id}-${row.index}` : row.kind === 'playlist' ? row.playlist.id : row.kind === 'newPlaylist' ? 'new' : String(i))}
         renderItem={renderRow}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
@@ -211,6 +209,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.outline,
+  },
+  newArt: {
+    width: 56,
+    height: 56,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowTitle: { fontFamily: fonts.uiMedium, fontSize: 16, color: colors.text1 },
   rowSub: { fontFamily: fonts.ui, fontSize: 13, color: colors.text3 },

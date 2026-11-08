@@ -2,6 +2,7 @@ import { IMusicTrack } from '@media-ninja/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 
+import { useLibrary } from '@/lib/data';
 import { useApi } from '@/lib/session';
 import { useUi } from '@/lib/ui';
 import { AudioEngine } from '@modules/audio-engine';
@@ -23,7 +24,13 @@ export const useLikes = () => {
   const api = useApi();
   const client = useQueryClient();
   const { flash } = useUi();
-  const query = useQuery({ queryKey: keys.likes, queryFn: () => api.likes(), staleTime: 5 * 60_000 });
+  const { ready } = useLibrary();
+  // The library copy knows likes too (and works offline); the server before the first sync.
+  const query = useQuery({
+    queryKey: keys.likes,
+    queryFn: async () => (ready ? { trackIds: await AudioEngine.libLikes() } : api.likes()),
+    staleTime: 5 * 60_000,
+  });
   const liked = useMemo(() => new Set(query.data?.trackIds ?? []), [query.data]);
 
   const mutation = useMutation({
@@ -40,8 +47,8 @@ export const useLikes = () => {
       flash('Couldn’t update Liked tracks');
     },
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.playlists });
-      void client.invalidateQueries({ queryKey: keys.playlist('liked') });
+      void client.invalidateQueries({ queryKey: ['lib', 'playlists'] });
+      void client.invalidateQueries({ queryKey: ['lib', 'playlist', 'liked'] });
     },
   });
 
@@ -65,8 +72,8 @@ export const useLikeSync = () => {
         const ids = (before?.trackIds ?? []).filter((id) => id !== trackId);
         return { trackIds: liked ? [trackId, ...ids] : ids };
       });
-      void client.invalidateQueries({ queryKey: keys.playlists });
-      void client.invalidateQueries({ queryKey: keys.playlist('liked') });
+      void client.invalidateQueries({ queryKey: ['lib', 'playlists'] });
+      void client.invalidateQueries({ queryKey: ['lib', 'playlist', 'liked'] });
     });
     return () => sub.remove();
   }, [client]);

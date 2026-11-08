@@ -1,22 +1,18 @@
-import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { OfflineBanner } from '@/components/chrome';
 import { Icon } from '@/components/Icon';
 import { AlbumTile, ArtistRow, TrackRow } from '@/components/rows';
 import { Shelf } from '@/components/Shelf';
 import { Art, Avatar, ToneBox } from '@/components/ui';
-import { keys } from '@/lib/library';
+import { useGenres, useSearch } from '@/lib/data';
 import { useNav } from '@/lib/nav';
 import { trackItem, usePlayer } from '@/lib/player';
-import { useApi } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
 import { CHROME_BOTTOM, colors, fonts } from '@/theme';
 
 export default function SearchScreen() {
-  const api = useApi();
   const nav = useNav();
   const player = usePlayer();
   const [q, setQ] = useState('');
@@ -28,8 +24,8 @@ export default function SearchScreen() {
     return () => clearTimeout(timer);
   }, [q]);
 
-  const genres = useQuery({ queryKey: keys.genres, queryFn: () => api.genres(), staleTime: 10 * 60_000 });
-  const results = useQuery({ queryKey: keys.search(needle), queryFn: () => api.musicSearch(needle), enabled: !!needle, placeholderData: (prev) => prev });
+  const genres = useGenres();
+  const results = useSearch(needle);
 
   const data = needle ? results.data : undefined;
   const any = !!data && data.artists.length + data.albums.length + data.tracks.length > 0;
@@ -44,7 +40,6 @@ export default function SearchScreen() {
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 8, paddingBottom: CHROME_BOTTOM + 16 }}>
-        <OfflineBanner />
         <View style={{ gap: 14, paddingHorizontal: 20, paddingTop: 6 }}>
           <Text style={styles.h1}>Search</Text>
           <View style={[styles.inputBox, focused && { borderColor: colors.accent }]}>
@@ -103,7 +98,7 @@ export default function SearchScreen() {
               }}
               style={styles.topCard}
             >
-              {topArtist ? <Avatar name={topArtist.name} id={topArtist.id} size={80} fontSize={24} />
+              {topArtist ? <Avatar name={topArtist.name} id={topArtist.id} size={80} fontSize={24} url={topArtist.imageUrl} />
                 : topAlbum ? <Art url={topAlbum.coverUrl} size={80} radius={6} title={topAlbum.title} seed={topAlbum.id} />
                   : topTrack ? <Art url={topTrack.coverUrl} size={80} radius={6} title={topTrack.albumTitle} seed={topTrack.albumId} /> : null}
               <View style={{ flex: 1, minWidth: 0, gap: 4 }}>

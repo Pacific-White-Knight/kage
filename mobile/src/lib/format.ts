@@ -18,3 +18,6 @@ export const lengthText = (seconds: number) => {
 };
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** 182 MB, 1.24 GB */
+export const bytesText = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.round(bytes / (1024 * 1024))} MB`);

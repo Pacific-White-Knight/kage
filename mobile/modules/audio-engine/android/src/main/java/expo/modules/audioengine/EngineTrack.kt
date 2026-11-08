@@ -27,6 +27,9 @@ internal data class EngineTrack(
   val coverPath: String?,
   val durationMs: Long?,
   val pos: Double,
+  /** Integrated loudness (LUFS) and true peak (dBTP), for loudness leveling. */
+  val loudness: Double? = null,
+  val peak: Double? = null,
 ) {
   fun toMediaItem(context: Context): MediaItem {
     val uri = streamUri(id)
@@ -46,6 +49,8 @@ internal data class EngineTrack(
         putString(X_ARTIST_ID, artistId)
         putString(X_COVER_PATH, coverPath)
         putDouble(X_POS, pos)
+        loudness?.let { putDouble(X_LOUDNESS, it) }
+        peak?.let { putDouble(X_PEAK, it) }
       })
       .build()
     return MediaItem.Builder()
@@ -69,6 +74,8 @@ internal data class EngineTrack(
     .put("coverPath", coverPath)
     .put("durationMs", durationMs)
     .put("pos", pos)
+    .put("loudness", loudness)
+    .put("peak", peak)
 
   fun toMap(): Map<String, Any?> = mapOf(
     "id" to id,
@@ -88,6 +95,8 @@ internal data class EngineTrack(
     private const val X_ARTIST_ID = "kgArtistId"
     private const val X_COVER_PATH = "kgCoverPath"
     private const val X_POS = "kgPos"
+    private const val X_LOUDNESS = "kgLoudness"
+    private const val X_PEAK = "kgPeak"
 
     fun streamUri(trackId: String): Uri = Uri.Builder().scheme(SCHEME).authority("track").appendPath(trackId).build()
 
@@ -104,6 +113,8 @@ internal data class EngineTrack(
         coverPath = extras?.getString(X_COVER_PATH),
         durationMs = meta.durationMs,
         pos = extras?.getDouble(X_POS, 0.0) ?: 0.0,
+        loudness = extras?.takeIf { it.containsKey(X_LOUDNESS) }?.getDouble(X_LOUDNESS),
+        peak = extras?.takeIf { it.containsKey(X_PEAK) }?.getDouble(X_PEAK),
       )
     }
 
@@ -117,6 +128,8 @@ internal data class EngineTrack(
       coverPath = json.optStringOrNull("coverPath"),
       durationMs = if (json.has("durationMs") && !json.isNull("durationMs")) json.getLong("durationMs") else null,
       pos = json.optDouble("pos", 0.0),
+      loudness = json.optDoubleOrNull("loudness"),
+      peak = json.optDoubleOrNull("peak"),
     )
 
     /** A track row from the server's music API (IMusicTrack / album detail track). */
@@ -132,10 +145,15 @@ internal data class EngineTrack(
         coverPath = json.optStringOrNull("coverUrl") ?: album?.optStringOrNull("coverUrl"),
         durationMs = seconds?.let { (it * 1000).toLong() },
         pos = pos,
+        loudness = json.optDoubleOrNull("loudness"),
+        peak = json.optDoubleOrNull("peak"),
       )
     }
   }
 }
+
+internal fun JSONObject.optDoubleOrNull(key: String): Double? =
+  if (has(key) && !isNull(key)) optDouble(key).takeIf { !it.isNaN() } else null
 
 internal fun JSONObject.optStringOrNull(key: String): String? =
   if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotEmpty() } else null

@@ -3,20 +3,21 @@ import { useQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { OfflineBanner } from '@/components/chrome';
+import { OfflineIcon } from '@/components/chrome';
 import { Icon } from '@/components/Icon';
 import { AlbumTile } from '@/components/rows';
 import { Shelf } from '@/components/Shelf';
 import { Art, Chip, Eq, IconButton, ToneBox } from '@/components/ui';
+import { useDownloadedAlbums, useLibrary } from '@/lib/data';
+import { MOODS, useRadio } from '@/lib/radio';
 import { keys } from '@/lib/library';
 import { useNav } from '@/lib/nav';
 import { trackItem, usePlayer } from '@/lib/player';
 import { useApi } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
-import { SOON, useUi } from '@/lib/ui';
+import { useUi } from '@/lib/ui';
 import { CHROME_BOTTOM, colors, fonts } from '@/theme';
 
-const MOODS = ['Chill', 'Focus', 'Energetic', 'Late night', 'Melancholy', 'Feel-good'];
 
 const STATION_HUES: Record<string, number> = { library: 75, 'deep-cuts': 285, rediscover: 160, 'sonic-journey': 205 };
 
@@ -33,7 +34,10 @@ export default function HomeScreen() {
   const nav = useNav();
   const player = usePlayer();
   const { flash, openSheet } = useUi();
-  const home = useQuery({ queryKey: keys.home, queryFn: () => api.musicHome() });
+  const { offline, sync } = useLibrary();
+  const radio = useRadio();
+  const home = useQuery({ queryKey: keys.home, queryFn: () => api.musicHome(), enabled: !offline });
+  const downloaded = useDownloadedAlbums(offline);
 
   const playStation = async (station: IMusicStation) => {
     if (!station.available) {
@@ -60,22 +64,35 @@ export default function HomeScreen() {
     <SafeAreaView style={styles.screen} edges={['top']}>
       <ScrollView
         contentContainerStyle={{ paddingTop: 8, paddingBottom: CHROME_BOTTOM + 16 }}
-        refreshControl={<RefreshControl refreshing={home.isRefetching} onRefresh={() => void home.refetch()} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.surface2} />}
+        refreshControl={<RefreshControl refreshing={home.isRefetching} onRefresh={() => { void sync(); if (!offline) void home.refetch(); }} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.surface2} />}
       >
-        <OfflineBanner />
         <View style={styles.header}>
           <Text style={styles.h1}>{greeting()}</Text>
+          <OfflineIcon />
           <IconButton onPress={() => openSheet({ kind: 'settings' })} label="Playback settings">
             <Icon name="sliders" size={20} color={colors.text2} />
           </IconButton>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moods}>
-          {MOODS.map((mood) => <Chip key={mood} label={mood} active={false} onPress={() => flash(SOON.moods)} />)}
-        </ScrollView>
+        {offline ? null : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.moods}>
+            {MOODS.map((mood) => {
+              const active = player.source?.kind === 'Mood' && player.source.name === mood.label;
+              return (
+                <Chip
+                  key={mood.key}
+                  label={mood.label}
+                  active={active}
+                  icon={active ? <Eq size={12} playing={player.isPlaying} color={colors.onAccent} /> : undefined}
+                  onPress={() => void radio('mood', mood.key)}
+                />
+              );
+            })}
+          </ScrollView>
+        )}
 
-        {!data && home.isLoading ? <ActivityIndicator color={colors.accent} style={{ marginTop: 48 }} /> : null}
-        {!data && home.error ? (
+        {!offline && !data && home.isLoading ? <ActivityIndicator color={colors.accent} style={{ marginTop: 48 }} /> : null}
+        {!offline && !data && home.error ? (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{home.error.message}</Text>
             <Pressable onPress={() => void home.refetch()} hitSlop={8}><Text style={styles.link}>Try again</Text></Pressable>
@@ -98,7 +115,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {data ? (
+        {data && !offline ? (
           <>
             <Shelf title="Stations" right={<Text style={styles.aside}>Built from your library</Text>}>
               {data.stations.map((station) => {
@@ -130,13 +147,15 @@ export default function HomeScreen() {
             {data.topArtists.length ? (
               <Shelf title="Your mixes">
                 {data.topArtists.map((artist) => (
-                  <Pressable key={artist.id} onPress={() => flash(SOON.mixes)} style={{ width: 140 }}>
+                  <Pressable key={artist.id} onPress={() => void radio('mix', artist.id)} style={{ width: 140 }}>
                     <ToneBox hue={hueFor(artist.id)} l={0.4} c={0.1} style={styles.mix}>
                       <Text style={styles.mixKicker}>MIX</Text>
                       <Text style={styles.mixName} numberOfLines={3}>{artist.name}</Text>
                     </ToneBox>
                     <Text style={styles.tileTitle} numberOfLines={1}>{artist.name} mix</Text>
-                    <Text style={styles.tileSub}>Coming soon</Text>
+                    <Text style={styles.tileSub} numberOfLines={2}>
+                      {artist.similarNames?.length ? `With ${artist.similarNames.join(' and ')}` : `${artist.name} and similar music`}
+                    </Text>
                   </Pressable>
                 ))}
               </Shelf>
@@ -151,6 +170,23 @@ export default function HomeScreen() {
               ))}
             </Shelf>
           </>
+        ) : null}
+
+        {offline ? (
+          downloaded.data?.length ? (
+            <Shelf
+              title="Downloaded albums"
+              right={<Pressable onPress={() => nav.goTab('library')} hitSlop={8}><Text style={styles.link}>See all</Text></Pressable>}
+            >
+              {downloaded.data.map((album) => (
+                <AlbumTile key={album.id} album={album} width={140} onPress={() => nav.openAlbum(album.id)} />
+              ))}
+            </Shelf>
+          ) : (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>Nothing downloaded yet. Download albums and playlists to play them without a connection.</Text>
+            </View>
+          )
         ) : null}
       </ScrollView>
     </SafeAreaView>

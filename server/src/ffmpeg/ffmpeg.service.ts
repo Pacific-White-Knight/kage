@@ -426,6 +426,27 @@ export class FfmpegService {
     return execFileAsync(invocation.bin, invocation.args, { windowsHide: true, maxBuffer });
   }
 
+  /**
+   * EBU R128 integrated loudness (LUFS) and true peak (dBTP) of a track, for the app's loudness
+   * leveling. Per-frame output is moved to the verbose log level so only the summary is printed.
+   */
+  async loudnessMeasure(filePath: string): Promise<{ loudness: number; truePeak: number } | null> {
+    await this.resolve();
+    const err = await this.spawnStderr(
+      'ffmpeg',
+      ['-hide_banner', '-nostats', '-i', filePath, '-vn', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'],
+      this.jobName('loudness', filePath),
+      [0],
+    );
+    const summary = err.slice(Math.max(0, err.lastIndexOf('Summary:')));
+    const integrated = /I:\s+(-?[\d.]+) LUFS/.exec(summary);
+    const peak = /Peak:\s+(-?[\d.]+) dBFS/.exec(summary);
+    if (!integrated) return null;
+    const loudness = Number(integrated[1]);
+    if (!Number.isFinite(loudness) || loudness < -70) return null;
+    return { loudness, truePeak: peak ? Number(peak[1]) : 0 };
+  }
+
   private async spawnStdout(tool: 'ffmpeg' | 'ffprobe', args: string[], jobName: string): Promise<Buffer> {
     const invocation = await this.invocation(tool, args);
     this.logger.debug(`${jobName} ${this.commandPreview(invocation)}`);

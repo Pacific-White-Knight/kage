@@ -1,6 +1,8 @@
-import { IAlbumDetail, IMusicTrack, ITrack } from '@media-ninja/shared';
+import { IMusicAlbumDetail, IMusicTrack } from '@media-ninja/shared';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
+
+import { useLibrary } from '@/lib/data';
 
 import {
   AudioEngine, EngineRepeat, EngineStatus, IEngineProgress, IEngineQueueItem, IEngineState, IEngineTrack,
@@ -33,15 +35,22 @@ interface IPlayerState {
   repeat: EngineRepeat;
   source: IPlaySource | null;
   error: string | null;
+  /** The mini player was swiped away (playback stopped, Undo pending). */
+  dismissed: boolean;
 }
 
 interface IPlayOptions {
   shuffle?: boolean;
+  /** Start paused (e.g. switching to downloads when the server goes away). */
+  paused?: boolean;
 }
 
 interface IPlayerActions {
-  /** Replaces the queue. startIndex -1 with shuffle starts on a random track. */
-  playTracks: (items: IEngineQueueItem[], startIndex: number, source: IPlaySource | null, options?: IPlayOptions) => Promise<void>;
+  /**
+   * Replaces the queue. startIndex -1 with shuffle starts on a random track. Offline, items
+   * without `downloaded: true` are dropped (resolves false when nothing is left).
+   */
+  playTracks: (items: IEngineQueueItem[], startIndex: number, source: IPlaySource | null, options?: IPlayOptions) => Promise<boolean>;
   insertNext: (items: IEngineQueueItem[]) => Promise<void>;
   addToQueue: (items: IEngineQueueItem[]) => Promise<void>;
   toggle: () => void;
@@ -53,6 +62,7 @@ interface IPlayerActions {
   clearUpcoming: () => void;
   setShuffle: (on: boolean) => void;
   cycleRepeat: () => void;
+  setDismissed: (on: boolean) => void;
 }
 
 const EMPTY: IPlayerState = {
@@ -66,6 +76,7 @@ const EMPTY: IPlayerState = {
   repeat: 'off',
   source: null,
   error: null,
+  dismissed: false,
 };
 
 const PlayerStateContext = createContext<(IPlayerState & IPlayerActions) | null>(null);
@@ -81,7 +92,7 @@ const sourceParse = (raw: string | null): IPlaySource | null => {
   }
 };
 
-const fromEngine = (state: IEngineState, error: string | null): IPlayerState => ({
+const fromEngine = (state: IEngineState, error: string | null, dismissed: boolean): IPlayerState => ({
   track: state.track,
   isPlaying: state.isPlaying,
   playWhenReady: state.playWhenReady,
@@ -92,6 +103,8 @@ const fromEngine = (state: IEngineState, error: string | null): IPlayerState => 
   repeat: state.repeat,
   source: sourceParse(state.source),
   error,
+  // Playing again (from anywhere) or an empty queue ends a dismissal.
+  dismissed: dismissed && !state.isPlaying && !!state.track,
 });
 
 const quiet = (promise: Promise<unknown>) => { void promise.catch(() => {}); };
@@ -99,10 +112,11 @@ const quiet = (promise: Promise<unknown>) => { void promise.catch(() => {}); };
 export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   const [state, setState] = useState<IPlayerState>(EMPTY);
   const [progress, setProgress] = useState<IEngineProgress>({ positionMs: 0, bufferedMs: 0, durationMs: null });
+  const { offline } = useLibrary();
 
   useEffect(() => {
     const apply = (next: IEngineState, keepError: boolean) => {
-      setState((prev) => fromEngine(next, keepError ? prev.error : null));
+      setState((prev) => fromEngine(next, keepError ? prev.error : null, prev.dismissed));
       setProgress({ positionMs: next.positionMs, bufferedMs: next.bufferedMs, durationMs: next.durationMs });
     };
     const sync = () => { AudioEngine.getState().then((next) => apply(next, true)).catch(() => {}); };
@@ -122,10 +136,18 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const playTracks = useCallback(async (items: IEngineQueueItem[], startIndex: number, source: IPlaySource | null, options?: IPlayOptions) => {
-    if (!items.length) return;
-    setState((prev) => ({ ...prev, error: null, source }));
-    await AudioEngine.setQueue(items, startIndex, 0, true, options?.shuffle ?? false, source ? JSON.stringify(source) : null);
-  }, []);
+    let queue = items;
+    let start = startIndex;
+    if (offline) {
+      const first = items[startIndex];
+      queue = items.filter((item) => item.downloaded);
+      start = first && first.downloaded ? queue.indexOf(first) : (startIndex < 0 ? -1 : 0);
+    }
+    if (!queue.length) return false;
+    setState((prev) => ({ ...prev, error: null, source, dismissed: false }));
+    await AudioEngine.setQueue(queue, start, 0, !options?.paused, options?.shuffle ?? false, source ? JSON.stringify(source) : null);
+    return true;
+  }, [offline]);
 
   const insertNext = useCallback((items: IEngineQueueItem[]) => AudioEngine.insertNext(items), []);
   const addToQueue = useCallback((items: IEngineQueueItem[]) => AudioEngine.addToQueue(items), []);
@@ -154,11 +176,13 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     quiet(AudioEngine.setRepeat(nextMode));
   }, [state.repeat]);
 
+  const setDismissed = useCallback((on: boolean) => setState((prev) => ({ ...prev, dismissed: on })), []);
+
   const value = useMemo(
     () => ({
-      ...state, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat,
+      ...state, setDismissed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat,
     }),
-    [state, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat],
+    [state, setDismissed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat],
   );
 
   return (
@@ -188,35 +212,10 @@ export const trackItem = (track: IMusicTrack): IEngineQueueItem => ({
   artistId: track.artistId,
   coverPath: track.coverUrl,
   durationMs: track.duration ? Math.round(track.duration * 1000) : null,
+  downloaded: track.downloaded,
+  loudness: track.loudness ?? null,
+  peak: track.peak ?? null,
 });
 
-/** An album's playable tracks, in album order. */
-export const albumItems = (album: IAlbumDetail): IEngineQueueItem[] => album.tracks
-  .filter((track: ITrack) => track.files?.length)
-  .map((track) => ({
-    id: track.id,
-    title: track.title,
-    artist: track.artistName || album.artistName,
-    album: album.title,
-    albumId: album.id,
-    artistId: track.artistId || album.artistId || null,
-    // A song's own embedded art when it has one (the server falls back to the album cover).
-    coverPath: track.coverUrl || album.coverUrl,
-    durationMs: track.duration ? Math.round(track.duration * 1000) : null,
-  }));
-
-/** IAlbumDetail track → IMusicTrack shape (for rows and action sheets). */
-export const albumTrackAsMusic = (album: IAlbumDetail, track: ITrack): IMusicTrack => ({
-  id: track.id,
-  title: track.title,
-  duration: track.duration,
-  trackNumber: track.trackNumber,
-  discNumber: track.discNumber,
-  genre: track.genre ?? null,
-  albumId: album.id,
-  albumTitle: album.title,
-  artistId: track.artistId || album.artistId || '',
-  artistName: track.artistName || album.artistName,
-  coverUrl: track.coverUrl || album.coverUrl,
-  coverColor: track.coverColor ?? album.coverColor ?? null,
-});
+/** An album's tracks, in album order. */
+export const albumItems = (album: IMusicAlbumDetail): IEngineQueueItem[] => album.tracks.map(trackItem);

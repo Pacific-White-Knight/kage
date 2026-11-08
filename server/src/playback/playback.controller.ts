@@ -232,6 +232,7 @@ export class PlaybackController {
     @Param('trackId') trackId: string,
     @Query('bitrate') bitrateRaw: string,
     @Query('start') startRaw: string,
+    @Query('format') formatRaw: string,
     @Req() req: Request,
     @Res() res: Response,
   ) {
@@ -241,6 +242,28 @@ export class PlaybackController {
     const ext = path.extname(file.path).toLowerCase();
     const bitrate = [128, 192, 256, 320].includes(Number(bitrateRaw)) ? Number(bitrateRaw) : 0;
     const start = Number(startRaw) || 0;
+    // ?format=aac: AAC instead of MP3 (the app's Data saver), 128 kbps unless asked otherwise.
+    if (formatRaw === 'aac') {
+      const aacBitrate = bitrate || 128;
+      if (start < 1) {
+        const cached = this.transcode.cachedAacPath(track.id, aacBitrate);
+        try {
+          await this.transcode.aacCacheBuild(file.path, cached, aacBitrate);
+          sendRangedFile(cached, req, res);
+          return;
+        } catch {
+          /* live encode below */
+        }
+      }
+      const aacArgs = await this.transcode.aacStreamArgs(file.path, aacBitrate, start);
+      const aacChild = spawn(this.ffmpeg.ffmpegGet(), aacArgs, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      res.setHeader('Content-Type', 'audio/aac');
+      aacChild.stdout.pipe(res);
+      res.on('close', () => {
+        try { aacChild.kill('SIGKILL'); } catch { /* ignore */ }
+      });
+      return;
+    }
     if (!bitrate && start < 1 && DIRECT_AUDIO_EXT.has(ext) && fs.existsSync(file.path)) {
       sendRangedFile(file.path, req, res);
       return;

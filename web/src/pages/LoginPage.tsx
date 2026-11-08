@@ -1,10 +1,10 @@
 import { FormEvent, useState } from 'react';
 import { AuthScreen } from '../components/AuthScreen';
-import { useAuth } from '../store/auth';
+import { rememberedUsername, useAuth } from '../store/auth';
 
 export const LoginPage = () => {
   const login = useAuth((s) => s.login);
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(rememberedUsername);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 

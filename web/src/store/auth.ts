@@ -2,6 +2,38 @@ import { create } from 'zustand';
 import { getJson, postJson } from '../api';
 import { IUser } from '../types';
 
+const profileKey = 'mn-profile-id';
+const usernameKey = 'mn-username';
+
+const storageGet = (key: string) => {
+  try {
+    return localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+};
+
+const storageSet = (key: string, value: string) => {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+};
+
+export const rememberedUsername = () => storageGet(usernameKey);
+
+const rememberUser = (user: IUser | null) => {
+  if (!user) return;
+  storageSet(profileKey, user.id);
+  storageSet(usernameKey, user.username);
+};
+
+const profileMatches = (user: IUser, users: IUser[]) => (
+  storageGet(profileKey) === user.id || users.length <= 1
+);
+
 interface IAuthState {
   ready: boolean;
   setupRequired: boolean;
@@ -17,7 +49,7 @@ interface IAuthState {
   logout: () => Promise<void>;
 }
 
-export const useAuth = create<IAuthState>((set) => ({
+export const useAuth = create<IAuthState>((set, get) => ({
   ready: false,
   setupRequired: false,
   users: [],
@@ -35,12 +67,14 @@ export const useAuth = create<IAuthState>((set) => ({
           user = null;
         }
       }
+      const profilePicked = Boolean(user);
+      if (user) rememberUser(user);
       set({
         ready: true,
         setupRequired: status.setupRequired,
         users: status.users,
         user,
-        profilePicked: false,
+        profilePicked,
       });
     } catch {
       set({ ready: true, profilePicked: false });
@@ -48,17 +82,26 @@ export const useAuth = create<IAuthState>((set) => ({
   },
   setup: async (username, password) => {
     const result = await postJson<{ user: IUser }>('/api/auth/setup', { username, password });
-    set({ user: result.user, setupRequired: false, users: [result.user], profilePicked: false });
+    rememberUser(result.user);
+    set({ user: result.user, setupRequired: false, users: [result.user], profilePicked: true });
   },
   login: async (username, password) => {
     const result = await postJson<{ user: IUser }>('/api/auth/login', { username, password });
-    set({ user: result.user, profilePicked: false });
+    storageSet(usernameKey, result.user.username);
+    const users = get().users;
+    const profilePicked = profileMatches(result.user, users);
+    if (profilePicked) rememberUser(result.user);
+    set({ user: result.user, profilePicked });
   },
   switchProfile: async (userId) => {
     const result = await postJson<{ user: IUser }>('/api/auth/switch', { userId });
+    rememberUser(result.user);
     set({ user: result.user });
   },
-  pickProfile: () => set({ profilePicked: true }),
+  pickProfile: () => {
+    rememberUser(get().user);
+    set({ profilePicked: true });
+  },
   clearProfile: () => set({ profilePicked: false }),
   logout: async () => {
     await postJson('/api/auth/logout');

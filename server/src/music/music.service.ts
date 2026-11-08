@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { createHash, randomUUID } from 'crypto';
 import { InjectDataSource } from '@nestjs/typeorm';
 import fs from 'fs';
 import { parseFile } from 'music-metadata';
@@ -9,6 +10,8 @@ import { dataDirEnsure } from '../config/data-dir';
 import { likePattern, searchNeedle } from '../library/global-search';
 import { imageTint, trackArtStore } from './cover-art';
 import { genreClean } from './genre';
+import { RadioService, RadioType } from './radio.service';
+import { SimilarService } from './similar.service';
 
 export type MusicStationKey = 'library' | 'deep-cuts' | 'rediscover' | 'sonic-journey';
 
@@ -35,6 +38,8 @@ interface ITrackRow {
   coverColor: string | null;
   artistId: string;
   artistName: string;
+  loudness: number | null;
+  truePeak: number | null;
 }
 
 interface IAlbumRow {
@@ -55,6 +60,7 @@ interface IArtistRow {
   genre: string | null;
   albumCount: number;
   trackCount: number;
+  photoPath: string | null;
 }
 
 /** Tracks that have a file to play. */
@@ -65,7 +71,7 @@ const TRACK_SELECT = `
          t.albumId, a.title AS albumTitle,
          COALESCE(NULLIF(t.coverPath, ''), a.coverPath) AS coverPath,
          CASE WHEN NULLIF(t.coverPath, '') IS NOT NULL THEN t.coverColor ELSE a.coverColor END AS coverColor,
-         a.artistId, ar.name AS artistName
+         a.artistId, ar.name AS artistName, t.loudness, t.truePeak
     FROM tracks t
     JOIN albums a ON a.id = t.albumId
     JOIN artists ar ON ar.id = a.artistId`;
@@ -79,6 +85,7 @@ const ALBUM_SELECT = `
 /** Artist with their most common genre (window function picks the top genre per artist). */
 const ARTIST_SELECT = `
   SELECT ar.id, ar.name, g.genre,
+         (SELECT e.photoPath FROM artist_external e WHERE e.artistId = ar.id) AS photoPath,
          (SELECT COUNT(*) FROM albums a WHERE a.artistId = ar.id) AS albumCount,
          (SELECT COUNT(*) FROM tracks t JOIN albums a ON a.id = t.albumId WHERE a.artistId = ar.id) AS trackCount
     FROM artists ar
@@ -110,7 +117,11 @@ const isoDate = (raw: string | null | undefined): string | undefined => {
 export class MusicService implements OnModuleInit {
   private readonly logger = new Logger(MusicService.name);
 
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    private readonly similar: SimilarService,
+    private readonly radios: RadioService,
+  ) {}
 
   onModuleInit() {
     // Fill genres and cover colours for libraries scanned before those columns existed.
@@ -141,6 +152,20 @@ export class MusicService implements OnModuleInit {
   }
 
   private async topArtists(userId: string, limit: number) {
+    const artists = await this.topArtistRows(userId, limit);
+    return Promise.all(artists.map(async (artist) => ({ ...artist, similarNames: await this.similarNames(artist.id, 2) })));
+  }
+
+  private async similarNames(artistId: string, limit: number): Promise<string[]> {
+    const ids = await this.similar.similarIds(artistId, limit);
+    if (!ids.length) return [];
+    const rows: Array<{ id: string; name: string }> = await this.db.query(
+      `SELECT id, name FROM artists WHERE id IN (${ids.map(() => '?').join(',')})`, ids,
+    );
+    return ids.map((id) => rows.find((r) => r.id === id)?.name).filter((n): n is string => !!n);
+  }
+
+  private async topArtistRows(userId: string, limit: number) {
     const played = await this.artistRows(`
       ${ARTIST_SELECT}
       JOIN (SELECT a.artistId, COUNT(*) AS n FROM music_plays p JOIN albums a ON a.id = p.albumId
@@ -255,7 +280,39 @@ export class MusicService implements OnModuleInit {
       const seen = new Set(popular.map((row) => row.id));
       popular = [...popular, ...openers.filter((row) => !seen.has(row.id))].slice(0, POPULAR_COUNT);
     }
-    return { ...artist, albums, popular };
+    const similarIds = await this.similar.similarIds(id, 10);
+    const similar = similarIds.length
+      ? (await this.artistRows(`${ARTIST_SELECT} WHERE ar.id IN (${similarIds.map(() => '?').join(',')})`, similarIds))
+        .sort((a, b) => similarIds.indexOf(a.id) - similarIds.indexOf(b.id))
+      : [];
+    return { ...artist, albums, popular, similar };
+  }
+
+  // ---------- radios ----------
+
+  async radio(userId: string, typeRaw: unknown, idRaw: unknown) {
+    const types: RadioType[] = ['track', 'album', 'artist', 'playlist', 'mix', 'mood'];
+    const type = types.find((t) => t === typeRaw);
+    if (!type || typeof idRaw !== 'string' || !idRaw) throw new BadRequestException('type and id are required');
+    const built = await this.radios.build(userId, type, idRaw);
+    return { name: built.name, kind: built.kind, tracks: await this.tracksByIds(built.trackIds) };
+  }
+
+  /** Albums by artists similar to this album's artist ("Sonically similar" on the album page). */
+  async albumSimilar(albumId: string) {
+    const [album] = await this.db.query('SELECT artistId FROM albums WHERE id = ?', [albumId]);
+    if (!album) throw new NotFoundException('Album not found');
+    const ids = await this.similar.similarIds(album.artistId, 8);
+    if (!ids.length) return [];
+    return this.albumRows(`${ALBUM_SELECT} WHERE a.artistId IN (${ids.map(() => '?').join(',')}) ORDER BY RANDOM() LIMIT 12`, ids);
+  }
+
+  /** Track rows in the given order (radio queues). */
+  private async tracksByIds(ids: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.trackRows(`${TRACK_SELECT} WHERE t.id IN (${ids.map(() => '?').join(',')})`, ids);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => !!r);
   }
 
   // ---------- tracks ----------
@@ -354,22 +411,40 @@ export class MusicService implements OnModuleInit {
   // ---------- playlists ----------
 
   async playlists(userId: string) {
-    const liked = await this.db.query(`
-      SELECT COUNT(*) AS n, COALESCE(SUM(t.duration), 0) AS d
-        FROM track_likes l JOIN tracks t ON t.id = l.trackId WHERE l.userId = ?`, [userId]);
+    const likedRows: Array<{ trackId: string }> = await this.db.query(
+      'SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId],
+    );
+    const likedIds = likedRows.map((row) => row.trackId);
+    const likedDur = likedIds.length
+      ? await this.db.query(`SELECT COALESCE(SUM(t.duration), 0) AS d FROM tracks t WHERE t.id IN (${likedIds.map(() => '?').join(',')})`, likedIds)
+      : [{ d: 0 }];
     const own = await this.db.query(`
       SELECT p.id, p.name, p.description,
              (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlistId = p.id) AS n,
              (SELECT COALESCE(SUM(t.duration), 0) FROM playlist_tracks pt JOIN tracks t ON t.id = pt.trackId WHERE pt.playlistId = p.id) AS d
         FROM playlists p WHERE p.userId = ? ORDER BY p.updatedAt DESC`, [userId]);
+    const ownIds = own.map((row: { id: string }) => row.id);
+    const listTracks: Array<{ playlistId: string; trackId: string }> = ownIds.length
+      ? await this.db.query(
+        `SELECT playlistId, trackId FROM playlist_tracks WHERE playlistId IN (${ownIds.map(() => '?').join(',')}) ORDER BY position`,
+        ownIds,
+      )
+      : [];
+    const idsByList = new Map<string, string[]>();
+    listTracks.forEach((row) => {
+      const ids = idsByList.get(row.playlistId) || [];
+      ids.push(row.trackId);
+      idsByList.set(row.playlistId, ids);
+    });
     return [
       {
         id: 'liked',
         kind: 'liked' as const,
         name: 'Liked tracks',
         description: 'Everything you’ve hearted',
-        trackCount: Number(liked[0]?.n) || 0,
-        durationSeconds: Math.round(Number(liked[0]?.d) || 0),
+        trackCount: likedIds.length,
+        durationSeconds: Math.round(Number(likedDur[0]?.d) || 0),
+        trackIds: likedIds,
       },
       ...own.map((row: { id: string; name: string; description: string | null; n: number; d: number }) => ({
         id: row.id,
@@ -378,6 +453,7 @@ export class MusicService implements OnModuleInit {
         description: row.description,
         trackCount: Number(row.n) || 0,
         durationSeconds: Math.round(Number(row.d) || 0),
+        trackIds: idsByList.get(row.id) || [],
       })),
     ];
   }
@@ -389,6 +465,190 @@ export class MusicService implements OnModuleInit {
       ? await this.trackRows(`${TRACK_SELECT} JOIN track_likes l ON l.trackId = t.id WHERE l.userId = ? AND ${PLAYABLE} ORDER BY l.createdAt DESC`, [userId])
       : await this.trackRows(`${TRACK_SELECT} JOIN playlist_tracks pt ON pt.trackId = t.id WHERE pt.playlistId = ? AND ${PLAYABLE} ORDER BY pt.position`, [id]);
     return { ...list, tracks };
+  }
+
+  async playlistCreate(userId: string, nameRaw: unknown, trackIdsRaw: unknown) {
+    const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
+    if (!name) throw new BadRequestException('Name is required');
+    const id = randomUUID();
+    await this.db.query(
+      `INSERT INTO playlists (id, userId, name, description, createdAt, updatedAt)
+       VALUES (?, ?, ?, NULL, datetime('now'), datetime('now'))`,
+      [id, userId, name.slice(0, 80)],
+    );
+    await this.playlistAddTracks(userId, id, trackIdsRaw);
+    return this.playlist(userId, id);
+  }
+
+  async playlistRename(userId: string, id: string, nameRaw: unknown) {
+    this.playlistMutable(id);
+    const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
+    if (!name) throw new BadRequestException('Name is required');
+    await this.playlistOwned(userId, id);
+    await this.db.query(
+      `UPDATE playlists SET name = ?, updatedAt = datetime('now') WHERE id = ? AND userId = ?`,
+      [name.slice(0, 80), id, userId],
+    );
+    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    if (!list) throw new NotFoundException('Playlist not found');
+    return list;
+  }
+
+  async playlistDelete(userId: string, id: string) {
+    this.playlistMutable(id);
+    await this.playlistOwned(userId, id);
+    await this.db.query('DELETE FROM playlist_tracks WHERE playlistId = ?', [id]);
+    await this.db.query('DELETE FROM playlists WHERE id = ? AND userId = ?', [id, userId]);
+    return { ok: true };
+  }
+
+  async playlistAddTracks(userId: string, id: string, trackIdsRaw: unknown) {
+    const ids = this.trackIdsClean(trackIdsRaw);
+    if (id === 'liked') {
+      for (const trackId of ids) await this.likeSet(userId, trackId, true);
+      const list = (await this.playlists(userId)).find((row) => row.id === 'liked');
+      if (!list) throw new NotFoundException('Playlist not found');
+      return list;
+    }
+    await this.playlistOwned(userId, id);
+    const existing: Array<{ trackId: string }> = await this.db.query(
+      'SELECT trackId FROM playlist_tracks WHERE playlistId = ?', [id],
+    );
+    const have = new Set(existing.map((row) => row.trackId));
+    const add = ids.filter((trackId) => !have.has(trackId));
+    const maxPos = existing.length
+      ? Number((await this.db.query('SELECT COALESCE(MAX(position), -1) AS n FROM playlist_tracks WHERE playlistId = ?', [id]))[0]?.n)
+      : -1;
+    for (let i = 0; i < add.length; i += 1) {
+      await this.db.query(
+        `INSERT INTO playlist_tracks (id, playlistId, trackId, position)
+         VALUES (lower(hex(randomblob(16))), ?, ?, ?)`,
+        [id, add[i], maxPos + 1 + i],
+      );
+    }
+    if (add.length) await this.db.query(`UPDATE playlists SET updatedAt = datetime('now') WHERE id = ?`, [id]);
+    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    if (!list) throw new NotFoundException('Playlist not found');
+    return list;
+  }
+
+  async playlistRemoveTracks(userId: string, id: string, trackIdsRaw: unknown) {
+    const ids = this.trackIdsClean(trackIdsRaw);
+    if (id === 'liked') {
+      for (const trackId of ids) await this.likeSet(userId, trackId, false);
+      const liked = (await this.playlists(userId)).find((row) => row.id === 'liked');
+      if (!liked) throw new NotFoundException('Playlist not found');
+      return liked;
+    }
+    await this.playlistOwned(userId, id);
+    if (ids.length) {
+      await this.db.query(
+        `DELETE FROM playlist_tracks WHERE playlistId = ? AND trackId IN (${ids.map(() => '?').join(',')})`,
+        [id, ...ids],
+      );
+      const left: Array<{ trackId: string }> = await this.db.query(
+        'SELECT trackId FROM playlist_tracks WHERE playlistId = ? ORDER BY position', [id],
+      );
+      for (let i = 0; i < left.length; i += 1) {
+        await this.db.query('UPDATE playlist_tracks SET position = ? WHERE playlistId = ? AND trackId = ?', [i, id, left[i].trackId]);
+      }
+      await this.db.query(`UPDATE playlists SET updatedAt = datetime('now') WHERE id = ?`, [id]);
+    }
+    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    if (!list) throw new NotFoundException('Playlist not found');
+    return list;
+  }
+
+  /** Every playable track, for the web Tracks table. */
+  async libraryTracks() {
+    const rows: Array<ITrackRow & { albumYear: number | null; createdAt: string | null }> = await this.db.query(`
+      SELECT t.id, t.title, t.duration, t.trackNumber, t.discNumber, NULLIF(t.genre, '') AS genre,
+             t.albumId, a.title AS albumTitle, a.year AS albumYear, a.createdAt,
+             COALESCE(NULLIF(t.coverPath, ''), a.coverPath) AS coverPath,
+             CASE WHEN NULLIF(t.coverPath, '') IS NOT NULL THEN t.coverColor ELSE a.coverColor END AS coverColor,
+             a.artistId, ar.name AS artistName, t.loudness, t.truePeak
+        FROM tracks t
+        JOIN albums a ON a.id = t.albumId
+        JOIN artists ar ON ar.id = a.artistId
+       WHERE ${PLAYABLE}`);
+    return rows.map((row) => ({
+      ...this.trackPublic(row),
+      albumYear: row.albumYear ?? null,
+      createdAt: isoDate(row.createdAt),
+    }));
+  }
+
+  private playlistMutable(id: string) {
+    if (id === 'liked') throw new BadRequestException('Liked tracks can’t be renamed or deleted');
+  }
+
+  private async playlistOwned(userId: string, id: string) {
+    this.playlistMutable(id);
+    const row = await this.db.query('SELECT id FROM playlists WHERE id = ? AND userId = ?', [id, userId]);
+    if (!row.length) throw new NotFoundException('Playlist not found');
+  }
+
+  private trackIdsClean(raw: unknown) {
+    if (!Array.isArray(raw)) return [] as string[];
+    return raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 2000);
+  }
+
+  // ---------- sync (the phone's library copy) ----------
+
+  /**
+   * The whole music catalogue for the app's on-phone library copy, as column lists (compact: no
+   * repeated keys). `version` is a hash of the content; the app sends it back as If-None-Match and
+   * gets 304 when nothing changed. Only playable tracks (with a file) are included.
+   */
+  async sync(userId: string) {
+    const artists: Array<{ id: string; name: string; genre: string | null; photoPath: string | null }> = await this.db.query(`
+      SELECT ar.id, ar.name, g.genre, g.photoPath FROM artists ar
+      LEFT JOIN (${ARTIST_SELECT}) g ON g.id = ar.id
+      WHERE EXISTS (SELECT 1 FROM albums a WHERE a.artistId = ar.id)
+      ORDER BY ar.name COLLATE NOCASE`);
+    const albums: IAlbumRow[] = await this.db.query(`${ALBUM_SELECT} ORDER BY a.title COLLATE NOCASE`);
+    const tracks: Array<ITrackRow & { size: number | null; path: string | null }> = await this.db.query(`
+      SELECT q.*, f.size, f.path FROM (${TRACK_SELECT} WHERE ${PLAYABLE}) q
+      JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = q.id LIMIT 1)`);
+    const likes: Array<{ trackId: string }> = await this.db.query(
+      'SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId],
+    );
+    const lists: Array<{ id: string; name: string; description: string | null }> = await this.db.query(
+      'SELECT id, name, description FROM playlists WHERE userId = ? ORDER BY updatedAt DESC', [userId],
+    );
+    const listTracks: Array<{ playlistId: string; trackId: string }> = lists.length
+      ? await this.db.query(`SELECT playlistId, trackId FROM playlist_tracks WHERE playlistId IN (${lists.map(() => '?').join(',')}) ORDER BY position`, lists.map((l) => l.id))
+      : [];
+
+    const body = {
+      artists: {
+        fields: ['id', 'name', 'genre', 'imageUrl'],
+        rows: artists.map((a) => [a.id, a.name, a.genre || null, this.imageUrl(a.photoPath)]),
+      },
+      albums: {
+        fields: ['id', 'title', 'year', 'artistId', 'coverUrl', 'coverColor', 'createdAt'],
+        rows: albums.map((a) => [a.id, a.title, a.year, a.artistId, this.imageUrl(a.coverPath), a.coverColor || null, isoDate(a.createdAt) ?? null]),
+      },
+      tracks: {
+        fields: ['id', 'albumId', 'artistId', 'title', 'trackNumber', 'discNumber', 'duration', 'genre', 'coverUrl', 'coverColor', 'size', 'loudness', 'peak'],
+        rows: tracks.map((t) => [
+          t.id, t.albumId, t.artistId, t.title, t.trackNumber, t.discNumber,
+          t.duration == null ? null : Math.round(t.duration * 1000) / 1000,
+          t.genre || null, this.imageUrl(t.coverPath), t.coverColor || null, t.size ?? null,
+          t.loudness ?? null, t.truePeak ?? null,
+        ]),
+      },
+      likes: likes.map((l) => l.trackId),
+      playlists: lists.map((l) => ({
+        id: l.id,
+        name: l.name,
+        description: l.description,
+        trackIds: listTracks.filter((pt) => pt.playlistId === l.id).map((pt) => pt.trackId),
+      })),
+    };
+    const json = JSON.stringify(body);
+    const version = createHash('sha1').update(json).digest('hex');
+    return { version, json };
   }
 
   // ---------- plays ----------
@@ -500,6 +760,8 @@ export class MusicService implements OnModuleInit {
       artistName: row.artistName,
       coverUrl: this.imageUrl(row.coverPath),
       coverColor: row.coverColor || null,
+      loudness: row.loudness ?? null,
+      peak: row.truePeak ?? null,
     };
   }
 
@@ -526,6 +788,7 @@ export class MusicService implements OnModuleInit {
       genre: row.genre || null,
       albumCount: Number(row.albumCount) || 0,
       trackCount: Number(row.trackCount) || 0,
+      imageUrl: this.imageUrl(row.photoPath),
     }));
   }
 

@@ -74,16 +74,35 @@ export const Art = ({ url, size, title, seed, radius = 8, caption = false, capti
   );
 };
 
-/** Round artist avatar with initials (the server has no artist photos). */
-export const Avatar = ({ name, id, size, fontSize }: { name: string; id?: string; size: number; fontSize?: number }) => (
-  <ToneBox
-    hue={hueFor(id || name)}
-    l={0.32}
-    style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
-  >
-    <Text style={{ fontFamily: fonts.display, fontSize: fontSize ?? size * 0.32, color: '#ffffffcc' }}>{initials(name)}</Text>
-  </ToneBox>
-);
+/**
+ * Round artist avatar: the artist's photo (from Deezer, via the server) over the design's tinted
+ * initials, which show while it loads or when there's no photo.
+ */
+export const Avatar = ({ name, id, size, fontSize, url }: { name: string; id?: string; size: number; fontSize?: number; url?: string | null }) => {
+  const { api } = useSession();
+  const uri = url ? api?.imageUrl(url, Math.round(size * 2.5)) ?? null : null;
+  return (
+    <ToneBox
+      hue={hueFor(id || name)}
+      l={0.32}
+      style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+    >
+      <Text style={{ fontFamily: fonts.display, fontSize: fontSize ?? size * 0.32, color: '#ffffffcc' }}>{initials(name)}</Text>
+      {uri && api ? (
+        <Image
+          source={{ uri, headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          cachePolicy="disk"
+          transition={150}
+          recyclingKey={uri}
+          accessibilityLabel={name}
+        />
+      ) : null}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: size / 2, borderWidth: 1, borderColor: colors.outline }]} />
+    </ToneBox>
+  );
+};
 
 // ---------- equalizer bars ----------
 

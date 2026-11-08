@@ -9,6 +9,7 @@
     "@expo/ui": "~58.0.27",
     "@expo/vector-icons": "^15.0.2",
     "@media-ninja/shared": "file:../shared",
+    "@react-native-masked-view/masked-view": "0.3.2",
     "@tanstack/react-query": "^5.107.1",
     "expo": "~58.0.23",
     "expo-build-properties": "~58.0.12",
@@ -49,7 +50,8 @@
     "prebuild": "expo prebuild --platform android --clean",
     "build:apk": "node ./scripts/build-apk.js",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "release": "node scripts/release.js"
   },
   "private": true
 }

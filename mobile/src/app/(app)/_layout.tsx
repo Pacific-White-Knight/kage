@@ -1,14 +1,16 @@
 import { Stack, usePathname } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BackHandler, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MiniPlayer, TabBar, Toast } from '@/components/chrome';
 import { NowPlaying } from '@/components/NowPlaying';
 import { Sheets } from '@/components/sheets';
+import { downloadedTracks, useLibrary } from '@/lib/data';
 import { useHomeRefresh, useLikeSync } from '@/lib/library';
+import { AudioEngine } from '@modules/audio-engine';
 import { useNav } from '@/lib/nav';
-import { usePlayer } from '@/lib/player';
+import { trackItem, usePlayer } from '@/lib/player';
 import { useUi } from '@/lib/ui';
 import { colors, TAB_BAR_HEIGHT } from '@/theme';
 
@@ -21,13 +23,19 @@ export const unstable_settings = { anchor: 'index' };
  */
 export default function AppLayout() {
   const insets = useSafeAreaInsets();
-  const { nowPlaying, setNowPlaying, sheet, closeSheet } = useUi();
+  const { nowPlaying, setNowPlaying, sheet, closeSheet, flash } = useUi();
   const nav = useNav();
   const pathname = usePathname();
   const player = usePlayer();
   const refreshHome = useHomeRefresh();
   useLikeSync();
+  // The engine carried on past the end of the queue with similar music (also from the car).
+  useEffect(() => {
+    const sub = AudioEngine.addListener('onAutoplay', () => flash('Playing similar music'));
+    return () => sub.remove();
+  }, [flash]);
   const trackId = player.track?.id;
+  const { offline, forced } = useLibrary();
 
   // Android back: close the top overlay first.
   useEffect(() => {
@@ -49,6 +57,29 @@ export default function AppLayout() {
     });
     return () => sub.remove();
   }, [sheet, nowPlaying, closeSheet, setNowPlaying, pathname, nav]);
+
+  // Going offline while a track that isn't downloaded is current: switch to downloaded music, paused.
+  const { playTracks } = player;
+  useEffect(() => {
+    if (!offline || !trackId) return;
+    let cancelled = false;
+    void downloadedTracks().then((tracks) => {
+      if (cancelled || tracks.some((t) => t.id === trackId) || !tracks.length) return;
+      void playTracks(tracks.map(trackItem), 0, { kind: 'Downloads', name: 'Downloaded music', nav: { type: 'downloads' } }, { paused: true });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+    // Only when offline starts, not on every track change while offline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offline]);
+
+  // Say so when we go offline or come back (the design has no banner).
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current === offline) return;
+    wasOffline.current = offline;
+    if (offline) flash(forced ? 'Offline mode · playing downloads only' : 'Server unreachable · playing downloads only');
+    else flash('Back online');
+  }, [offline, forced, flash]);
 
   // A finished listen changes Jump back in.
   useEffect(() => {

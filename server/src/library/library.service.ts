@@ -602,6 +602,8 @@ export class LibraryService implements OnModuleInit {
         // The track's own embedded art when it has one, else the album cover.
         coverUrl: track.coverPath ? this.imageUrl(track.coverPath) : this.imageUrl(album.coverPath),
         coverColor: track.coverPath ? track.coverColor || null : album.coverColor || null,
+        loudness: track.loudness ?? null,
+        peak: track.truePeak ?? null,
         files: (track.files || []).map((file) => this.filePublic(file)),
         playback: this.playbackPublic(map.get(track.id)),
       })),

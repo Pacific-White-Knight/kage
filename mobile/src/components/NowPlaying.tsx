@@ -1,20 +1,21 @@
-import { useQuery } from '@tanstack/react-query';
 import { ComponentRef, useEffect, useRef, useState } from 'react';
 import { GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
-  cancelAnimation, Easing, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming,
+  cancelAnimation, Easing, SharedValue, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { Icon } from '@/components/Icon';
+import { Lyrics } from '@/components/Lyrics';
 import { Art } from '@/components/ui';
 import { clockText } from '@/lib/format';
-import { keys, useLikes } from '@/lib/library';
+import { useAlbumDetail, useLibrary } from '@/lib/data';
+import { useLikes } from '@/lib/library';
 import { useNav } from '@/lib/nav';
 import { usePlayer, useProgress } from '@/lib/player';
-import { useApi } from '@/lib/session';
-import { SOON, useUi } from '@/lib/ui';
+import { useRadio } from '@/lib/radio';
+import { useUi } from '@/lib/ui';
 import { AudioEngine, EngineQuality } from '@modules/audio-engine';
 import { colors, fonts } from '@/theme';
 
@@ -71,22 +72,14 @@ const ArtGlow = ({ color, playing }: { color: string; playing: boolean }) => {
 
 const BAR_COUNT = 30;
 
-const VizBar = ({ i, playing }: { i: number; playing: boolean }) => {
-  const base = 0.22 + 0.78 * Math.abs(Math.sin(i * 0.61 + 0.4) * Math.cos(i * 0.21));
-  const scale = useSharedValue(0.15);
-  useEffect(() => {
-    if (playing) {
-      const duration = (0.45 + ((i * 37) % 50) / 70) * 1000;
-      scale.value = withDelay(i * 40, withRepeat(withTiming(1, { duration, easing: Easing.inOut(Easing.ease) }), -1, true));
-    } else {
-      cancelAnimation(scale);
-      scale.value = withTiming(0.12, { duration: 400 });
-    }
-    return () => cancelAnimation(scale);
-  }, [playing, i, scale]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scaleY: scale.value }] }));
+/** One bar, scaled by its band's level from the engine's spectrum tap (smoothed a little). */
+const VizBar = ({ i, bands }: { i: number; bands: SharedValue<number[]> }) => {
+  const style = useAnimatedStyle(() => ({
+    // Linear glide to each new frame (one frame ≈ 33 ms), so the screen animates at its full rate.
+    transform: [{ scaleY: withTiming(Math.max(0.05, bands.get()[i] ?? 0), { duration: 40, easing: Easing.linear }) }],
+  }));
   return (
-    <Animated.View style={[{ flex: 1, height: `${base * 100}%`, borderRadius: 3, overflow: 'hidden', transformOrigin: 'bottom' }, style]}>
+    <Animated.View style={[{ flex: 1, height: '100%', borderRadius: 3, overflow: 'hidden', transformOrigin: 'bottom' }, style]}>
       <Svg width="100%" height="100%" preserveAspectRatio="none">
         <Defs>
           <SvgLinearGradient id={`b${i}`} x1="0" y1="1" x2="0" y2="0">
@@ -100,15 +93,31 @@ const VizBar = ({ i, playing }: { i: number; playing: boolean }) => {
   );
 };
 
+/**
+ * The design's visualizer, driven by the real audio: the engine computes 30 frequency bands
+ * (~30/s) only while this is on screen.
+ */
 const Visualizer = ({ playing }: { playing: boolean }) => {
+  const bands = useSharedValue<number[]>(new Array(BAR_COUNT).fill(0.05));
+  useEffect(() => {
+    void AudioEngine.setSpectrum(true).catch(() => {});
+    const sub = AudioEngine.addListener('onSpectrum', (info) => { bands.set(info.bands); });
+    return () => {
+      sub.remove();
+      void AudioEngine.setSpectrum(false).catch(() => {});
+    };
+  }, [bands]);
+  useEffect(() => {
+    if (!playing) bands.set(new Array(BAR_COUNT).fill(0.05));
+  }, [playing, bands]);
   const bars = Array.from({ length: BAR_COUNT }, (_, i) => i);
   return (
     <View style={{ width: '100%', height: '100%', justifyContent: 'center', gap: 6 }}>
       <View style={{ height: '52%', flexDirection: 'row', alignItems: 'flex-end', gap: 4 }}>
-        {bars.map((i) => <VizBar key={i} i={i} playing={playing} />)}
+        {bars.map((i) => <VizBar key={i} i={i} bands={bands} />)}
       </View>
       <View style={{ height: '22%', flexDirection: 'row', alignItems: 'flex-end', gap: 4, transform: [{ scaleY: -1 }], opacity: 0.18 }}>
-        {bars.map((i) => <VizBar key={i} i={i} playing={playing} />)}
+        {bars.map((i) => <VizBar key={i} i={i} bands={bands} />)}
       </View>
     </View>
   );
@@ -167,8 +176,9 @@ const SeekBar = ({ onQuality, qualityLabel }: { onQuality: () => void; qualityLa
 
 /** Full-screen player (overlay above the tabs, like the design). */
 export const NowPlaying = () => {
-  const api = useApi();
   const player = usePlayer();
+  const { offline } = useLibrary();
+  const radio = useRadio();
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const { liked, toggle } = useLikes();
@@ -177,12 +187,7 @@ export const NowPlaying = () => {
   const track = player.track;
   const albumId = track?.albumId ?? null;
 
-  const album = useQuery({
-    queryKey: keys.album(albumId ?? ''),
-    queryFn: () => api.album(albumId as string),
-    enabled: !!albumId,
-    staleTime: 5 * 60_000,
-  });
+  const album = useAlbumDetail(albumId);
 
   useEffect(() => { AudioEngine.getQuality().then(setQuality).catch(() => {}); }, []);
 
@@ -197,7 +202,9 @@ export const NowPlaying = () => {
   const albumTrack = album.data?.tracks.find((t) => t.id === track.id);
   // The song's own art tint when it has one, else the album's.
   const tint = albumTrack?.coverColor || album.data?.coverColor || FALLBACK_TINT;
-  const codec = album.data?.audioSummary?.split(' · ')[0] || 'Original';
+  // "MP3 · 120 MB" from the server; the library copy only knows the size.
+  const summary = album.data?.audioSummary ?? '';
+  const codec = summary.includes(' · ') ? summary.split(' · ')[0] : 'Original';
   const qualityLabel = quality === 'original' ? codec : `MP3 · ${quality}`;
   const genre = albumTrack?.genre ?? null;
   const instrumental = !!genre && INSTRUMENTAL.test(genre);
@@ -252,16 +259,7 @@ export const NowPlaying = () => {
             </Animated.View>
           </View>
         ) : null}
-        {mode === 'lyrics' ? (
-          <View style={{ alignItems: 'center', gap: 10 }}>
-            <Text style={styles.noLyricsTitle}>{instrumental ? 'Instrumental' : 'No lyrics yet'}</Text>
-            <Text style={styles.noLyricsText}>
-              {instrumental
-                ? `${track.artist || 'This artist'} doesn’t sing on this one. Try the visualizer.`
-                : 'Lyrics for this track haven’t been matched in your library.'}
-            </Text>
-          </View>
-        ) : null}
+        {mode === 'lyrics' ? <Lyrics trackId={track.id} artist={track.artist} instrumentalGenre={instrumental} /> : null}
         {mode === 'viz' ? <Visualizer playing={player.isPlaying} /> : null}
       </View>
 
@@ -315,7 +313,7 @@ export const NowPlaying = () => {
         >
           <Icon name="viz" size={22} color={mode === 'viz' ? colors.accent : colors.text2} />
         </Pressable>
-        <Pressable onPress={() => flash(SOON.radio)} style={[styles.modeBtn, { opacity: 0.35 }]} accessibilityLabel="Start track radio">
+        <Pressable onPress={() => void radio('track', track.id)} style={[styles.modeBtn, offline && { opacity: 0.35 }]} accessibilityLabel="Start track radio">
           <Icon name="radio" size={22} color={colors.text2} />
         </Pressable>
         <Pressable onPress={() => openSheet({ kind: 'queue' })} style={styles.modeBtn} accessibilityLabel="Queue">

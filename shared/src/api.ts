@@ -1,7 +1,7 @@
 import type {
-  IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
-  IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicSearchResult, IMusicStationTracks, IMusicTrack, IUser,
-  MusicAlbumSort, MusicStationKey,
+  IAlbumCard, IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
+  IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
+  IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -119,7 +119,21 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     ),
     playlists: () => request<IMusicPlaylist[]>('/api/music/playlists'),
     playlist: (id: string) => request<IMusicPlaylistDetail>(`/api/music/playlists/${encodeURIComponent(id)}`),
+    libraryTracks: () => request<IMusicTrack[]>('/api/music/library-tracks'),
+    playlistCreate: (body: { name: string; trackIds?: string[] }) =>
+      request<IMusicPlaylistDetail>('/api/music/playlists', { method: 'POST', body }),
+    playlistRename: (id: string, name: string) =>
+      request<IMusicPlaylist>(`/api/music/playlists/${encodeURIComponent(id)}`, { method: 'PUT', body: { name } }),
+    playlistDelete: (id: string) =>
+      request<{ ok: boolean }>(`/api/music/playlists/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    playlistAddTracks: (id: string, trackIds: string[]) =>
+      request<IMusicPlaylist>(`/api/music/playlists/${encodeURIComponent(id)}/tracks`, { method: 'POST', body: { trackIds } }),
+    playlistRemoveTracks: (id: string, trackIds: string[]) =>
+      request<IMusicPlaylist>(`/api/music/playlists/${encodeURIComponent(id)}/tracks/remove`, { method: 'POST', body: { trackIds } }),
     station: (key: MusicStationKey) => request<IMusicStationTracks>(`/api/music/stations/${key}`),
+    radio: (type: MusicRadioType, id: string) => request<IMusicRadio>(`/api/music/radio${queryString({ type, id })}`),
+    lyrics: (trackId: string) => request<IMusicLyrics>(`/api/music/tracks/${encodeURIComponent(trackId)}/lyrics`),
+    albumSimilar: (albumId: string) => request<IAlbumCard[]>(`/api/music/albums/${encodeURIComponent(albumId)}/similar`),
   };
 };
 

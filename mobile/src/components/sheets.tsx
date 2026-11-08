@@ -1,19 +1,24 @@
-import { IMusicTrack } from '@media-ninja/shared';
+import { IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
 import Constants from 'expo-constants';
+import { usePathname } from 'expo-router';
 import { ReactNode, useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
 import { Art, Avatar, Eq, Soon, ToneBox, Toggle } from '@/components/ui';
-import { clockText, plural } from '@/lib/format';
+import { albumFromServer, artistTracks, useLibrary } from '@/lib/data';
+import { useDownloadButton } from '@/lib/downloads';
+import { useRadio } from '@/lib/radio';
+import { bytesText, clockText, plural } from '@/lib/format';
 import { useLikes } from '@/lib/library';
 import { useNav } from '@/lib/nav';
+import { useEditablePlaylists, usePlaylistEdit } from '@/lib/playlists';
 import { albumItems, trackItem, usePlayer } from '@/lib/player';
 import { useApi, useSession } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
-import { ActionTarget, SOON, useUi } from '@/lib/ui';
+import { ActionTarget, Sheet, SOON, useUi } from '@/lib/ui';
 import { AudioEngine, EngineQuality, IEngineTrack } from '@modules/audio-engine';
 import { colors, fonts } from '@/theme';
 
@@ -22,6 +27,15 @@ import { colors, fonts } from '@/theme';
 /** Backdrop + bottom panel with the grab handle. `height` is a fraction of the screen. */
 const SheetFrame = ({ children, height, onClose }: { children: ReactNode; height?: `${number}%`; onClose: () => void }) => {
   const insets = useSafeAreaInsets();
+  // Sit on top of the keyboard (New playlist's name field); edge-to-edge doesn't resize for it.
+  const [keyboard, setKeyboard] = useState(0);
+  useEffect(() => {
+    const subs = [
+      Keyboard.addListener('keyboardDidShow', (e) => setKeyboard(e.endCoordinates.height)),
+      Keyboard.addListener('keyboardDidHide', () => setKeyboard(0)),
+    ];
+    return () => subs.forEach((sub) => sub.remove());
+  }, []);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={[StyleSheet.absoluteFill, styles.backdrop]}>
@@ -30,7 +44,11 @@ const SheetFrame = ({ children, height, onClose }: { children: ReactNode; height
       <Animated.View
         entering={SlideInDown.duration(280)}
         exiting={SlideOutDown.duration(200)}
-        style={[styles.panel, height ? { height } : null, { paddingBottom: (height ? 0 : 16) + insets.bottom }]}
+        style={[
+          styles.panel,
+          height ? { height } : null,
+          { paddingBottom: (height ? 0 : 16) + (keyboard ? 0 : insets.bottom), marginBottom: keyboard },
+        ]}
       >
         <View style={styles.handleRow}><View style={styles.handle} /></View>
         {children}
@@ -45,6 +63,12 @@ export const Sheets = () => {
   if (!sheet) return null;
   if (sheet.kind === 'queue') return <SheetFrame height="80%" onClose={closeSheet}><QueueSheet /></SheetFrame>;
   if (sheet.kind === 'settings') return <SheetFrame height="86%" onClose={closeSheet}><SettingsSheet /></SheetFrame>;
+  if (sheet.kind === 'addTo') {
+    return <SheetFrame onClose={closeSheet}><AddToPlaylistSheet trackIds={sheet.trackIds} label={sheet.label} /></SheetFrame>;
+  }
+  if (sheet.kind === 'newPlaylist') {
+    return <SheetFrame onClose={closeSheet}><NewPlaylistSheet trackIds={sheet.trackIds} back={sheet.back} /></SheetFrame>;
+  }
   return <SheetFrame onClose={closeSheet}><ActionSheet target={sheet.target} /></SheetFrame>;
 };
 
@@ -55,6 +79,7 @@ interface IAction {
   run: () => void | Promise<void>;
   muted?: boolean;
   soon?: boolean;
+  danger?: boolean;
 }
 
 const ActionSheet = ({ target }: { target: ActionTarget }) => {
@@ -63,6 +88,31 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
   const nav = useNav();
   const { liked, toggle } = useLikes();
   const { flash, closeSheet, openSheet } = useUi();
+  const library = useLibrary();
+  const radio = useRadio();
+  const edit = usePlaylistEdit();
+  const pathname = usePathname();
+  /** Tracks resolved first (an album's), then the sheet with every playlist ticked or not. */
+  const addToAction = (load: () => Promise<string[]>, label: (n: number) => string): IAction => ({
+    label: 'Add to playlist…',
+    run: async () => {
+      if (!edit.guard()) { closeSheet(); return; }
+      try {
+        const trackIds = await load();
+        if (trackIds.length) openSheet({ kind: 'addTo', trackIds, label: label(trackIds.length) });
+        else closeSheet();
+      } catch {
+        closeSheet();
+        flash('Couldn’t reach your server');
+      }
+    },
+  });
+  // Download / View download / Remove download for albums and playlists.
+  const dlKind = target.kind === 'album' ? 'album' : 'playlist';
+  const dlId = target.kind === 'album' ? target.album.id : target.kind === 'playlist' ? target.playlist.id : undefined;
+  const dlTitle = target.kind === 'album' ? target.album.title : target.kind === 'playlist' ? target.playlist.name : '';
+  const download = useDownloadButton(dlKind, dlId, dlTitle, target.kind === 'album' ? target.album.coverUrl : null);
+  const downloadAction: IAction = { label: download.actionLabel, run: () => { closeSheet(); download.onPress(); } };
 
   const queueAction = (label: string, load: () => Promise<IMusicTrack[] | ReturnType<typeof albumItems>>, next: boolean): IAction => ({
     label,
@@ -90,7 +140,16 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
     actions = [
       queueAction('Play next', async () => [t], true),
       queueAction('Add to queue', async () => [t], false),
-      { label: 'Start track radio', soon: true, run: () => flash(SOON.radio) },
+      addToAction(async () => [t.id], () => t.title),
+      ...(target.inPlaylist && !target.fromNowPlaying ? [{
+        label: 'Remove from this playlist',
+        run: async () => {
+          const list = target.inPlaylist as IMusicPlaylist;
+          closeSheet();
+          if (await edit.remove(list, [t.id])) flash(`Removed from ${list.name}`);
+        },
+      }] : []),
+      { label: 'Start track radio', run: () => { closeSheet(); void radio('track', t.id); } },
       { label: isLiked ? 'Remove from Liked' : 'Like', run: () => { toggle(t); closeSheet(); } },
       { label: 'Go to album', run: () => nav.openAlbum(t.albumId) },
       ...(t.artistId ? [{ label: 'Go to artist', run: () => nav.openArtist(t.artistId) }] : []),
@@ -99,19 +158,23 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
   } else if (target.kind === 'album') {
     const a = target.album;
     header = { title: a.title, sub: [a.artistName, a.year].filter(Boolean).join(' · '), art: <Art url={a.coverUrl} size={52} radius={6} title={a.title} seed={a.id} /> };
-    const load = async () => albumItems(await api.album(a.id));
+    const load = async () => {
+      const local = library.ready ? await AudioEngine.libAlbum(a.id) as Parameters<typeof albumItems>[0] | null : null;
+      return albumItems(local ?? albumFromServer(await api.album(a.id)));
+    };
     actions = [
       queueAction('Play next', load, true),
       queueAction('Add to queue', load, false),
-      { label: 'Download', soon: true, run: () => flash(SOON.download) },
+      addToAction(async () => (await load()).map((item) => item.id), (n) => `${a.title} · ${plural(n, 'track')}`),
+      downloadAction,
       ...(a.artistId ? [{ label: 'Go to artist', run: () => nav.openArtist(a.artistId as string) }] : []),
     ];
   } else if (target.kind === 'artist') {
     const ar = target.artist;
-    header = { title: ar.name, sub: ar.genre || 'Artist', art: <Avatar name={ar.name} id={ar.id} size={52} /> };
+    header = { title: ar.name, sub: ar.genre || 'Artist', art: <Avatar name={ar.name} id={ar.id} size={52} url={ar.imageUrl} /> };
     actions = [
-      { label: 'Start artist radio', soon: true, run: () => flash(SOON.radio) },
-      queueAction('Add all to queue', async () => (await api.tracks({ artistId: ar.id, sort: 'album', limit: 200 })).items, false),
+      { label: 'Start artist radio', run: () => { closeSheet(); void radio('artist', ar.id); } },
+      queueAction('Add all to queue', () => artistTracks(api, ar.id, library.ready, library.offline), false),
     ];
   } else {
     const p = target.playlist;
@@ -120,11 +183,26 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
       sub: plural(p.trackCount, 'track'),
       art: <ToneBox hue={p.kind === 'liked' ? 80 : hueFor(p.id)} l={p.kind === 'liked' ? 0.62 : 0.36} c={p.kind === 'liked' ? 0.12 : 0.08} style={{ width: 52, height: 52, borderRadius: 6 }} />,
     };
-    const load = async () => (await api.playlist(p.id)).tracks;
+    const load = async () => {
+      const local = library.ready ? await AudioEngine.libPlaylist(p.id) as { tracks: IMusicTrack[] } | null : null;
+      return (local ?? await api.playlist(p.id)).tracks;
+    };
     actions = [
       queueAction('Play next', load, true),
       queueAction('Add to queue', load, false),
-      { label: 'Download', soon: true, run: () => flash(SOON.download) },
+      ...(p.trackCount ? [downloadAction] : []),
+      ...(p.kind === 'user' ? [{
+        label: 'Delete playlist',
+        danger: true,
+        run: async () => {
+          closeSheet();
+          // Its tracks before it's gone, so Undo can put it back.
+          const ids = p.trackIds ?? (await edit.remove(p, []))?.trackIds ?? [];
+          if (!(await edit.destroy(p))) return;
+          if (pathname === `/playlist/${p.id}`) nav.back();
+          flash(`Deleted ${p.name}`, { label: 'Undo', run: () => { void edit.create(p.name, ids); } });
+        },
+      }] : []),
     ];
   }
 
@@ -144,12 +222,157 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
             onPress={() => { void action.run(); }}
             style={({ pressed }) => [styles.actRow, pressed && { backgroundColor: colors.surface2 }]}
           >
-            <Text style={[styles.actLabel, action.soon && { color: colors.text3 }]}>{action.label}</Text>
+            <Text style={[styles.actLabel, action.soon && { color: colors.text3 }, action.danger && { color: colors.danger }]}>{action.label}</Text>
             {action.soon ? <Soon /> : null}
           </Pressable>
         ))}
         <Pressable onPress={closeSheet} style={({ pressed }) => [styles.actRow, pressed && { backgroundColor: colors.surface2 }]}>
           <Text style={[styles.actLabel, { color: colors.text3 }]}>Cancel</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+};
+
+// ---------- playlists ----------
+
+const AddToPlaylistSheet = ({ trackIds, label }: { trackIds: string[]; label: string }) => {
+  const { closeSheet, openSheet, flash } = useUi();
+  const edit = usePlaylistEdit();
+  const { data, isLoading, error } = useEditablePlaylists();
+  const [busy, setBusy] = useState<string | null>(null);
+  const lists = (data ?? []).filter((p) => p.kind === 'user');
+
+  // Tap a ticked playlist to take the tracks out again; an unticked one to add them.
+  const pick = async (list: IMusicPlaylist) => {
+    if (busy) return;
+    const have = new Set(list.trackIds ?? []);
+    const all = trackIds.every((id) => have.has(id));
+    setBusy(list.id);
+    try {
+      if (all) {
+        if (await edit.remove(list, trackIds)) flash(`Removed from ${list.name}`);
+      } else {
+        const done = await edit.add(list, trackIds);
+        if (done) flash(trackIds.length === 1 ? `Added to ${list.name}` : `Added ${plural(done.added, 'track')} to ${list.name}`);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <View style={{ maxHeight: 620 }}>
+      <View style={styles.addHeader}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={styles.sheetTitle}>Add to playlist</Text>
+          <Text style={styles.actSub} numberOfLines={1}>{label}</Text>
+        </View>
+        <Pressable onPress={closeSheet} hitSlop={8}><Text style={styles.done}>Done</Text></Pressable>
+      </View>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+        <Pressable
+          onPress={() => openSheet({ kind: 'newPlaylist', trackIds, back: { kind: 'addTo', trackIds, label } })}
+          style={({ pressed }) => [styles.plRow, pressed && { backgroundColor: colors.surface2 }]}
+        >
+          <View style={styles.newArt}><Icon name="plus" size={22} color={colors.accent} /></View>
+          <Text style={styles.plName}>New playlist</Text>
+        </Pressable>
+        {isLoading ? <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} /> : null}
+        {error ? <Text style={styles.emptyNote}>Couldn’t load your playlists.</Text> : null}
+        {lists.map((list) => {
+          const have = new Set(list.trackIds ?? []);
+          const checked = trackIds.every((id) => have.has(id));
+          return (
+            <Pressable
+              key={list.id}
+              onPress={() => void pick(list)}
+              style={({ pressed }) => [styles.plRow, pressed && { backgroundColor: colors.surface2 }]}
+            >
+              <ToneBox hue={hueFor(list.id)} style={styles.plArt} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text style={styles.plName} numberOfLines={1}>{list.name}</Text>
+                <Text style={styles.actSub}>{plural(list.trackCount, 'track')}</Text>
+              </View>
+              {busy === list.id ? (
+                <ActivityIndicator size="small" color={colors.accent} style={{ width: 24 }} />
+              ) : (
+                <View style={[styles.tick, checked && { borderColor: colors.accent, backgroundColor: colors.accent }]}>
+                  {checked ? <Icon name="check" size={14} color={colors.onAccent} /> : null}
+                </View>
+              )}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+};
+
+const NewPlaylistSheet = ({ trackIds, back }: { trackIds?: string[]; back?: Sheet }) => {
+  const { closeSheet, openSheet, flash } = useUi();
+  const nav = useNav();
+  const edit = usePlaylistEdit();
+  const [name, setName] = useState('');
+  const [missing, setMissing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const trimmed = name.trim();
+  const count = trackIds?.length ?? 0;
+
+  const create = async () => {
+    // Never a silently dead button: say what's missing.
+    if (!trimmed) { setMissing(true); return; }
+    if (saving) return;
+    setSaving(true);
+    const list = await edit.create(trimmed, trackIds);
+    setSaving(false);
+    if (!list) return;
+    Keyboard.dismiss();
+    if (count) {
+      closeSheet();
+      flash(`Created ${list.name} · added ${plural(list.trackCount, 'track')}`);
+    } else {
+      nav.openPlaylist(list.id);
+      flash(`Created ${list.name}`);
+    }
+  };
+
+  return (
+    <View>
+      <View style={styles.newHeader}>
+        <Text style={[styles.sheetTitle, { flex: 1 }]}>New playlist</Text>
+        <Pressable onPress={() => (back ? openSheet(back) : closeSheet())} hitSlop={8}>
+          <Text style={styles.cancel}>Cancel</Text>
+        </Pressable>
+      </View>
+      <View style={{ gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 }}>
+        <TextInput
+          value={name}
+          onChangeText={(text) => { setName(text); if (text.trim()) setMissing(false); }}
+          onSubmitEditing={() => void create()}
+          autoFocus
+          placeholder="Playlist name"
+          placeholderTextColor={colors.text3}
+          returnKeyType="done"
+          submitBehavior="submit"
+          maxLength={80}
+          style={[styles.nameInput, missing && { borderColor: colors.danger }]}
+        />
+        {missing ? (
+          <Text style={[styles.settingSub, { color: colors.danger }]}>Give your playlist a name.</Text>
+        ) : count ? (
+          <Text style={styles.settingSub}>{count === 1 ? 'The track will be added to it' : `${count} tracks will be added to it`}</Text>
+        ) : null}
+        <Pressable
+          onPress={() => void create()}
+          style={[styles.createButton, trimmed ? { backgroundColor: colors.accent } : null]}
+          accessibilityRole="button"
+        >
+          {saving ? (
+            <ActivityIndicator color={colors.onAccent} />
+          ) : (
+            <Text style={[styles.createText, trimmed ? { color: colors.onAccent } : null]}>Create</Text>
+          )}
         </Pressable>
       </View>
     </View>
@@ -169,6 +392,17 @@ const QueueSheet = () => {
     const subs = [AudioEngine.addListener('onQueue', load), AudioEngine.addListener('onTrack', load)];
     return () => subs.forEach((sub) => sub.remove());
   }, [load]);
+
+  // "Keep playing similar music" lives in the engine (it works in the car too).
+  const [autoplay, setAutoplayState] = useState(true);
+  useEffect(() => {
+    AudioEngine.getAudioSettings().then((s) => setAutoplayState(s.autoplay)).catch(() => {});
+  }, []);
+  const toggleAutoplay = () => {
+    const on = !autoplay;
+    setAutoplayState(on);
+    void AudioEngine.setAutoplay(on).catch(() => {});
+  };
 
   const current = queue[player.index] ?? player.track;
   const upNext = queue.slice(player.index + 1);
@@ -227,13 +461,10 @@ const QueueSheet = () => {
         {!upNext.length ? <Text style={styles.emptyNote}>Nothing else queued.</Text> : null}
         <View style={styles.autoplay}>
           <View style={{ flex: 1, gap: 3 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={styles.settingLabel}>Keep playing similar music</Text>
-              <Soon />
-            </View>
+            <Text style={styles.settingLabel}>Keep playing similar music</Text>
             <Text style={styles.settingSub}>Sonic radio picks up when the queue runs out.</Text>
           </View>
-          <Toggle on={false} disabled onPress={() => flash(SOON.similar)} />
+          <Toggle on={autoplay} onPress={toggleAutoplay} />
         </View>
       </ScrollView>
     </View>
@@ -245,11 +476,48 @@ const QueueSheet = () => {
 const QUALITIES: { key: EngineQuality; label: string; sub: string }[] = [
   { key: 'original', label: 'Original', sub: 'The file as it is · direct' },
   { key: '320', label: 'High', sub: 'MP3 320 kbps · converted' },
-  { key: '128', label: 'Data saver', sub: 'MP3 128 kbps · converted' },
+  { key: 'aac128', label: 'Data saver', sub: 'AAC 128 kbps · converted' },
 ];
 
-const PRESETS = ['Flat', 'Bass boost', 'Vocal', 'Treble', 'Late night'];
+/** The design's presets (dB per band: 60, 150, 400, 1K, 2.4K, 15K). */
+const PRESETS: Record<string, number[]> = {
+  Flat: [0, 0, 0, 0, 0, 0],
+  'Bass boost': [7, 5, 1, 0, 0, 0],
+  Vocal: [-2, 0, 3, 5, 2, 0],
+  Treble: [0, 0, 0, 1, 4, 7],
+  'Late night': [3, 2, 0, -1, -3, -4],
+};
 const BANDS = ['60', '150', '400', '1K', '2.4K', '15K'];
+const EQ_MAX = 12;
+const BAND_HEIGHT = 112;
+
+/** One EQ band: tap or drag up/down to set −12…+12 dB (gold fill from the 0 line). */
+const EqBand = ({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) => {
+  const at = (y: number) => Math.max(-EQ_MAX, Math.min(EQ_MAX, Math.round((0.5 - y / BAND_HEIGHT) * EQ_MAX * 2)));
+  const knob = 50 - (value / EQ_MAX) * 50;
+  return (
+    <View style={styles.band}>
+      <Text style={styles.monoTiny}>{value > 0 ? `+${value}` : value}</Text>
+      <View
+        style={styles.bandTrack}
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderGrant={(e) => onChange(at(e.nativeEvent.locationY))}
+        onResponderMove={(e) => onChange(at(e.nativeEvent.locationY))}
+        accessibilityLabel={`${label} hertz, ${value} decibels`}
+      >
+        <View pointerEvents="none" style={styles.bandRail} />
+        <View pointerEvents="none" style={styles.bandMid} />
+        <View
+          pointerEvents="none"
+          style={[styles.bandFill, { top: `${value >= 0 ? knob : 50}%`, height: `${(Math.abs(value) / EQ_MAX) * 50}%` }]}
+        />
+        <View pointerEvents="none" style={[styles.bandKnob, { top: `${knob}%` }]} />
+      </View>
+      <Text style={[styles.monoTiny, { color: colors.text3 }]}>{label}</Text>
+    </View>
+  );
+};
 
 const SettingRow = ({ label, sub, right, soon }: { label: string; sub?: string; right: ReactNode; soon?: boolean }) => (
   <View style={styles.settingRow}>
@@ -267,9 +535,35 @@ const SettingRow = ({ label, sub, right, soon }: { label: string; sub?: string; 
 export const SettingsSheet = () => {
   const { closeSheet, flash } = useUi();
   const { state, signOut } = useSession();
+  const { forced, setForced, wifiOnly, setWifiOnly, storage } = useLibrary();
   const [quality, setQuality] = useState<EngineQuality>('original');
+  const [leveling, setLevelingState] = useState(true);
+  const [eqOn, setEqOn] = useState(false);
+  const [gains, setGains] = useState<number[]>(PRESETS.Flat);
+  const [preset, setPreset] = useState('Flat');
 
-  useEffect(() => { AudioEngine.getQuality().then(setQuality).catch(() => {}); }, []);
+  useEffect(() => {
+    AudioEngine.getQuality().then(setQuality).catch(() => {});
+    AudioEngine.getAudioSettings().then((a) => {
+      setLevelingState(a.leveling);
+      setEqOn(a.eqOn);
+      setGains(a.eqGains.length === 6 ? a.eqGains.map((g) => Math.round(g)) : PRESETS.Flat);
+      setPreset(a.eqPreset);
+    }).catch(() => {});
+  }, []);
+
+  const saveEq = (on: boolean, next: number[], name: string) => {
+    setEqOn(on);
+    setGains(next);
+    setPreset(name);
+    void AudioEngine.setEq(on, next, name).catch(() => {});
+  };
+
+  const setBand = (i: number, value: number) => {
+    if (gains[i] === value && eqOn) return;
+    const next = gains.map((g, j) => (j === i ? value : g));
+    saveEq(true, next, 'Custom');
+  };
 
   const pickQuality = (next: EngineQuality) => {
     setQuality(next);
@@ -300,35 +594,43 @@ export const SettingsSheet = () => {
           </View>
         </Pressable>
         <SettingRow label="Gapless playback" sub="Always on: albums flow without breaks" right={<Toggle on disabled />} />
-        <SettingRow label="Loudness leveling" sub="Even out volume between tracks" soon right={<Toggle on={false} disabled onPress={() => flash(SOON.leveling)} />} />
+        <SettingRow
+          label="Loudness leveling"
+          sub="Even out volume between tracks"
+          right={(
+            <Toggle
+              on={leveling}
+              onPress={() => {
+                setLevelingState(!leveling);
+                void AudioEngine.setLeveling(!leveling).catch(() => {});
+              }}
+            />
+          )}
+        />
 
         <View style={styles.eqHeader}>
           <Text style={[styles.settingsGroup, { paddingTop: 0, paddingBottom: 0 }]}>EQUALIZER</Text>
-          <Soon />
-          <View style={{ marginLeft: 'auto' }}><Toggle on={false} disabled onPress={() => flash(SOON.eq)} /></View>
+          <View style={{ marginLeft: 'auto' }}><Toggle on={eqOn} onPress={() => saveEq(!eqOn, gains, preset)} /></View>
         </View>
-        <Pressable onPress={() => flash(SOON.eq)} style={styles.eqBlock}>
+        <View style={[styles.eqBlock, { opacity: eqOn ? 1 : 0.35 }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-            {PRESETS.map((preset, i) => (
-              <View key={preset} style={[styles.preset, i === 0 && { backgroundColor: colors.accent, borderColor: colors.accent }]}>
-                <Text style={[styles.presetText, i === 0 && { color: colors.onAccent }]}>{preset}</Text>
-              </View>
-            ))}
+            {[...Object.keys(PRESETS), ...(preset === 'Custom' ? ['Custom'] : [])].map((name) => {
+              const active = preset === name;
+              return (
+                <Pressable
+                  key={name}
+                  onPress={() => { if (name !== 'Custom') saveEq(true, PRESETS[name], name); }}
+                  style={[styles.preset, active && { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                >
+                  <Text style={[styles.presetText, active && { color: colors.onAccent }]}>{name}</Text>
+                </Pressable>
+              );
+            })}
           </ScrollView>
           <View style={styles.bands}>
-            {BANDS.map((band) => (
-              <View key={band} style={styles.band}>
-                <Text style={styles.monoTiny}>0</Text>
-                <View style={styles.bandTrack}>
-                  <View style={styles.bandRail} />
-                  <View style={styles.bandMid} />
-                  <View style={styles.bandKnob} />
-                </View>
-                <Text style={[styles.monoTiny, { color: colors.text3 }]}>{band}</Text>
-              </View>
-            ))}
+            {BANDS.map((band, i) => <EqBand key={band} label={band} value={gains[i] ?? 0} onChange={(v) => setBand(i, v)} />)}
           </View>
-        </Pressable>
+        </View>
 
         <Text style={styles.settingsGroup}>STREAMING QUALITY</Text>
         {QUALITIES.map((option) => {
@@ -347,14 +649,22 @@ export const SettingsSheet = () => {
         })}
 
         <Text style={styles.settingsGroup}>DOWNLOADS</Text>
-        <SettingRow label="Offline mode" sub="Only play downloaded music, even when connected" soon right={<Toggle on={false} disabled onPress={() => flash(SOON.offline)} />} />
-        <SettingRow label="Download over Wi-Fi only" sub="Saves original files" soon right={<Toggle on disabled onPress={() => flash(SOON.download)} />} />
+        <SettingRow
+          label="Offline mode"
+          sub="Only play downloaded music, even when connected"
+          right={<Toggle on={forced} onPress={() => { setForced(!forced); flash(forced ? 'Back online' : 'Offline mode is on'); }} />}
+        />
+        <SettingRow label="Download over Wi-Fi only" sub="Saves original files" right={<Toggle on={wifiOnly} onPress={() => setWifiOnly(!wifiOnly)} />} />
         <View style={{ gap: 8, paddingVertical: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
             <Text style={styles.settingLabel}>On this device</Text>
-            <Text style={[styles.monoSmall, { marginLeft: 'auto', color: colors.text2 }]}>0 MB</Text>
+            <Text style={[styles.monoSmall, { marginLeft: 'auto', color: colors.text2 }]}>
+              {bytesText(storage?.usedBytes ?? 0)}{storage ? ` of ${bytesText(storage.usedBytes + storage.freeBytes)}` : ''}
+            </Text>
           </View>
-          <View style={styles.storageTrack}><View style={[styles.storageFill, { width: '1%' }]} /></View>
+          <View style={styles.storageTrack}>
+            <View style={[styles.storageFill, { width: `${storage && storage.freeBytes ? Math.max(1, (storage.usedBytes / (storage.usedBytes + storage.freeBytes)) * 100) : 1}%` }]} />
+          </View>
         </View>
 
         <Text style={styles.settingsGroup}>ACCOUNT</Text>
@@ -404,6 +714,47 @@ const styles = StyleSheet.create({
   actSub: { fontFamily: fonts.ui, fontSize: 13, color: colors.text3 },
   actRow: { height: 52, paddingHorizontal: 12, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 10 },
   actLabel: { fontFamily: fonts.ui, fontSize: 16, color: colors.text1 },
+  addHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingTop: 4,
+    paddingBottom: 12,
+    paddingLeft: 20,
+    paddingRight: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
+  newHeader: { flexDirection: 'row', alignItems: 'center', paddingTop: 4, paddingBottom: 4, paddingLeft: 20, paddingRight: 12 },
+  done: { fontFamily: fonts.uiSemi, fontSize: 15, color: colors.accent, paddingVertical: 10, paddingHorizontal: 8 },
+  cancel: { fontFamily: fonts.ui, fontSize: 15, color: colors.text2, paddingVertical: 10, paddingHorizontal: 8 },
+  plRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingHorizontal: 12, borderRadius: 8 },
+  plArt: { width: 48, height: 48, borderRadius: 6, borderWidth: 1, borderColor: colors.outline },
+  plName: { fontFamily: fonts.uiMedium, fontSize: 16, color: colors.text1 },
+  newArt: {
+    width: 48,
+    height: 48,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tick: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+  nameInput: {
+    height: 52,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderColor: colors.line,
+    color: colors.text1,
+    fontFamily: fonts.ui,
+    fontSize: 17,
+  },
+  createButton: { height: 48, borderRadius: 8, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
+  createText: { fontFamily: fonts.uiSemi, fontSize: 15, color: colors.muted },
   sheetTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.text1 },
   queueHeader: {
     flexDirection: 'row',
@@ -455,15 +806,16 @@ const styles = StyleSheet.create({
   sliderTrack: { height: 4, borderRadius: 2, backgroundColor: colors.line, marginVertical: 10 },
   sliderKnob: { position: 'absolute', top: -7, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.text1 },
   eqHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 22, paddingBottom: 10 },
-  eqBlock: { gap: 16, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: colors.surface2, opacity: 0.4 },
+  eqBlock: { gap: 16, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: colors.surface2 },
   preset: { height: 32, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: colors.line, justifyContent: 'center' },
   presetText: { fontFamily: fonts.uiMedium, fontSize: 13, color: colors.text1 },
   bands: { flexDirection: 'row', justifyContent: 'space-between' },
   band: { flex: 1, alignItems: 'center', gap: 8 },
-  bandTrack: { width: 36, height: 112, alignItems: 'center' },
+  bandTrack: { width: 36, height: BAND_HEIGHT, alignItems: 'center' },
   bandRail: { position: 'absolute', top: 0, bottom: 0, width: 4, borderRadius: 2, backgroundColor: colors.surface3 },
   bandMid: { position: 'absolute', left: 6, right: 6, top: '50%', height: 1, backgroundColor: colors.line2 },
-  bandKnob: { position: 'absolute', top: '50%', marginTop: -8, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.text1 },
+  bandKnob: { position: 'absolute', marginTop: -8, width: 16, height: 16, borderRadius: 8, backgroundColor: colors.text1 },
+  bandFill: { position: 'absolute', width: 4, borderRadius: 2, backgroundColor: colors.accent },
   radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent },
   storageTrack: { height: 6, borderRadius: 3, backgroundColor: colors.surface3, overflow: 'hidden' },

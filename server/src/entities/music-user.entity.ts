@@ -64,3 +64,45 @@ export class PlaylistTrack {
     if (!this.id) this.id = randomUUID();
   }
 }
+
+/** Lyrics per track: from the file's tags or LRCLIB. source '' = looked, found nothing (re-checked later). */
+@Entity('track_lyrics')
+export class TrackLyrics {
+  @PrimaryColumn('text') trackId: string;
+  /** LRC text ("[mm:ss.xx] line") when time-synced. */
+  @Column('text', { nullable: true }) synced: string | null;
+  @Column('text', { nullable: true }) plain: string | null;
+  @Column('boolean', { default: false }) instrumental: boolean;
+  /** 'tags' | 'lrclib' | '' (nothing found) */
+  @Column('text', { default: '' }) source: string;
+  @Column('datetime', { default: () => "datetime('now')" }) fetchedAt: Date;
+}
+
+/** Similar artists in this library (from Deezer's related artists), best first. */
+@Entity('artist_similar')
+@Index(['artistId', 'rank'])
+export class ArtistSimilar {
+  @PrimaryColumn('text') id: string;
+  @Column('text') artistId: string;
+  @Column('text') similarArtistId: string;
+  @Column('integer') rank: number;
+
+  @BeforeInsert()
+  assignId() {
+    if (!this.id) this.id = randomUUID();
+  }
+}
+
+/** When an artist's similar artists were last looked up (and the external id found). */
+@Entity('artist_external')
+export class ArtistExternal {
+  @PrimaryColumn('text') artistId: string;
+  @Column('text', { nullable: true }) deezerId: string | null;
+  @Column('datetime', { default: () => "datetime('now')" }) similarFetchedAt: Date;
+  /** Artist photo from Deezer, under the images dir (`music-artists/<artistId>/photo.jpg`); null = none. */
+  @Column('text', { nullable: true }) photoPath: string | null;
+  /** When the photo was looked up (null = not yet, so it's fetched once). */
+  @Column('datetime', { nullable: true }) photoFetchedAt: Date | null;
+  /** Matching rules version the lookup used; older rows are looked up again. */
+  @Column('integer', { nullable: true }) matchVersion: number | null;
+}

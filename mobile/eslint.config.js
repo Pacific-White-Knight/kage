@@ -7,4 +7,9 @@ module.exports = defineConfig([
   {
     ignores: ['dist/*'],
   },
+  {
+    // Build scripts and config plugins run in Node (CommonJS).
+    files: ['scripts/**/*.js', 'plugins/**/*.js'],
+    languageOptions: { globals: { __dirname: 'readonly', __filename: 'readonly' } },
+  },
 ]);

@@ -2,9 +2,9 @@ import { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { OfflineBanner } from '@/components/chrome';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/ui';
+import { IDownloadButton } from '@/lib/downloads';
 import { useNav } from '@/lib/nav';
 import { colors, CHROME_BOTTOM, fonts } from '@/theme';
 
@@ -22,8 +22,10 @@ interface IDetailPageProps {
   onPlay: () => void;
   onShuffle: () => void;
   onRadio: () => void;
+  /** Radios need the server: dimmed offline. */
+  radioDisabled?: boolean;
   /** Albums and playlists only. */
-  onDownload?: () => void;
+  download?: IDownloadButton;
   onMore: () => void;
   rowsTitle?: string;
   children: ReactNode;
@@ -38,7 +40,6 @@ export const DetailPage = (props: IDetailPageProps) => {
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
       <ScrollView contentContainerStyle={{ paddingTop: 8, paddingBottom: CHROME_BOTTOM + 24 }}>
-        <OfflineBanner />
         <View style={styles.topBar}>
           <IconButton onPress={nav.back} label="Back"><Icon name="back" size={22} /></IconButton>
           <IconButton onPress={props.onMore} label="More"><Icon name="more" size={20} color={colors.text2} /></IconButton>
@@ -63,16 +64,32 @@ export const DetailPage = (props: IDetailPageProps) => {
               <Icon name={props.playState === 'pause' ? 'pause' : 'play'} size={18} color={colors.onAccent} />
               <Text style={styles.playText}>{props.playState === 'pause' ? 'Pause' : props.playState === 'resume' ? 'Resume' : 'Play'}</Text>
             </Pressable>
-            <Pressable onPress={props.onShuffle} style={({ pressed }) => [styles.shuffleBtn, pressed && { backgroundColor: colors.surface3 }]}>
+            <Pressable
+              onPress={props.onShuffle}
+              style={({ pressed }) => [styles.squareBtn, pressed && { backgroundColor: colors.surface3 }]}
+              accessibilityLabel="Shuffle"
+            >
               <Icon name="shuffle" size={18} />
-              <Text style={styles.shuffleText}>Shuffle</Text>
             </Pressable>
-            <Pressable onPress={props.onRadio} style={[styles.squareBtn, { opacity: 0.35 }]} accessibilityLabel="Radio">
+            <Pressable
+              onPress={props.onRadio}
+              style={({ pressed }) => [styles.squareBtn, props.radioDisabled && { opacity: 0.35 }, pressed && { backgroundColor: colors.surface3 }]}
+              accessibilityLabel="Radio"
+            >
               <Icon name="radio" size={20} />
             </Pressable>
-            {props.onDownload ? (
-              <Pressable onPress={props.onDownload} style={({ pressed }) => [styles.squareBtn, pressed && { backgroundColor: colors.surface3 }]} accessibilityLabel="Download">
-                <Icon name="download" size={20} strokeWidth={1.9} />
+            {props.download ? (
+              <Pressable
+                onPress={props.download.onPress}
+                style={({ pressed }) => [styles.squareBtn, pressed && { backgroundColor: colors.surface3 }]}
+                accessibilityLabel={props.download.actionLabel}
+              >
+                {props.download.status === 'none' ? <Icon name="download" size={20} strokeWidth={1.9} /> : null}
+                {props.download.status === 'busy' ? (
+                  <Text style={[styles.dlPct, { color: props.download.active ? colors.accent : colors.text3 }]}>{props.download.label}</Text>
+                ) : null}
+                {props.download.status === 'failed' ? <Icon name="failed" size={22} /> : null}
+                {props.download.status === 'done' ? <Icon name="downloaded" size={22} /> : null}
               </Pressable>
             ) : null}
           </View>
@@ -130,17 +147,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   playText: { fontFamily: fonts.uiSemi, fontSize: 15, color: colors.onAccent },
-  shuffleBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 8,
-    backgroundColor: colors.surface2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  shuffleText: { fontFamily: fonts.uiMedium, fontSize: 15, color: colors.text1 },
+  dlPct: { fontFamily: fonts.mono, fontSize: 11 },
   squareBtn: { width: 48, height: 48, borderRadius: 8, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
   rowsTitle: { fontFamily: fonts.displayMedium, fontSize: 19, color: colors.text1, paddingHorizontal: 12, paddingBottom: 6 },
   footer: { fontFamily: fonts.mono, fontSize: 11, color: colors.text3, paddingTop: 14, paddingHorizontal: 12 },

@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
  * Builds a standalone release APK (JS bundled in, no dev server needed) and copies it to
- * mobile/dist/. Usage: npm run build:apk [-- --clean]
+ * mobile/dist/. Usage: npm run build:apk [-- --clean] [-- --aab]
+ *   --clean  regenerate android/ (after app.json, plugin or native dependency changes)
+ *   --aab    also build the Play Store bundle (dist/kageamp-<version>.aab)
+ * For a versioned release use `npm run release` (scripts/release.js).
  *
  * Windows notes:
  * - CMake 3.22's bundled ninja can't handle paths over 260 chars, which react-native-worklets
  *   hits. We pin a newer SDK CMake (ninja 1.12+, long-path aware) via cmake.dir.
  *   Install it once with: sdkmanager "cmake;3.31.6"
- * - The release build is signed with the debug keystore from the Expo template, which is fine
- *   for sideloading. A real upload key comes with the Play internal-testing track (phase 6).
+ * - Signing: plugins/with-release-signing.js signs with the KageAmp key from
+ *   ~/.kageamp/signing.properties (or KAGEAMP_SIGNING); without it, the debug key. The
+ *   certificate is printed at the end so a debug-signed build can't slip out unnoticed.
  */
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -19,6 +23,7 @@ const CMAKE_VERSION = '3.31.6';
 const root = path.resolve(__dirname, '..');
 const androidDir = path.join(root, 'android');
 const clean = process.argv.includes('--clean');
+const aab = process.argv.includes('--aab');
 
 const sdkDir = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
   || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk') : path.join(os.homedir(), 'Android', 'Sdk'));
@@ -50,7 +55,7 @@ fs.writeFileSync(
 );
 
 const gradlew = path.join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
-run(gradlew, ['assembleRelease', '--console=plain'], androidDir);
+run(gradlew, [...(aab ? ['assembleRelease', 'bundleRelease'] : ['assembleRelease']), '--console=plain'], androidDir);
 
 const version = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.version;
 const apk = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
@@ -59,3 +64,23 @@ fs.mkdirSync(outDir, { recursive: true });
 const dest = path.join(outDir, `kageamp-${version}.apk`);
 fs.copyFileSync(apk, dest);
 console.log(`\nAPK: ${dest} (${(fs.statSync(dest).size / 1024 / 1024).toFixed(1)} MB)`);
+if (aab) {
+  const bundle = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
+  const aabDest = path.join(outDir, `kageamp-${version}.aab`);
+  fs.copyFileSync(bundle, aabDest);
+  console.log(`AAB: ${aabDest} (${(fs.statSync(aabDest).size / 1024 / 1024).toFixed(1)} MB)`);
+}
+
+// Which key signed it (apksigner from the newest build-tools).
+const toolsDir = path.join(sdkDir, 'build-tools');
+const newest = fs.existsSync(toolsDir)
+  ? fs.readdirSync(toolsDir).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop()
+  : null;
+const apksigner = newest && path.join(toolsDir, newest, process.platform === 'win32' ? 'apksigner.bat' : 'apksigner');
+if (apksigner && fs.existsSync(apksigner)) {
+  const out = execFileSync(apksigner, ['verify', '--print-certs', dest], { encoding: 'utf8', shell: process.platform === 'win32' });
+  const dn = /certificate DN: (.*)/.exec(out)?.[1] ?? '?';
+  const sha = /certificate SHA-256 digest: (.*)/.exec(out)?.[1] ?? '?';
+  console.log(`Signed by: ${dn}\nSHA-256:   ${sha}`);
+  if (/Android Debug/i.test(dn)) console.warn('WARNING: signed with the DEBUG key (no ~/.kageamp/signing.properties). Fine for testing, not for release.');
+}

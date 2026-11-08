@@ -6,9 +6,9 @@ import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { dataDirEnsure } from './config/data-dir';
 import {
-  Album, Artist, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
+  Album, Artist, ArtistExternal, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series,
-  Session, Track, TrackLike, TranscodeSession, User,
+  Session, Track, TrackLike, TrackLyrics, TranscodeSession, User,
 } from './entities';
 import { DownloadModule } from './download/download.module';
 import { LibraryModule } from './library/library.module';
@@ -30,7 +30,7 @@ import { TaskModule } from './tasks/task.module';
             User, Session, LibraryRoot, Movie, Series, Season, Episode,
             Artist, Album, Track, MediaFile, PlaybackState, TranscodeSession,
             MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings,
-            TrackLike, MusicPlay, Playlist, PlaylistTrack,
+            TrackLike, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
           ],
           synchronize: true,

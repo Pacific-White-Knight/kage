@@ -2,6 +2,9 @@ package expo.modules.audioengine
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -19,6 +22,10 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
+private fun Map<String, Any?>.str(key: String): String? = (this[key] as? String)?.takeIf { it.isNotEmpty() }
+private fun Map<String, Any?>.int(key: String, fallback: Int): Int = (this[key] as? Number)?.toInt() ?: fallback
+private fun Map<String, Any?>.bool(key: String): Boolean = this[key] as? Boolean ?: false
+
 /** One queue entry as sent from JS. */
 class QueueItem : Record {
   @Field val id: String = ""
@@ -30,6 +37,8 @@ class QueueItem : Record {
   /** Server-relative cover URL; the engine serves it to the system through ArtworkProvider. */
   @Field val coverPath: String? = null
   @Field val durationMs: Double? = null
+  @Field val loudness: Double? = null
+  @Field val peak: Double? = null
 
   internal fun toTrack(pos: Double) = EngineTrack(
     id = id,
@@ -41,6 +50,8 @@ class QueueItem : Record {
     coverPath = coverPath,
     durationMs = durationMs?.toLong(),
     pos = pos,
+    loudness = loudness,
+    peak = peak,
   )
 }
 
@@ -94,10 +105,36 @@ class AudioEngineModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AudioEngine")
 
-    Events(EVENT_STATE, EVENT_TRACK, EVENT_PROGRESS, EVENT_ERROR, EVENT_QUEUE, EVENT_LIKE)
+    Events(EVENT_STATE, EVENT_TRACK, EVENT_PROGRESS, EVENT_ERROR, EVENT_QUEUE, EVENT_LIKE, EVENT_LIBRARY, EVENT_DOWNLOADS, EVENT_NETWORK, EVENT_SPECTRUM, EVENT_AUTOPLAY)
+
+    OnCreate {
+      val ctx = appContext.reactContext ?: return@OnCreate
+      LibrarySync.onChanged = { sendEvent(EVENT_LIBRARY, mapOf("changed" to true)) }
+      DownloadEngine.get(ctx).onUpdate = { sendEvent(EVENT_DOWNLOADS, mapOf("changed" to true)) }
+      // Network changes (airplane mode, Wi-Fi lost / back) so the UI reacts at once.
+      val cm = ctx.getSystemService(ConnectivityManager::class.java)
+      val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = sendNetwork(cm)
+        override fun onLost(network: Network) = sendNetwork(cm)
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = sendNetwork(cm)
+      }
+      try {
+        cm?.registerDefaultNetworkCallback(callback)
+        networkCallback = callback
+      } catch (_: Exception) {
+        /* no callback: the periodic health check still works */
+      }
+    }
 
     OnDestroy {
       PlaybackService.likeListener = null
+      PlaybackService.autoplayListener = null
+      LibrarySync.onChanged = null
+      SpectrumTap.enabled = false
+      SpectrumTap.listener = null
+      networkCallback?.let { cb -> try { appContext.reactContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
+      networkCallback = null
+      appContext.reactContext?.let { DownloadEngine.get(it).onUpdate = null }
       handler.removeCallbacksAndMessages(null)
       controller?.removeListener(listener)
       controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -129,6 +166,134 @@ class AudioEngineModule : Module() {
         promise.resolve(null)
       }
     }.runOnQueue(Queues.MAIN)
+
+    // ---------- the phone's library copy (LibraryDb), read off the main thread ----------
+
+    /** Pull the catalogue from the server if it changed. {changed, version, error} */
+    AsyncFunction("libSync") {
+      val r = LibrarySync.sync(context)
+      mapOf("changed" to r.changed, "version" to r.version, "error" to r.error)
+    }
+
+    AsyncFunction("libStatus") { LibraryDb.get(context).counts() }
+
+    AsyncFunction("libAlbums") { o: Map<String, Any?> ->
+      LibraryDb.get(context).albums(o.int("offset", 0), o.int("limit", 60), o.str("sort") ?: "title", o.str("q"), o.bool("downloadedOnly"), o.str("artistId"))
+    }
+
+    AsyncFunction("libArtists") { o: Map<String, Any?> ->
+      LibraryDb.get(context).artists(o.int("offset", 0), o.int("limit", 60), o.str("q"), o.bool("downloadedOnly"))
+    }
+
+    AsyncFunction("libTracks") { o: Map<String, Any?> ->
+      LibraryDb.get(context).tracks(o.int("offset", 0), o.int("limit", 100), o.str("q"), o.bool("downloadedOnly"), o.str("artistId"), o.str("sort"))
+    }
+
+    AsyncFunction("libAlbum") { id: String -> LibraryDb.get(context).album(id) }
+
+    AsyncFunction("libArtist") { id: String -> LibraryDb.get(context).artist(id) }
+
+    AsyncFunction("libPlaylists") { LibraryDb.get(context).playlists() }
+
+    AsyncFunction("libPlaylist") { id: String -> LibraryDb.get(context).playlist(id) }
+
+    // Playlist edits go to the server first (JS); these mirror its answer into the copy.
+    AsyncFunction("libPlaylistPut") { id: String, name: String, description: String?, trackIds: List<String> ->
+      LibraryDb.get(context).putPlaylist(id, name, description, trackIds)
+      // A downloaded playlist fetches tracks it just gained.
+      DownloadEngine.get(context).catalogueChanged()
+    }
+
+    AsyncFunction("libPlaylistDelete") { id: String ->
+      LibraryDb.get(context).deletePlaylist(id)
+      DownloadEngine.get(context).remove("playlist:$id")
+    }
+
+    AsyncFunction("libSearch") { q: String, downloadedOnly: Boolean -> LibraryDb.get(context).search(q, downloadedOnly) }
+
+    AsyncFunction("libGenres") { LibraryDb.get(context).genres() }
+
+    AsyncFunction("libLikes") { LibraryDb.get(context).likedIds() }
+
+    // ---------- downloads ----------
+
+    AsyncFunction("dlEnqueue") { kind: String, refId: String, title: String, coverUrl: String? ->
+      DownloadEngine.get(context).enqueue(kind, refId, title, coverUrl)
+    }
+
+    AsyncFunction("dlPause") { key: String -> DownloadEngine.get(context).pause(key) }
+
+    AsyncFunction("dlResume") { key: String -> DownloadEngine.get(context).resume(key) }
+
+    AsyncFunction("dlRetry") { key: String -> DownloadEngine.get(context).retry(key) }
+
+    AsyncFunction("dlRemove") { key: String -> DownloadEngine.get(context).remove(key) }
+
+    AsyncFunction("dlPauseAll") { DownloadEngine.get(context).pauseAll() }
+
+    AsyncFunction("dlResumeAll") { DownloadEngine.get(context).resumeAll() }
+
+    AsyncFunction("dlAllowCellular") { DownloadEngine.get(context).allowCellularOnce() }
+
+    AsyncFunction("dlList") { DownloadEngine.get(context).list() }
+
+    AsyncFunction("dlStorage") { DownloadEngine.get(context).storage() }
+
+    // ---------- offline settings ----------
+
+    /** {connected, unmetered} right now (the same shape as onNetwork). */
+    AsyncFunction("getNetwork") { networkMap(context.getSystemService(ConnectivityManager::class.java)) }
+
+    // ---------- sound: loudness leveling, equalizer, visualizer ----------
+
+    AsyncFunction("getAudioSettings") {
+      mapOf(
+        "leveling" to EnginePrefs.leveling(context),
+        "eqOn" to EnginePrefs.eqOn(context),
+        "eqGains" to EnginePrefs.eqGains(context).map { it.toDouble() },
+        "eqPreset" to EnginePrefs.eqPreset(context),
+        "autoplay" to EnginePrefs.autoplay(context),
+      )
+    }
+
+    AsyncFunction("setAutoplay") { on: Boolean, promise: Promise ->
+      EnginePrefs.setAutoplay(context, on)
+      handler.post {
+        PlaybackService.current?.autoplayChanged()
+        promise.resolve(null)
+      }
+    }
+
+    AsyncFunction("setLeveling") { on: Boolean, promise: Promise ->
+      EnginePrefs.setLeveling(context, on)
+      handler.post {
+        PlaybackService.current?.applyLeveling()
+        promise.resolve(null)
+      }
+    }
+
+    AsyncFunction("setEq") { on: Boolean, gains: List<Double>, preset: String ->
+      val values = gains.map { it.toFloat() }.toFloatArray()
+      EnginePrefs.setEq(context, on, values, preset)
+      EqSettings.set(on, values)
+    }
+
+    /** Visualizer open/closed: the spectrum is only computed (and sent) while it's showing. */
+    AsyncFunction("setSpectrum") { on: Boolean ->
+      SpectrumTap.listener = if (on) ({ bands -> sendEvent(EVENT_SPECTRUM, mapOf("bands" to bands)) }) else null
+      SpectrumTap.enabled = on
+    }
+
+    AsyncFunction("getOfflineSettings") {
+      mapOf("offlineMode" to EnginePrefs.offlineMode(context), "wifiOnly" to EnginePrefs.wifiOnly(context))
+    }
+
+    AsyncFunction("setOfflineMode") { on: Boolean -> EnginePrefs.setOfflineMode(context, on) }
+
+    AsyncFunction("setWifiOnly") { on: Boolean ->
+      EnginePrefs.setWifiOnly(context, on)
+      DownloadEngine.get(context).resumeAll()
+    }
 
     /** The app liked/unliked a track: keeps the car / notification heart in step. */
     AsyncFunction("setLiked") { trackId: String, liked: Boolean, promise: Promise ->
@@ -162,6 +327,28 @@ class AudioEngineModule : Module() {
     AsyncFunction("move") { from: Int, to: Int, promise: Promise ->
       withService(promise) { service, _ ->
         service.move(from, to)
+        promise.resolve(null)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stop") { promise: Promise ->
+      withService(promise) { service, _ ->
+        service.stopKeepingQueue()
+        promise.resolve(null)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("resumeAfterStop") { play: Boolean, promise: Promise ->
+      withService(promise) { service, _ ->
+        service.resumeAfterStop(play)
+        promise.resolve(null)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("clearQueue") { promise: Promise ->
+      withService(promise) { service, player ->
+        service.clearQueue()
+        sendEvent(EVENT_TRACK, stateMap(player))
         promise.resolve(null)
       }
     }.runOnQueue(Queues.MAIN)
@@ -255,6 +442,23 @@ class AudioEngineModule : Module() {
     }.runOnQueue(Queues.MAIN)
   }
 
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var lastNetwork: Map<String, Any?>? = null
+
+  private fun networkMap(cm: ConnectivityManager?): Map<String, Any?> {
+    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+    val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    return mapOf("connected" to connected, "unmetered" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true))
+  }
+
+  /** Only when something actually changed (the callback fires often). */
+  private fun sendNetwork(cm: ConnectivityManager?) {
+    val now = networkMap(cm)
+    if (now == lastNetwork) return
+    lastNetwork = now
+    sendEvent(EVENT_NETWORK, now)
+  }
+
   /** Connects to the service on first use (this also starts it); later calls reuse the controller. */
   private fun withController(promise: Promise, block: (MediaController) -> Unit) {
     val ready = controller
@@ -280,6 +484,7 @@ class AudioEngineModule : Module() {
         connected.addListener(listener)
         // Hearts tapped in the car or notification: tell the UI so its Liked list refreshes.
         PlaybackService.likeListener = { trackId, liked -> sendEvent(EVENT_LIKE, mapOf("trackId" to trackId, "liked" to liked)) }
+        PlaybackService.autoplayListener = { sendEvent(EVENT_AUTOPLAY, mapOf("started" to true)) }
         if (connected.isPlaying) handler.post(progressTick)
       }
       runGuarded(promise) { block(connected) }
@@ -343,6 +548,11 @@ class AudioEngineModule : Module() {
     private const val EVENT_ERROR = "onError"
     private const val EVENT_QUEUE = "onQueue"
     private const val EVENT_LIKE = "onLike"
+    private const val EVENT_AUTOPLAY = "onAutoplay"
+    private const val EVENT_LIBRARY = "onLibrary"
+    private const val EVENT_DOWNLOADS = "onDownloads"
+    private const val EVENT_NETWORK = "onNetwork"
+    private const val EVENT_SPECTRUM = "onSpectrum"
     private const val PROGRESS_INTERVAL_MS = 1000L
   }
 }

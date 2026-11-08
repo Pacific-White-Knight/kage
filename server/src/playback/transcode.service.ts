@@ -218,6 +218,39 @@ export class TranscodeService implements OnModuleDestroy {
     });
   }
 
+  /** AAC (Data saver in the app): cached as .m4a so it can be seeked; MP4 muxer named explicitly. */
+  cachedAacPath(trackId: string, bitrate: number): string {
+    return path.join(dataDirEnsure(), 'audio-cache', `${trackId}-aac${bitrate}.m4a`);
+  }
+
+  async aacCacheBuild(filePath: string, dest: string, bitrate: number): Promise<void> {
+    if (fs.existsSync(dest)) return;
+    await this.ffmpeg.resolve();
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const tmp = `${dest}.tmp`;
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(this.ffmpeg.ffmpegGet(), [
+        '-i', filePath, '-vn', '-c:a', 'aac', '-b:a', `${bitrate}k`, '-movflags', '+faststart', '-f', 'ipod', '-y', tmp,
+      ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      child.on('exit', (code) => {
+        if (code === 0) {
+          fs.renameSync(tmp, dest);
+          resolve();
+        } else {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+          reject(new Error(`ffmpeg aac cache exited ${code}`));
+        }
+      });
+      child.on('error', reject);
+    });
+  }
+
+  /** Live AAC (ADTS) while the cached file isn't there. */
+  async aacStreamArgs(filePath: string, bitrate: number, startSeconds: number): Promise<string[]> {
+    await this.ffmpeg.resolve();
+    return ['-ss', String(Math.max(0, startSeconds)), '-i', filePath, '-vn', '-c:a', 'aac', '-b:a', `${bitrate}k`, '-f', 'adts', 'pipe:1'];
+  }
+
   private mbpsLabel(kbps: number): string {
     const mbps = kbps / 1000;
     return `${Number.isInteger(mbps) ? mbps : mbps.toFixed(1)} Mbps`;
