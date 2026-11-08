@@ -1,0 +1,17 @@
+{
+  // Keep the editor's file watcher and search out of build output. Electron-based editors open
+  // .asar archives they walk into and hold them, which breaks the next desktop installer build
+  // ("app.asar: being used by another process").
+  "files.watcherExclude": {
+    "**/desktop/release/**": true,
+    "**/desktop/out/**": true,
+    "**/mobile/dist/**": true,
+    "**/mobile/android/**": true
+  },
+  "search.exclude": {
+    "**/desktop/release/**": true,
+    "**/desktop/out/**": true,
+    "**/mobile/dist/**": true,
+    "**/mobile/android/**": true
+  }
+}

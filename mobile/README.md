@@ -64,41 +64,11 @@ Switching an installed debug-signed build to a release-signed one needs one unin
 
 Later releases: `npm run release`, upload the new `.aab` to the same track.
 
-## Connect
+**VS Code tasks** (Terminal → Run Task):
 
-Use the PC's LAN address and port, e.g. `192.168.1.100:18470`. Windows Firewall must allow inbound
-connections to the server on that port (private networks). Away from home, use the PC's Tailscale
-address instead.
-
-## Develop
-
-```sh
-npm run android     # builds a debug app, installs it on a connected phone/emulator, starts Metro
-npm run typecheck
-npm run lint
-```
-
-From the emulator, the PC's server is `10.0.2.2:18470`.
-
-## Layout
-
-- `src/app/`: screens (Expo Router). `connect`, and under `(app)/` one stack: the tab roots
-  `index` (Home), `library`, `search`, `downloads`, plus `album/[id]`, `artist/[id]`,
-  `playlist/[id]`. `(app)/_layout.tsx` adds the mini player, tab bar, Now Playing, sheets and toasts
-  as overlays.
-- `src/components/`: design pieces (`ui.tsx`, `rows.tsx`, `chrome.tsx`, `sheets.tsx`,
-  `NowPlaying.tsx`, `DetailPage.tsx`, `Icon.tsx`).
-- `src/lib/`: `session` (server + token, handed to the engine), `player` (React mirror of the
-  native player), `ui` (sheets, toasts, Now Playing), `library` (likes, query keys), `nav`,
-  `connection` (server reachability), `tone` (the design's gradient placeholders).
-- `modules/audio-engine/`: `PlaybackService` (Media3 `MediaLibraryService`: queue, shuffle/repeat,
-  saved queue, notification, lock screen, Bluetooth, Android Auto via `AutoLibrary`),
-  `ArtworkProvider` (covers for System UI and Auto), `PlayReporter` (listens to the server),
-  `AudioEngineModule` (JS bridge).
-
-## Android Auto
-
-Sideloaded apps are hidden in Android Auto until you enable its developer settings (tap the
-version number 10 times) and turn on **Unknown sources**; installs from Play (see Releases) don't
-need it. For development, the Desktop Head Unit
-(`sdkmanager "extras;google;auto"`) shows the car UI on the PC.
+- **KageAmp Test 1 · Build**: an APK with your latest code, same version number (nothing to commit).
+- **KageAmp Test 2 · Install on phone**: puts the newest APK in `dist/` on the phone over USB,
+  keeping its data (`npm run install:phone`). Use it after Test 1, or after a release.
+- **KageAmp Release · New version**: asks patch / minor / major / --same, bumps the version and
+  builds the signed APK + Play bundle. Commit the `app.json` bump afterwards.
+- **KageAmp Release · New version + install on phone**: the release, then the install.

@@ -51,7 +51,8 @@
     "build:apk": "node ./scripts/build-apk.js",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "install:phone": "node scripts/install-apk.js"
   },
   "private": true
 }
