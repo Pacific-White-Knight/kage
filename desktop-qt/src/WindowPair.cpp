@@ -8,33 +8,118 @@
 #include <QScreen>
 #include <QSettings>
 
-#include <windows.h>
+#include <dwmapi.h>
+#include <windowsx.h>
 
 WindowPair::WindowPair(VideoWindow *video, QQuickWindow *ui, QSettings *settings, QObject *parent)
     : QObject(parent), m_video(video), m_ui(ui), m_settings(settings)
 {
-  // Owned window: always above its owner, hidden with it when minimised, not in the taskbar.
-  m_ui->setTransientParent(m_video);
-
-  connect(m_ui, &QWindow::xChanged, this, &WindowPair::sync);
-  connect(m_ui, &QWindow::yChanged, this, &WindowPair::sync);
-  connect(m_ui, &QWindow::widthChanged, this, &WindowPair::sync);
-  connect(m_ui, &QWindow::heightChanged, this, &WindowPair::sync);
-  connect(m_ui, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
-    if (state == Qt::WindowMinimized) m_video->showMinimized();
-    sync();
-  });
-  // Restoring from the taskbar activates the owner; give the keyboard back to the web UI.
-  connect(m_video, &QWindow::activeChanged, this, [this] {
-    if (m_video->isActive() && m_ui->isVisible()) m_ui->requestActivate();
-  });
-  connect(m_video, &QWindow::windowStateChanged, this, [this](Qt::WindowState state) {
-    if (state != Qt::WindowMinimized && m_ui->windowState() == Qt::WindowMinimized) {
-      m_ui->setWindowState(m_wasMaximized ? Qt::WindowMaximized : Qt::WindowNoState);
-      m_ui->requestActivate();
-    }
-  });
+  qApp->installNativeEventFilter(this);
   connect(qApp, &QCoreApplication::aboutToQuit, this, &WindowPair::geometrySave);
+}
+
+WindowPair::~WindowPair()
+{
+  qApp->removeNativeEventFilter(this);
+}
+
+int WindowPair::resizeBorder() const
+{
+  const UINT dpi = GetDpiForWindow(m_uiHwnd);
+  return GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+// Frameless like Electron: Qt creates a popup (no frame); give it the caption / sizing / min-max
+// styles back so Windows animates it, snaps it and lets a maximised window be dragged back down.
+// WM_NCCALCSIZE below keeps the frame itself invisible.
+void WindowPair::frameStyleApply()
+{
+  m_uiHwnd = reinterpret_cast<HWND>(m_ui->winId());
+  m_videoHwnd = reinterpret_cast<HWND>(m_video->winId());
+  LONG_PTR style = GetWindowLongPtrW(m_uiHwnd, GWL_STYLE);
+  style = (style & ~WS_POPUP) | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+  SetWindowLongPtrW(m_uiHwnd, GWL_STYLE, style);
+  // Windows 11: rounded corners like other windows (ignored on Windows 10).
+  const DWORD corners = 2;  // DWMWCP_ROUND
+  DwmSetWindowAttribute(m_uiHwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+  SetWindowPos(m_uiHwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  // The video window must never take focus or activation (Qt doesn't set this for tool windows).
+  SetWindowLongPtrW(m_videoHwnd, GWL_EXSTYLE, GetWindowLongPtrW(m_videoHwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+}
+
+bool WindowPair::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
+{
+  Q_UNUSED(eventType);
+  auto *msg = static_cast<MSG *>(message);
+  if (!m_uiHwnd || msg->hwnd != m_uiHwnd) return false;
+
+  switch (msg->message) {
+  case WM_NCCALCSIZE:
+    if (msg->wParam) {
+      // The whole window is client area (no visible frame). A maximised window with sizing
+      // borders hangs past the screen edges, so pull it back to the monitor's work area.
+      if (IsZoomed(msg->hwnd) && !m_fullscreen) {
+        auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST), &info)) params->rgrc[0] = info.rcWork;
+      }
+      *result = 0;
+      return true;
+    }
+    return false;
+
+  case WM_NCHITTEST: {
+    // Resize from the edges (inside the window, like Electron); everything else is the page's.
+    if (m_fullscreen || IsZoomed(msg->hwnd)) {
+      *result = HTCLIENT;
+      return true;
+    }
+    RECT rect;
+    GetWindowRect(msg->hwnd, &rect);
+    const int x = GET_X_LPARAM(msg->lParam), y = GET_Y_LPARAM(msg->lParam), b = resizeBorder();
+    const bool left = x < rect.left + b, right = x >= rect.right - b, top = y < rect.top + b, bottom = y >= rect.bottom - b;
+    if (top && left) *result = HTTOPLEFT;
+    else if (top && right) *result = HTTOPRIGHT;
+    else if (bottom && left) *result = HTBOTTOMLEFT;
+    else if (bottom && right) *result = HTBOTTOMRIGHT;
+    else if (left) *result = HTLEFT;
+    else if (right) *result = HTRIGHT;
+    else if (top) *result = HTTOP;
+    else if (bottom) *result = HTBOTTOM;
+    else *result = HTCLIENT;
+    return true;
+  }
+
+  case WM_NCACTIVATE:
+    // Don't let Windows paint a classic caption on activation changes.
+    *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, -1);
+    return true;
+
+  case WM_WINDOWPOSCHANGED:
+  case WM_SIZE:
+    sync();
+    return false;  // Qt handles these too
+
+  default:
+    return false;
+  }
+}
+
+// The video window sits exactly over the UI's client area, directly below it in z-order.
+void WindowPair::sync()
+{
+  if (!m_uiHwnd || !m_videoHwnd) return;
+  if (IsIconic(m_uiHwnd) || !IsWindowVisible(m_uiHwnd)) {
+    ShowWindow(m_videoHwnd, SW_HIDE);
+    return;
+  }
+  RECT client;
+  GetClientRect(m_uiHwnd, &client);
+  POINT topLeft = {0, 0};
+  ClientToScreen(m_uiHwnd, &topLeft);
+  SetWindowPos(m_videoHwnd, m_uiHwnd, topLeft.x, topLeft.y, client.right - client.left, client.bottom - client.top,
+               SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
 }
 
 QRect WindowPair::geometryInitial() const
@@ -51,9 +136,8 @@ QRect WindowPair::geometryInitial() const
 
 void WindowPair::show(bool fullscreen)
 {
-  const QRect rect = geometryInitial();
-  m_video->setGeometry(rect);
-  m_ui->setGeometry(rect);
+  m_ui->setGeometry(geometryInitial());
+  frameStyleApply();
   m_video->show();
   if (fullscreen) {
     m_ui->show();
@@ -63,38 +147,33 @@ void WindowPair::show(bool fullscreen)
   } else {
     m_ui->show();
   }
+  sync();
   m_ui->requestActivate();
 }
 
-void WindowPair::sync()
-{
-  if (m_ui->windowState() == Qt::WindowMinimized) return;
-  // Copy the UI window's physical pixel rect: going through Qt's device-independent geometry
-  // rounds differently for the two windows at 150% scaling (1px gaps).
-  RECT rect;
-  if (!GetWindowRect(reinterpret_cast<HWND>(m_ui->winId()), &rect)) return;
-  SetWindowPos(reinterpret_cast<HWND>(m_video->winId()), nullptr, rect.left, rect.top, rect.right - rect.left,
-               rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-}
-
+// Minimise and maximise/restore go straight to Windows, exactly as the taskbar button and a real
+// title bar would; Qt follows from WM_SIZE. (Qt's showMinimized() from fullscreen or maximised
+// sometimes came back half-restored: UI window at its normal size, video window still full size.)
 void WindowPair::minimize()
 {
-  m_wasMaximized = m_ui->windowState() == Qt::WindowMaximized;
-  m_video->showMinimized();
-  m_ui->showMinimized();
+  if (m_uiHwnd) ShowWindow(m_uiHwnd, SW_MINIMIZE);
 }
 
 void WindowPair::toggleMaximize()
 {
-  if (m_fullscreen) return;
-  if (m_ui->windowState() == Qt::WindowMaximized) m_ui->showNormal();
-  else m_ui->showMaximized();
+  if (m_fullscreen || !m_uiHwnd) return;
+  ShowWindow(m_uiHwnd, IsZoomed(m_uiHwnd) ? SW_RESTORE : SW_MAXIMIZE);
 }
 
 void WindowPair::startMove()
 {
-  if (m_fullscreen || m_ui->windowState() == Qt::WindowMaximized) return;
-  m_ui->startSystemMove();
+  if (m_fullscreen || !m_uiHwnd) return;
+  // Exactly what a click on a real title bar does: Windows' move loop, with snapping and
+  // drag-down-to-restore when maximised. Posted, so the bridge call returns at once.
+  POINT cursor;
+  GetCursorPos(&cursor);
+  ReleaseCapture();
+  PostMessageW(m_uiHwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
 }
 
 void WindowPair::setFullscreen(bool on)

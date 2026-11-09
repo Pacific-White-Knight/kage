@@ -45,10 +45,19 @@ kept in sync by one process:
 └──────────────────────────────────────────────┘
 ```
 
-- An owned window always stays above its owner, so z-order is free. Minimise and restore
-  carry the owned window with them.
-- Move/resize: driven from the UI window; both windows are repositioned together with
-  `DeferWindowPos` so they don't tear apart while dragging.
+- **As built (2026-11-08):** the UI window is the app's real window (taskbar button, focus) and
+  is frameless the way Electron is: it keeps `WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+  WS_MAXIMIZEBOX`, `WM_NCCALCSIZE` makes the whole window client area (maximised: the monitor's
+  work area), `WM_NCHITTEST` gives resize edges. So Windows supplies the min/max animations,
+  Snap / Win+arrows, and drag-down-to-restore. Dragging the web title bar posts
+  `WM_NCLBUTTONDOWN(HTCAPTION)`, i.e. Windows' own move loop. The video window is a tool window
+  (no taskbar button, `WS_EX_NOACTIVATE`) kept at the UI's client rect, directly below it in
+  z-order, on every `WM_WINDOWPOSCHANGED`, and hidden while the UI is minimised.
+- Tried and rejected: mpv as a *child* window of the UI window. Qt's DirectComposition content
+  draws below child windows, so the video covered the whole UI.
+- First version: video window as the owner (taskbar) and a frameless popup UI window owned by
+  it. Owned windows stay above their owner for free, but popups get no animations, snap or
+  drag-to-restore.
 - Fullscreen: both go fullscreen on the same monitor. This is the main Plex-style use and the
   easy case (nothing moves).
 - Not playing: the web page paints its normal opaque background; the video window is

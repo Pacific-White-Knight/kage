@@ -4,8 +4,8 @@
 
 /**
  * The bottom window of the pair: a plain native window that mpv renders into (`--wid`) with its
- * own Direct3D 11 swapchain, so HDR reaches the display. It owns the UI window, is the one in the
- * taskbar, and is black when nothing is playing.
+ * own Direct3D 11 swapchain, so HDR reaches the display. A tool window kept directly behind the
+ * UI window (see WindowPair); black when nothing is playing.
  */
 class VideoWindow : public QWindow
 {

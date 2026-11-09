@@ -148,8 +148,7 @@ int main(int argc, char *argv[])
   QCommandLineOption mpvOpt(QStringLiteral("mpv"), QStringLiteral("Extra mpv option (name=value), repeatable."), QStringLiteral("option"));
   QCommandLineOption hdrInfoOpt(QStringLiteral("hdr-info"), QStringLiteral("Print displays' HDR state and exit."));
   QCommandLineOption hdrOpt(QStringLiteral("hdr"), QStringLiteral("Switch HDR on the primary display and exit."), QStringLiteral("on|off"));
-  QCommandLineOption childOpt(QStringLiteral("child-video"), QStringLiteral("Experiment: mpv as a child window of the UI window."));
-  parser.addOptions({uiOpt, playOpt, startOpt, overlayOpt, fullOpt, mpvOpt, hdrInfoOpt, hdrOpt, childOpt});
+  parser.addOptions({uiOpt, playOpt, startOpt, overlayOpt, fullOpt, mpvOpt, hdrInfoOpt, hdrOpt});
   parser.process(app);
 
   if (parser.isSet(hdrInfoOpt)) return hdrCommand(QStringLiteral("info"));
@@ -195,31 +194,6 @@ int main(int argc, char *argv[])
                                .arg(player.property(QStringLiteral("time-pos")).toDouble(), 0, 'f', 1);
     });
     diag->start(1000);
-  }
-
-  // EXPERIMENT (--child-video): one top-level window. mpv's window becomes a *child* of the UI
-  // window instead of a separate owner window underneath. Question: does Qt's DirectComposition
-  // content (the web UI) draw above a child HWND? Shown topmost so it can be screenshotted.
-  if (parser.isSet(childOpt)) {
-    ui->setGeometry(240, 200, 1280, 760);
-    ui->show();
-    const HWND uiHwnd = reinterpret_cast<HWND>(ui->winId());
-    const HWND videoHwnd = reinterpret_cast<HWND>(video.winId());
-    SetWindowLongPtrW(videoHwnd, GWL_STYLE, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS);
-    SetWindowLongPtrW(videoHwnd, GWL_EXSTYLE, 0);
-    SetParent(videoHwnd, uiHwnd);
-    const auto fit = [uiHwnd, videoHwnd] {
-      RECT rc;
-      GetClientRect(uiHwnd, &rc);
-      SetWindowPos(videoHwnd, HWND_BOTTOM, 0, 0, rc.right, rc.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    };
-    fit();
-    QObject::connect(ui, &QWindow::widthChanged, ui, fit);
-    QObject::connect(ui, &QWindow::heightChanged, ui, fit);
-    SetWindowPos(uiHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    qInfo() << "child-video experiment: ui" << uiHwnd << "video child" << videoHwnd;
-    if (parser.isSet(playOpt)) player.load(parser.value(playOpt), parser.value(startOpt).toDouble());
-    return app.exec();
   }
 
   WindowPair pair(&video, ui, &settings);

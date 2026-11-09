@@ -46,6 +46,7 @@ target_link_libraries(media-ninja-qt PRIVATE
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Quick Qt6::WebEngineCore Qt6::WebEngineQuick Qt6::WebChannel
   "${MPV_DIR}/mpv.lib"
   user32
+  dwmapi
 )
 
 # libmpv-2.dll next to the exe.

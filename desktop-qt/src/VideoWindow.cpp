@@ -4,7 +4,8 @@
 
 VideoWindow::VideoWindow()
 {
-  setFlags(Qt::Window | Qt::FramelessWindowHint);
+  // A helper behind the UI window: no taskbar button (tool window), never takes focus.
+  setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
   setTitle(QStringLiteral("Media Ninja"));
 }
 
