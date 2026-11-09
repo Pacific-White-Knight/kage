@@ -4,8 +4,9 @@ import { EditMetadataModal } from '../components/EditMetadataModal';
 import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
 import { MatchModal } from '../components/MatchModal';
 import { PageShell } from '../components/PageShell';
-import { PosterCard } from '../components/PosterCard';
+import { PosterCard, posterRowHeight } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
+import { VirtualGrid } from '../components/VirtualGrid';
 import { progressRatio, runtimeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { isSign, numberList, oneOf, stringList, useViewState } from '../store/views';
@@ -342,8 +343,15 @@ export const MoviesPage = () => {
 
       {items.length ? (
         <>
-          <div className={`grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-5 gap-y-7 transition-opacity ${refreshing ? 'opacity-50' : ''}`}>
-            {items.map((movie) => {
+          <VirtualGrid
+            items={items}
+            itemKey={(movie) => movie.id}
+            minColumnWidth={160}
+            columnGap={20}
+            rowGap={28}
+            estimateRowHeight={posterRowHeight}
+            className={`transition-opacity ${refreshing ? 'opacity-50' : ''}`}
+            renderItem={(movie) => {
               const ratio = progressRatio(movie.playback?.positionSeconds || 0, movie.playback?.durationSeconds || 0, movie.watched);
               return (
                 <PosterCard
@@ -389,8 +397,8 @@ export const MoviesPage = () => {
                   )}
                 />
               );
-            })}
-          </div>
+            }}
+          />
         </>
       ) : loading ? null : (
         <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">

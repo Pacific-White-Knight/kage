@@ -78,11 +78,27 @@ html.mn-desktop .mn-titlebar-space {
   animation: kg-spin 0.8s linear infinite;
 }
 
+/* The sheen is a layer that slides with transform only, so the GPU moves it without repainting.
+   (An animated background — fixed attachment especially — repainted every bone on every frame
+   and made big poster grids scroll at ~25fps.) */
 .skeleton-bone {
-  background: linear-gradient(100deg, #141417 30%, #22222A 50%, #141417 70%);
-  background-size: 300% 100%;
-  background-attachment: fixed;
+  overflow: hidden;
+  background: #141417;
+}
+
+/* Zero specificity, so Tailwind's `absolute` on a bone still wins. */
+:where(.skeleton-bone) {
+  position: relative;
+}
+
+.skeleton-bone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, #22222A 50%, transparent 70%);
+  transform: translateX(-100%);
   animation: mn-shim 1.8s linear infinite;
+  pointer-events: none;
 }
 
 .skeleton-quiet {
@@ -121,8 +137,8 @@ body:has([aria-label="Loading"][aria-busy="true"]) .header-load-bar {
 }
 
 @keyframes mn-shim {
-  from { background-position: 150% 0; }
-  to { background-position: -50% 0; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 
 @keyframes mn-bar {

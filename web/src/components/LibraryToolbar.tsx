@@ -29,7 +29,9 @@ export const LibraryToolbar = ({
       ref={ref}
       className={[
         'sticky z-[9] flex flex-wrap items-center gap-2 border-b border-surface-2 bg-[#0B0B0Dee] px-10 py-4 backdrop-blur-[12px]',
-        'top-[var(--mn-header-h,4rem)] -mx-10 -mt-px',
+        // No negative top margin: in the app's scroll container a -1px margin made Chromium's GPU-side
+        // sticky offset fall short at 150% scaling, leaving a strip of posters showing above the bar.
+        'top-[var(--mn-header-h,4rem)] -mx-10',
         dense ? 'mb-4' : 'mb-6',
       ].join(' ')}
     >

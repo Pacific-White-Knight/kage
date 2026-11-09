@@ -9,7 +9,7 @@ import { mapPool } from '../common/limit';
 import { dataDirEnsure } from '../config/data-dir';
 import { likePattern, searchNeedle } from '../library/global-search';
 import { imageTint, trackArtStore } from './cover-art';
-import { genreClean } from './genre';
+import { genreForTrack } from './genre';
 import { RadioService, RadioType } from './radio.service';
 import { SimilarService } from './similar.service';
 
@@ -764,7 +764,7 @@ export class MusicService implements OnModuleInit {
       if (row.path) {
         try {
           const meta = await parseFile(row.path, { duration: false, skipCovers: true });
-          genre = genreClean(meta.common.genre?.[0]);
+          genre = genreForTrack(meta.common.genre?.[0], row.path);
         } catch {
           genre = '';
         }

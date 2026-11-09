@@ -22,6 +22,9 @@ interface IPosterCardProps {
   moreMenu?: ReactNode;
 }
 
+/** Height of a full-width card in a grid: 2:3 poster, title and subtitle lines. */
+export const posterRowHeight = (width: number) => Math.round(width * 1.5) + 49;
+
 const hoverBtn = (extra = '') => (
   `pointer-events-auto absolute bottom-2 flex h-9 w-9 items-center justify-center rounded-md drop-shadow-[0_1px_2px_#000000b3] transition-[opacity,color] duration-150 hover:text-accent ${extra}`
 );

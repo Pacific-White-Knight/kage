@@ -52,7 +52,7 @@ export const PosterGridSkeleton = ({
 
 export const LibrarySkeleton = () => (
   <div aria-busy="true" aria-label="Loading">
-    <div className="-mx-10 -mt-px mb-6 flex flex-wrap items-center gap-2 border-b border-surface-2 px-10 py-4">
+    <div className="-mx-10 mb-6 flex flex-wrap items-center gap-2 border-b border-surface-2 px-10 py-4">
       <Bone className="mr-2 h-[38px] w-[290px] rounded-lg" />
       {FILTER_WIDTHS.map((width) => (
         <Bone key={width} className="h-[38px] rounded-lg" style={{ width }} />

@@ -13,7 +13,7 @@ import {
 import { dataDirEnsure } from '../config/data-dir';
 import { mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
 import { trackArtStore } from '../music/cover-art';
-import { genreClean } from '../music/genre';
+import { genreForTrack, isGameSoundtrackPath } from '../music/genre';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { ITmdbSeason, TmdbService } from '../metadata/tmdb.service';
 import { episodeNumberByTitle, episodeTitleScore } from './episode-title';
@@ -381,7 +381,7 @@ export class MatchService {
         genre,
       });
       await this.tracks.save(track);
-    } else if (track.genre == null) {
+    } else if (track.genre == null || isGameSoundtrackPath(file.path)) {
       track.genre = genre;
       await this.tracks.save(track);
     }
@@ -484,7 +484,7 @@ export class MatchService {
     }
   }
 
-  private applyAudioMeta(meta: IAudioMetadata, fallbackTitle: string) {
+  private applyAudioMeta(meta: IAudioMetadata, fallbackTitle: string, filePath: string) {
     const pic = meta.common.picture?.[0];
     return {
       title: meta.common.title || fallbackTitle,
@@ -494,12 +494,12 @@ export class MatchService {
       trackNumber: meta.common.track?.no || null,
       discNumber: meta.common.disk?.no || null,
       duration: meta.format.duration || null,
-      genre: genreClean(meta.common.genre?.[0]),
+      genre: genreForTrack(meta.common.genre?.[0], filePath),
       picture: pic?.data ? Buffer.from(pic.data) : null,
     };
   }
 
-  private tagsFromProbeRaw(raw: unknown, fallbackTitle: string, duration: number | null) {
+  private tagsFromProbeRaw(raw: unknown, fallbackTitle: string, duration: number | null, filePath: string) {
     const format = raw && typeof raw === 'object' && 'format' in raw
       ? (raw as { format?: { tags?: Record<string, unknown>; duration?: string } }).format
       : undefined;
@@ -522,7 +522,7 @@ export class MatchService {
       trackNumber: trackRaw ? Number(trackRaw.split('/')[0]) || null : null,
       discNumber: discRaw ? Number(discRaw.split('/')[0]) || null : null,
       duration: Number.isFinite(probeDuration) ? probeDuration : duration,
-      genre: genreClean(pick('genre')),
+      genre: genreForTrack(pick('genre'), filePath),
       picture: null as Buffer | null,
     };
   }
@@ -531,7 +531,7 @@ export class MatchService {
     const fallbackTitle = path.parse(file.path).name;
     try {
       const meta = await parseFile(file.path, { duration: false, skipCovers: true });
-      const tags = this.applyAudioMeta(meta, fallbackTitle);
+      const tags = this.applyAudioMeta(meta, fallbackTitle, file.path);
       try {
         const art = await parseFile(file.path, { duration: false, skipCovers: false });
         const pic = art.common.picture?.[0];
@@ -555,7 +555,7 @@ export class MatchService {
           file.duration = probe.duration;
           file.audioCodecs = JSON.stringify(probe.audioCodecs);
         }
-        return this.tagsFromProbeRaw(raw, fallbackTitle, file.duration);
+        return this.tagsFromProbeRaw(raw, fallbackTitle, file.duration, file.path);
       } catch (probeErr) {
         const probeMessage = probeErr instanceof Error ? probeErr.message : String(probeErr);
         await this.fileMarkDamaged(file, 'format', message || probeMessage);

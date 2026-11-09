@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { artSized } from '../lib/art';
 import { Bone } from './Skeleton';
 
@@ -19,16 +19,28 @@ export const ArtImage = ({ src, width = 240, className = '' }: {
 };
 
 type Phase = 'loading' | 'fading' | 'done';
+const FADE_MS = 350;
 
 const ArtImageInner = ({ src, className }: { src: string; className: string }) => {
   const [phase, setPhase] = useState<Phase>('loading');
   // Shown only once fully decoded (no partial paint), and always after a frame at opacity 0 —
-  // so images from the browser cache fade in too instead of popping in row by row.
+  // so images from the browser cache fade in too instead of popping in row by row. Two frames:
+  // a cached image decodes at once, and one frame isn't enough for the browser to have drawn it
+  // at 0 first, so there'd be no fade at all.
   const reveal = useCallback((img: HTMLImageElement) => {
-    const show = () => requestAnimationFrame(() => setPhase((p) => (p === 'loading' ? 'fading' : p)));
+    const show = () => requestAnimationFrame(() => requestAnimationFrame(
+      () => setPhase((p) => (p === 'loading' ? 'fading' : p)),
+    ));
     if (typeof img.decode === 'function') img.decode().then(show, show);
     else show();
   }, []);
+  // Drop the skeleton when the fade is over. A timer, not only transitionend: that event never
+  // comes when no transition ran, which left a hidden shimmer animating under the image forever.
+  useEffect(() => {
+    if (phase !== 'fading') return undefined;
+    const timer = window.setTimeout(() => setPhase('done'), FADE_MS + 50);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
   const imgRef = useCallback((img: HTMLImageElement | null) => {
     if (img?.complete && img.naturalWidth) reveal(img);
   }, [reveal]);

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getJson } from '../api';
 import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
 import { PageShell } from '../components/PageShell';
-import { PosterCard } from '../components/PosterCard';
+import { PosterCard, posterRowHeight } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
+import { VirtualGrid } from '../components/VirtualGrid';
 import { titleSortKey } from '../lib/format';
 import { isSign, numberList, oneOf, stringList, useViewState } from '../store/views';
 import { ISeriesCard } from '../types';
@@ -205,8 +206,14 @@ export const TvPage = () => {
       </LibraryToolbar>
 
       {results.length ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-5 gap-y-7">
-          {results.map((row) => (
+        <VirtualGrid
+          items={results}
+          itemKey={(row) => row.id}
+          minColumnWidth={160}
+          columnGap={20}
+          rowGap={28}
+          estimateRowHeight={posterRowHeight}
+          renderItem={(row) => (
             <PosterCard
               key={row.id}
               to={`/tv/${row.id}`}
@@ -220,8 +227,8 @@ export const TvPage = () => {
               widthClass="w-full"
               overlaySize="text-[17px]"
             />
-          ))}
-        </div>
+          )}
+        />
       ) : (
         <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">
           <div className="font-display text-[22px] font-medium">No shows match these filters</div>

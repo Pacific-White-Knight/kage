@@ -11,6 +11,7 @@ import { PageShell } from '../components/PageShell';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { StarRating } from '../components/StarRating';
 import { TickBox } from '../components/TickBox';
+import { VirtualGrid } from '../components/VirtualGrid';
 import { posterTone, timeLabel, titleSortKey } from '../lib/format';
 import { trackAsQueue } from '../lib/music-queue';
 import { useMusic } from '../store/music';
@@ -18,8 +19,10 @@ import { isBoolean, oneOf, stringList, useViewState } from '../store/views';
 import { AlbumKind, IAlbumCard, IMusicPlaylist, IMusicTrack } from '../types';
 
 type Tab = 'albums' | 'artists' | 'tracks' | 'playlists';
-type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder' | 'rating';
+type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder' | 'rating' | 'genre';
 type PlFilter = 'any' | 'none' | string;
+const NO_GENRE = 'none';
+const TRACK_COLS = 'grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.5fr)_56px_88px_minmax(0,1fr)_56px]';
 
 const TABS: Array<[Tab, string]> = [
   ['albums', 'Albums'],
@@ -36,6 +39,7 @@ const SORTS: Array<[SortKey, string]> = [
 const TRACK_SORTS: Array<[SortKey, string]> = [
   ...SORTS,
   ['folder', 'Folder'],
+  ['genre', 'Genre'],
   ['rating', 'Rating'],
 ];
 const TYPES: Array<[AlbumKind, string]> = [
@@ -80,6 +84,8 @@ export const MusicPage = () => {
   const [plFilterOpen, setPlFilterOpen] = useState(false);
   const [likedOnly, setLikedOnly] = useViewState<boolean>('music.likedOnly', false, isBoolean);
   const [ratedOnly, setRatedOnly] = useViewState<boolean>('music.ratedOnly', false, isBoolean);
+  const [genres, setGenres] = useViewState<string[]>('music.genres', [], stringList);
+  const [genreOpen, setGenreOpen] = useState(false);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [anchor, setAnchor] = useState<number | null>(null);
   const [picker, setPicker] = useState<{ ids: string[]; label: string } | null>(null);
@@ -102,6 +108,7 @@ export const MusicPage = () => {
   const closeSort = useCallback(() => setSortOpen(false), []);
   const closePlFilter = useCallback(() => setPlFilterOpen(false), []);
   const closeType = useCallback(() => setTypeOpen(false), []);
+  const closeGenre = useCallback(() => setGenreOpen(false), []);
 
   const goTab = (next: Tab) => {
     const nextParams = new URLSearchParams(params);
@@ -113,6 +120,7 @@ export const MusicPage = () => {
     setQ('');
     setSel({});
     setTypeOpen(false);
+    setGenreOpen(false);
   };
 
   useEffect(() => {
@@ -143,6 +151,7 @@ export const MusicPage = () => {
         setSortOpen(false);
         setPlFilterOpen(false);
         setTypeOpen(false);
+        setGenreOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -207,17 +216,24 @@ export const MusicPage = () => {
   }, [playlists]);
 
   const allTracks = tracks || [];
-  const trackMatch = (track: IMusicTrack, skipType = false) => {
+  const trackGenre = (track: IMusicTrack) => (track.genre || '').trim();
+  const trackMatch = (track: IMusicTrack, skip: { type?: boolean; genre?: boolean } = {}) => {
     const album = albumMap.get(track.albumId);
     const kind = album?.albumKind || 'album';
-    if (!skipType && ttypes.length && !ttypes.includes(kind)) return false;
+    if (!skip.type && ttypes.length && !ttypes.includes(kind)) return false;
     if (likedOnly && !liked[track.id]) return false;
     if (ratedOnly && !rated[track.id]) return false;
+    if (!skip.genre && genres.length) {
+      const value = trackGenre(track);
+      const none = genres.includes(NO_GENRE) && !value;
+      const named = genres.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === value.toLowerCase());
+      if (!none && !named) return false;
+    }
     const lists = plOf.get(track.id) || [];
     if (plFilter === 'none' && lists.length) return false;
     if (plFilter !== 'any' && plFilter !== 'none' && !lists.some((row) => row.id === plFilter)) return false;
     if (q) {
-      const hay = `${track.title} ${track.artistName} ${track.albumTitle} ${track.folder || ''}`.toLowerCase();
+      const hay = `${track.title} ${track.artistName} ${track.albumTitle} ${track.genre || ''} ${track.folder || ''}`.toLowerCase();
       if (!hay.includes(q.toLowerCase())) return false;
     }
     return true;
@@ -235,15 +251,44 @@ export const MusicPage = () => {
           || sortTitle(a.title).localeCompare(sortTitle(b.title));
       }
       if (sort === 'rating') return (rated[b.id] || 0) - (rated[a.id] || 0) || sortTitle(a.title).localeCompare(sortTitle(b.title));
+      if (sort === 'genre') return (trackGenre(a) || 'zzz').localeCompare(trackGenre(b) || 'zzz') || sortTitle(a.title).localeCompare(sortTitle(b.title));
       return sortTitle(a.title).localeCompare(sortTitle(b.title));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, plFilter, plOf, q, sort]);
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, genres, plFilter, plOf, q, sort]);
 
   const ttypeCounts = Object.fromEntries(TRACK_TYPES.map(([key]) => [
     key,
-    allTracks.filter((track) => trackMatch(track, true) && (albumMap.get(track.albumId)?.albumKind || 'album') === key).length,
+    allTracks.filter((track) => trackMatch(track, { type: true }) && (albumMap.get(track.albumId)?.albumKind || 'album') === key).length,
   ])) as Record<AlbumKind, number>;
+
+  const genreNames = useMemo(() => {
+    const seen = new Map<string, string>();
+    allTracks.forEach((track) => {
+      const name = trackGenre(track);
+      if (name) {
+        const key = name.toLowerCase();
+        if (!seen.has(key)) seen.set(key, name);
+      }
+    });
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [allTracks]);
+
+  const genreCounts = useMemo(() => {
+    const counts: Record<string, number> = { [NO_GENRE]: 0 };
+    const canon = new Map(genreNames.map((name) => [name.toLowerCase(), name]));
+    allTracks.forEach((track) => {
+      if (!trackMatch(track, { genre: true })) return;
+      const name = trackGenre(track);
+      if (!name) counts[NO_GENRE] += 1;
+      else {
+        const key = canon.get(name.toLowerCase()) || name;
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, plFilter, plOf, q, genreNames]);
 
   const shownIds = shownTracks.map((track) => track.id);
   const selKeys = Object.keys(sel).filter((id) => sel[id]);
@@ -388,10 +433,54 @@ export const MusicPage = () => {
               open={typeOpen}
               active={ttypes.length > 0}
               items={facetItems(TRACK_TYPES, ttypes, ttypeCounts)}
-              onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); }}
+              onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); setGenreOpen(false); }}
               onClose={closeType}
               onPick={(value) => toggleKind(value, ttypes, setTtypes)}
               onClear={() => { setTtypes([]); setTypeOpen(false); }}
+            />
+            <FilterMenu
+              label="Genre"
+              count={genres.length}
+              open={genreOpen}
+              active={genres.length > 0}
+              items={[
+                ...genreNames.map((name) => {
+                  const on = genres.some((genre) => genre.toLowerCase() === name.toLowerCase());
+                  const n = genreCounts[name] || 0;
+                  return {
+                    value: name,
+                    label: name,
+                    n,
+                    on,
+                    color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
+                    ring: on ? '#E8BC5A' : '#4A4943',
+                    box: on ? '#E8BC5A' : 'transparent',
+                  };
+                }),
+                {
+                  value: NO_GENRE,
+                  label: 'No genre',
+                  n: genreCounts[NO_GENRE] || 0,
+                  on: genres.includes(NO_GENRE),
+                  color: genres.includes(NO_GENRE) ? '#F2F0EB' : ((genreCounts[NO_GENRE] || 0) ? '#A8A6A0' : '#4A4943'),
+                  ring: genres.includes(NO_GENRE) ? '#E8BC5A' : '#4A4943',
+                  box: genres.includes(NO_GENRE) ? '#E8BC5A' : 'transparent',
+                },
+              ]}
+              onToggle={() => { setGenreOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setPlFilterOpen(false); }}
+              onClose={closeGenre}
+              onPick={(value) => {
+                setGenres((prev) => {
+                  if (value === NO_GENRE) {
+                    return prev.includes(NO_GENRE) ? prev.filter((item) => item !== NO_GENRE) : [...prev, NO_GENRE];
+                  }
+                  const has = prev.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === value.toLowerCase());
+                  return has
+                    ? prev.filter((genre) => genre === NO_GENRE || genre.toLowerCase() !== value.toLowerCase())
+                    : [...prev, value];
+                });
+              }}
+              onClear={() => { setGenres([]); setGenreOpen(false); }}
             />
             <div className="mx-1 h-5 w-px bg-line" />
             <Menu open={plFilterOpen} onClose={closePlFilter}>
@@ -402,7 +491,7 @@ export const MusicPage = () => {
                   background: plFilter === 'any' ? 'transparent' : '#E8BC5A1f',
                   borderColor: plFilter === 'any' ? '#2E2E36' : '#E8BC5A',
                 }}
-                onClick={() => { setPlFilterOpen((open) => !open); setTypeOpen(false); setSortOpen(false); }}
+                onClick={() => { setPlFilterOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setGenreOpen(false); }}
               >
                 {plFilter === 'any' ? 'Any playlist' : plFilter === 'none' ? 'Not in a playlist' : `In ${filterPlaylist?.name || '…'}`}
                 <span className="text-text-3">▾</span>
@@ -492,7 +581,7 @@ export const MusicPage = () => {
             label={sortLabel}
             widthClass="w-[200px]"
             onClose={closeSort}
-            onToggle={() => { setSortOpen((open) => !open); setTypeOpen(false); setPlFilterOpen(false); }}
+            onToggle={() => { setSortOpen((open) => !open); setTypeOpen(false); setPlFilterOpen(false); setGenreOpen(false); }}
             options={sortOptions.map(([key, label]) => ({
               key,
               label,
@@ -508,8 +597,15 @@ export const MusicPage = () => {
         <>
 
           {shown.length ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-x-5 gap-y-7">
-              {shown.map((album) => (
+            <VirtualGrid
+              items={shown}
+              itemKey={(album) => album.id}
+              minColumnWidth={176}
+              columnGap={20}
+              rowGap={28}
+              // Square cover, title and artist lines.
+              estimateRowHeight={(width) => Math.round(width) + 52}
+              renderItem={(album) => (
                 <AlbumCard
                   key={album.id}
                   to={`/music/albums/${album.id}`}
@@ -523,8 +619,8 @@ export const MusicPage = () => {
                   widthClass="w-full"
                   onPlay={() => { void play(album); }}
                 />
-              ))}
-            </div>
+              )}
+            />
           ) : (
             <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-line px-6 py-24 text-center">
               <div className="font-display text-[22px] font-medium">Nothing matches</div>
@@ -541,8 +637,16 @@ export const MusicPage = () => {
       ) : null}
 
       {tab === 'artists' ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-8 pt-2">
-          {artists.map((artist) => (
+        <VirtualGrid
+          items={artists}
+          itemKey={(artist) => artist.name}
+          minColumnWidth={150}
+          columnGap={20}
+          rowGap={32}
+          // Round photo, name and release-count lines.
+          estimateRowHeight={(width) => Math.round(width) + 51}
+          className="mt-2"
+          renderItem={(artist) => (
             <button
               key={artist.name}
               type="button"
@@ -568,26 +672,32 @@ export const MusicPage = () => {
                 </span>
               </span>
             </button>
-          ))}
-        </div>
+          )}
+        />
       ) : null}
 
       {tab === 'tracks' ? (
         <>
           <div className="flex select-none flex-col">
-            <div className="sticky z-[2] grid grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_88px_minmax(0,1.2fr)_56px] items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3 top-[calc(var(--mn-header-h,4rem)+var(--mn-toolbar-h,4.5rem))]">
+            <div className={`sticky z-[2] grid ${TRACK_COLS} items-center gap-3 border-b border-surface-2 bg-bg px-3 pb-2.5 pt-3 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3 top-[calc(var(--mn-header-h,4rem)+var(--mn-toolbar-h,4.5rem))]`}>
               <TickBox on={allOn} partial={someOn} title="Select all shown" onClick={(event) => { event.stopPropagation(); toggleAll(); }} />
               <span className="text-center">#</span>
               <span>Title</span>
               <span>Artist</span>
               <span>Album</span>
+              <span>Genre</span>
               <span>Folder</span>
               <span>Year</span>
               <span>Rating</span>
               <span>Playlists</span>
               <span className="text-right">Time</span>
             </div>
-            {shownTracks.map((track, index) => {
+            <VirtualGrid
+              items={shownTracks}
+              itemKey={(track) => track.id}
+              estimateRowHeight={() => 44}
+              overscan={12}
+              renderItem={(track, index) => {
               const on = Boolean(sel[track.id]);
               const now = current?.track.id === track.id;
               const mine = (plOf.get(track.id) || []).slice(0, 2);
@@ -595,7 +705,7 @@ export const MusicPage = () => {
               return (
                 <div
                   key={track.id}
-                  className="grid min-h-11 cursor-default grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.8fr)_56px_88px_minmax(0,1.2fr)_56px] items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1"
+                  className={`grid min-h-11 cursor-default ${TRACK_COLS} items-center gap-3 rounded-md px-3 py-1 hover:bg-surface-1`}
                   style={{ background: on ? '#E8BC5A14' : undefined }}
                   onClick={(event) => clickRow(index, track.id, event)}
                   onDoubleClick={() => playItems(queueFromTracks(shownTracks), index)}
@@ -617,6 +727,7 @@ export const MusicPage = () => {
                   >
                     {track.albumTitle}
                   </Link>
+                  <span className="truncate text-[13px] text-text-2" title={track.genre || undefined}>{track.genre || ''}</span>
                   <span className="truncate font-mono text-xs text-text-3" title={track.folder || undefined}>{track.folder || ''}</span>
                   <span className="font-mono text-xs text-text-3">{track.albumYear || ''}</span>
                   <StarRating size="sm" value={rated[track.id] || 0} onChange={(stars) => setStars(track.id, stars)} />
@@ -631,7 +742,8 @@ export const MusicPage = () => {
                   <span className="text-right font-mono text-xs text-text-3">{track.duration ? timeLabel(track.duration) : ''}</span>
                 </div>
               );
-            })}
+              }}
+            />
             {!shownTracks.length ? (
               <div className="px-6 py-[72px] text-center text-sm text-text-3">No tracks match these filters.</div>
             ) : null}
