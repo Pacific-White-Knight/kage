@@ -15,13 +15,16 @@ import { VirtualGrid } from '../components/VirtualGrid';
 import { posterTone, timeLabel, titleSortKey } from '../lib/format';
 import { trackAsQueue } from '../lib/music-queue';
 import { useMusic } from '../store/music';
-import { isBoolean, oneOf, stringList, useViewState } from '../store/views';
+import { isBoolean, numberList, oneOf, stringList, useViewState } from '../store/views';
 import { AlbumKind, IAlbumCard, IMusicPlaylist, IMusicTrack } from '../types';
 
 type Tab = 'albums' | 'artists' | 'tracks' | 'playlists';
 type SortKey = 'title' | 'artist' | 'year' | 'added' | 'folder' | 'rating' | 'genre';
 type PlFilter = 'any' | 'none' | string;
 const NO_GENRE = 'none';
+const ALL_GENRE = '__all__';
+const NONE_GENRE = '__none__';
+const STAR_LEVELS = [5, 4, 3, 2, 1, 0] as const;
 const TRACK_COLS = 'grid-cols-[36px_40px_minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.5fr)_56px_88px_minmax(0,1fr)_56px]';
 
 const TABS: Array<[Tab, string]> = [
@@ -83,9 +86,12 @@ export const MusicPage = () => {
   const [plFilter, setPlFilter] = useViewState<PlFilter>('music.playlistFilter', 'any', (value) => typeof value === 'string');
   const [plFilterOpen, setPlFilterOpen] = useState(false);
   const [likedOnly, setLikedOnly] = useViewState<boolean>('music.likedOnly', false, isBoolean);
-  const [ratedOnly, setRatedOnly] = useViewState<boolean>('music.ratedOnly', false, isBoolean);
+  const [starFilter, setStarFilter] = useViewState<number[]>('music.stars', [], numberList);
+  const [ratingOpen, setRatingOpen] = useState(false);
   const [genres, setGenres] = useViewState<string[]>('music.genres', [], stringList);
   const [genreOpen, setGenreOpen] = useState(false);
+  const [artistPicks, setArtistPicks] = useViewState<string[]>('music.trackArtists', [], stringList);
+  const [artistOpen, setArtistOpen] = useState(false);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [anchor, setAnchor] = useState<number | null>(null);
   const [picker, setPicker] = useState<{ ids: string[]; label: string } | null>(null);
@@ -105,10 +111,16 @@ export const MusicPage = () => {
     if (!playlists.length || plFilter === 'any' || plFilter === 'none') return;
     if (!playlists.some((row) => row.id === plFilter)) setPlFilter('any');
   }, [playlists, plFilter, setPlFilter]);
+  useEffect(() => {
+    if (!artistPicks.some((artist) => artist === '__all__' || artist === '__none__')) return;
+    setArtistPicks((prev) => prev.filter((artist) => artist !== '__all__' && artist !== '__none__'));
+  }, [artistPicks, setArtistPicks]);
   const closeSort = useCallback(() => setSortOpen(false), []);
   const closePlFilter = useCallback(() => setPlFilterOpen(false), []);
   const closeType = useCallback(() => setTypeOpen(false), []);
   const closeGenre = useCallback(() => setGenreOpen(false), []);
+  const closeArtist = useCallback(() => setArtistOpen(false), []);
+  const closeRating = useCallback(() => setRatingOpen(false), []);
 
   const goTab = (next: Tab) => {
     const nextParams = new URLSearchParams(params);
@@ -121,6 +133,8 @@ export const MusicPage = () => {
     setSel({});
     setTypeOpen(false);
     setGenreOpen(false);
+    setArtistOpen(false);
+    setRatingOpen(false);
   };
 
   useEffect(() => {
@@ -152,6 +166,8 @@ export const MusicPage = () => {
         setPlFilterOpen(false);
         setTypeOpen(false);
         setGenreOpen(false);
+        setArtistOpen(false);
+        setRatingOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -217,17 +233,26 @@ export const MusicPage = () => {
 
   const allTracks = tracks || [];
   const trackGenre = (track: IMusicTrack) => (track.genre || '').trim();
-  const trackMatch = (track: IMusicTrack, skip: { type?: boolean; genre?: boolean } = {}) => {
+  const trackArtist = (track: IMusicTrack) => (track.artistName || '').trim() || 'Unknown Artist';
+  const trackMatch = (track: IMusicTrack, skip: { type?: boolean; genre?: boolean; artist?: boolean; rating?: boolean } = {}) => {
     const album = albumMap.get(track.albumId);
     const kind = album?.albumKind || 'album';
     if (!skip.type && ttypes.length && !ttypes.includes(kind)) return false;
     if (likedOnly && !liked[track.id]) return false;
-    if (ratedOnly && !rated[track.id]) return false;
+    if (!skip.rating && starFilter.length) {
+      const stars = rated[track.id] || 0;
+      if (!starFilter.includes(stars)) return false;
+    }
     if (!skip.genre && genres.length) {
+      if (genres.includes(NONE_GENRE)) return false;
       const value = trackGenre(track);
       const none = genres.includes(NO_GENRE) && !value;
-      const named = genres.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === value.toLowerCase());
+      const named = genres.some((genre) => genre !== NO_GENRE && genre !== NONE_GENRE && genre.toLowerCase() === value.toLowerCase());
       if (!none && !named) return false;
+    }
+    if (!skip.artist && artistPicks.length) {
+      const name = trackArtist(track);
+      if (!artistPicks.some((artist) => artist.toLowerCase() === name.toLowerCase())) return false;
     }
     const lists = plOf.get(track.id) || [];
     if (plFilter === 'none' && lists.length) return false;
@@ -255,7 +280,7 @@ export const MusicPage = () => {
       return sortTitle(a.title).localeCompare(sortTitle(b.title));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, genres, plFilter, plOf, q, sort]);
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, starFilter, rated, genres, artistPicks, plFilter, plOf, q, sort]);
 
   const ttypeCounts = Object.fromEntries(TRACK_TYPES.map(([key]) => [
     key,
@@ -273,6 +298,15 @@ export const MusicPage = () => {
     });
     return [...seen.values()].sort((a, b) => a.localeCompare(b));
   }, [allTracks]);
+  const allGenreKeys = useMemo(() => [...genreNames, NO_GENRE], [genreNames]);
+  const genreNone = genres.length === 1 && genres[0] === NONE_GENRE;
+  const genreIsOn = (key: string) => {
+    if (genreNone) return false;
+    if (!genres.length) return true;
+    if (key === NO_GENRE) return genres.includes(NO_GENRE);
+    return genres.some((genre) => genre !== NO_GENRE && genre !== NONE_GENRE && genre.toLowerCase() === key.toLowerCase());
+  };
+  const genreAllOn = !genreNone && allGenreKeys.every((key) => genreIsOn(key));
 
   const genreCounts = useMemo(() => {
     const counts: Record<string, number> = { [NO_GENRE]: 0 };
@@ -288,7 +322,43 @@ export const MusicPage = () => {
     });
     return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTracks, albumMap, ttypes, likedOnly, liked, ratedOnly, rated, plFilter, plOf, q, genreNames]);
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, starFilter, rated, artistPicks, plFilter, plOf, q, genreNames]);
+
+  const starCounts = useMemo(() => {
+    const counts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    allTracks.forEach((track) => {
+      if (!trackMatch(track, { rating: true })) return;
+      const stars = rated[track.id] || 0;
+      if (stars >= 0 && stars <= 5) counts[stars] += 1;
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, rated, genres, artistPicks, plFilter, plOf, q]);
+
+  const artistNames = useMemo(() => {
+    const seen = new Map<string, string>();
+    allTracks.forEach((track) => {
+      const name = trackArtist(track);
+      const key = name.toLowerCase();
+      if (!seen.has(key)) seen.set(key, name);
+    });
+    return [...seen.values()].sort((a, b) => artistKey(a).localeCompare(artistKey(b)) || a.localeCompare(b));
+  }, [allTracks]);
+  const artistIsOn = (key: string) => (
+    artistPicks.some((artist) => artist.toLowerCase() === key.toLowerCase())
+  );
+
+  const artistCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const canon = new Map(artistNames.map((name) => [name.toLowerCase(), name]));
+    allTracks.forEach((track) => {
+      if (!trackMatch(track, { artist: true })) return;
+      const key = canon.get(trackArtist(track).toLowerCase()) || trackArtist(track);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTracks, albumMap, ttypes, likedOnly, liked, starFilter, rated, genres, plFilter, plOf, q, artistNames]);
 
   const shownIds = shownTracks.map((track) => track.id);
   const selKeys = Object.keys(sel).filter((id) => sel[id]);
@@ -372,19 +442,19 @@ export const MusicPage = () => {
   const sortOptions = tab === 'tracks' ? TRACK_SORTS : SORTS;
   const menuSort = tab === 'tracks' || sort !== 'folder' ? sort : 'title';
   const sortLabel = sortOptions.find((row) => row[0] === menuSort)?.[1] || '';
+  const facetCheck = (value: string, label: string, n: number, on: boolean) => ({
+    value,
+    label,
+    n,
+    on,
+    color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
+    ring: on ? '#E8BC5A' : '#4A4943',
+    box: on ? '#E8BC5A' : 'transparent',
+  });
   const facetItems = (rows: Array<[AlbumKind, string]>, selected: AlbumKind[], counts: Record<AlbumKind, number>) => (
     rows.map(([value, label]) => {
       const on = selected.includes(value);
-      const n = counts[value] || 0;
-      return {
-        value,
-        label,
-        n,
-        on,
-        color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
-        ring: on ? '#E8BC5A' : '#4A4943',
-        box: on ? '#E8BC5A' : 'transparent',
-      };
+      return facetCheck(value, label, counts[value] || 0, on);
     })
   );
   const toggleKind = (value: string, selected: AlbumKind[], set: (next: AlbumKind[]) => void) => {
@@ -433,54 +503,81 @@ export const MusicPage = () => {
               open={typeOpen}
               active={ttypes.length > 0}
               items={facetItems(TRACK_TYPES, ttypes, ttypeCounts)}
-              onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); setGenreOpen(false); }}
+              onToggle={() => { setTypeOpen((open) => !open); setSortOpen(false); setPlFilterOpen(false); setGenreOpen(false); setArtistOpen(false); setRatingOpen(false); }}
               onClose={closeType}
               onPick={(value) => toggleKind(value, ttypes, setTtypes)}
               onClear={() => { setTtypes([]); setTypeOpen(false); }}
             />
             <FilterMenu
               label="Genre"
-              count={genres.length}
+              count={genreNone ? 0 : (genreAllOn ? 0 : genres.length)}
               open={genreOpen}
-              active={genres.length > 0}
+              active={!genreAllOn}
               items={[
-                ...genreNames.map((name) => {
-                  const on = genres.some((genre) => genre.toLowerCase() === name.toLowerCase());
-                  const n = genreCounts[name] || 0;
-                  return {
-                    value: name,
-                    label: name,
-                    n,
-                    on,
-                    color: on ? '#F2F0EB' : (n ? '#A8A6A0' : '#4A4943'),
-                    ring: on ? '#E8BC5A' : '#4A4943',
-                    box: on ? '#E8BC5A' : 'transparent',
-                  };
-                }),
-                {
-                  value: NO_GENRE,
-                  label: 'No genre',
-                  n: genreCounts[NO_GENRE] || 0,
-                  on: genres.includes(NO_GENRE),
-                  color: genres.includes(NO_GENRE) ? '#F2F0EB' : ((genreCounts[NO_GENRE] || 0) ? '#A8A6A0' : '#4A4943'),
-                  ring: genres.includes(NO_GENRE) ? '#E8BC5A' : '#4A4943',
-                  box: genres.includes(NO_GENRE) ? '#E8BC5A' : 'transparent',
-                },
+                facetCheck(
+                  ALL_GENRE,
+                  '(all)',
+                  allTracks.filter((track) => trackMatch(track, { genre: true })).length,
+                  genreAllOn,
+                ),
+                ...genreNames.map((name) => (
+                  facetCheck(
+                    name,
+                    name,
+                    genreCounts[name] || 0,
+                    genreIsOn(name),
+                  )
+                )),
+                facetCheck(NO_GENRE, 'No genre', genreCounts[NO_GENRE] || 0, genreIsOn(NO_GENRE)),
               ]}
-              onToggle={() => { setGenreOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setPlFilterOpen(false); }}
+              onToggle={() => { setGenreOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setPlFilterOpen(false); setArtistOpen(false); setRatingOpen(false); }}
               onClose={closeGenre}
               onPick={(value) => {
+                if (value === ALL_GENRE) {
+                  setGenres(genreAllOn ? [NONE_GENRE] : []);
+                  return;
+                }
                 setGenres((prev) => {
-                  if (value === NO_GENRE) {
-                    return prev.includes(NO_GENRE) ? prev.filter((item) => item !== NO_GENRE) : [...prev, NO_GENRE];
-                  }
-                  const has = prev.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === value.toLowerCase());
-                  return has
-                    ? prev.filter((genre) => genre === NO_GENRE || genre.toLowerCase() !== value.toLowerCase())
-                    : [...prev, value];
+                  const empty = prev.length === 1 && prev[0] === NONE_GENRE;
+                  const current = empty ? [] : (!prev.length ? allGenreKeys : prev.filter((item) => item !== NONE_GENRE));
+                  const next = value === NO_GENRE
+                    ? (current.includes(NO_GENRE) ? current.filter((item) => item !== NO_GENRE) : [...current, NO_GENRE])
+                    : (
+                      current.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === value.toLowerCase())
+                        ? current.filter((genre) => genre === NO_GENRE || genre.toLowerCase() !== value.toLowerCase())
+                        : [...current, value]
+                    );
+                  if (!next.length) return [NONE_GENRE];
+                  const hasAll = allGenreKeys.every((key) => (
+                    key === NO_GENRE
+                      ? next.includes(NO_GENRE)
+                      : next.some((genre) => genre !== NO_GENRE && genre.toLowerCase() === key.toLowerCase())
+                  ));
+                  return hasAll ? [] : next;
                 });
               }}
               onClear={() => { setGenres([]); setGenreOpen(false); }}
+            />
+            <FilterMenu
+              label="Artist"
+              count={artistPicks.length}
+              open={artistOpen}
+              active={artistPicks.length > 0}
+              searchable
+              items={artistNames.map((name) => (
+                facetCheck(name, name, artistCounts[name] || 0, artistIsOn(name))
+              ))}
+              onToggle={() => { setArtistOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setPlFilterOpen(false); setGenreOpen(false); setRatingOpen(false); }}
+              onClose={closeArtist}
+              onPick={(value) => {
+                setArtistPicks((prev) => {
+                  const has = prev.some((artist) => artist.toLowerCase() === value.toLowerCase());
+                  return has
+                    ? prev.filter((artist) => artist.toLowerCase() !== value.toLowerCase())
+                    : [...prev, value];
+                });
+              }}
+              onClear={() => { setArtistPicks([]); setArtistOpen(false); }}
             />
             <div className="mx-1 h-5 w-px bg-line" />
             <Menu open={plFilterOpen} onClose={closePlFilter}>
@@ -491,7 +588,7 @@ export const MusicPage = () => {
                   background: plFilter === 'any' ? 'transparent' : '#E8BC5A1f',
                   borderColor: plFilter === 'any' ? '#2E2E36' : '#E8BC5A',
                 }}
-                onClick={() => { setPlFilterOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setGenreOpen(false); }}
+                onClick={() => { setPlFilterOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setGenreOpen(false); setArtistOpen(false); setRatingOpen(false); }}
               >
                 {plFilter === 'any' ? 'Any playlist' : plFilter === 'none' ? 'Not in a playlist' : `In ${filterPlaylist?.name || '…'}`}
                 <span className="text-text-3">▾</span>
@@ -528,18 +625,27 @@ export const MusicPage = () => {
               </svg>
               Liked
             </button>
-            <button
-              type="button"
-              className="flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium"
-              style={{
-                background: ratedOnly ? '#E8BC5A' : 'transparent',
-                color: ratedOnly ? '#1A1200' : '#F2F0EB',
-                borderColor: ratedOnly ? '#E8BC5A' : '#2E2E36',
+            <FilterMenu
+              label="Rated"
+              count={starFilter.length}
+              open={ratingOpen}
+              active={starFilter.length > 0}
+              items={STAR_LEVELS.map((stars) => (
+                facetCheck(
+                  String(stars),
+                  stars === 0 ? 'No rating' : stars === 1 ? '1 star' : `${stars} stars`,
+                  starCounts[stars] || 0,
+                  starFilter.includes(stars),
+                )
+              ))}
+              onToggle={() => { setRatingOpen((open) => !open); setTypeOpen(false); setSortOpen(false); setPlFilterOpen(false); setGenreOpen(false); setArtistOpen(false); }}
+              onClose={closeRating}
+              onPick={(value) => {
+                const stars = Number(value);
+                setStarFilter((prev) => prev.includes(stars) ? prev.filter((item) => item !== stars) : [...prev, stars]);
               }}
-              onClick={() => setRatedOnly((on) => !on)}
-            >
-              ★ Rated
-            </button>
+              onClear={() => { setStarFilter([]); setRatingOpen(false); }}
+            />
             {target ? (
               <button
                 type="button"
@@ -581,7 +687,7 @@ export const MusicPage = () => {
             label={sortLabel}
             widthClass="w-[200px]"
             onClose={closeSort}
-            onToggle={() => { setSortOpen((open) => !open); setTypeOpen(false); setPlFilterOpen(false); setGenreOpen(false); }}
+            onToggle={() => { setSortOpen((open) => !open); setTypeOpen(false); setPlFilterOpen(false); setGenreOpen(false); setArtistOpen(false); setRatingOpen(false); }}
             options={sortOptions.map(([key, label]) => ({
               key,
               label,

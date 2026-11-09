@@ -9,7 +9,8 @@ import { mapPool } from '../common/limit';
 import { dataDirEnsure } from '../config/data-dir';
 import { likePattern, searchNeedle } from '../library/global-search';
 import { imageTint, trackArtStore } from './cover-art';
-import { genreForTrack } from './genre';
+import { albumFromFolder } from './folder-tags';
+import { genreClean, genreForTrack, RARE_GENRE_MAX } from './genre';
 import { RadioService, RadioType } from './radio.service';
 import { SimilarService } from './similar.service';
 
@@ -746,6 +747,9 @@ export class MusicService implements OnModuleInit {
   }
 
   private async backfill() {
+    await this.folderAlbumBackfill();
+    await this.genreNormalizeBackfill();
+    await this.rareGenreBackfill();
     const albums: Array<{ id: string; coverPath: string | null }> = await this.db.query(
       'SELECT id, coverPath FROM albums WHERE coverColor IS NULL',
     );
@@ -771,6 +775,10 @@ export class MusicService implements OnModuleInit {
       }
       await this.db.query('UPDATE tracks SET genre = ? WHERE id = ?', [genre, row.id]);
     });
+    if (tracks.length) {
+      await this.genreNormalizeBackfill();
+      await this.rareGenreBackfill();
+    }
     // Each track's own embedded picture (when it differs from the album cover).
     const arts: Array<{ id: string; path: string | null; albumCover: string | null }> = await this.db.query(`
       SELECT t.id, (SELECT f.path FROM media_files f WHERE f.trackId = t.id LIMIT 1) AS path, a.coverPath AS albumCover
@@ -798,6 +806,112 @@ export class MusicService implements OnModuleInit {
       this.logger.log(`music backfill: ${albums.length} cover colours, ${tracks.length} track genres, ${ownArt}/${arts.length} tracks with their own art`);
     }
     if (offline) this.logger.warn(`music backfill: ${offline} track file(s) not reachable, will retry`);
+  }
+
+  /** Fold duplicate / overly-specific genre tags into the canonical names. */
+  private async genreNormalizeBackfill() {
+    const rows: Array<{ genre: string; n: number }> = await this.db.query(`
+      SELECT genre, COUNT(*) AS n FROM tracks
+       WHERE genre IS NOT NULL AND genre <> ''
+       GROUP BY genre COLLATE NOCASE`);
+    let tracks = 0;
+    let genres = 0;
+    for (const row of rows) {
+      const next = genreClean(row.genre);
+      if (next === row.genre) continue;
+      await this.db.query('UPDATE tracks SET genre = ? WHERE genre = ? COLLATE NOCASE', [next, row.genre]);
+      tracks += Number(row.n);
+      genres += 1;
+    }
+    if (genres) {
+      this.logger.log(
+        `music backfill: merged ${genres} genre${genres === 1 ? '' : 's'} on ${tracks} track${tracks === 1 ? '' : 's'}`,
+      );
+    }
+  }
+
+  /** Clear genre tags that only appear on a couple of playable tracks. */
+  private async rareGenreBackfill() {
+    const rares: Array<{ genre: string }> = await this.db.query(`
+      SELECT t.genre AS genre
+        FROM tracks t
+       WHERE t.genre IS NOT NULL AND t.genre <> '' AND ${PLAYABLE}
+       GROUP BY t.genre COLLATE NOCASE
+      HAVING COUNT(*) <= ${RARE_GENRE_MAX}`);
+    if (!rares.length) return;
+    const names = rares.map((row) => row.genre);
+    const placeholders = names.map(() => '?').join(',');
+    const marked: Array<{ n: number }> = await this.db.query(
+      `SELECT COUNT(*) AS n FROM tracks WHERE genre IS NOT NULL AND genre <> '' AND genre COLLATE NOCASE IN (${placeholders})`,
+      names,
+    );
+    await this.db.query(
+      `UPDATE tracks SET genre = '' WHERE genre IS NOT NULL AND genre <> '' AND genre COLLATE NOCASE IN (${placeholders})`,
+      names,
+    );
+    const n = Number(marked[0]?.n || 0);
+    this.logger.log(
+      `music backfill: cleared genre on ${n} track${n === 1 ? '' : 's'} (${rares.length} rare genre${rares.length === 1 ? '' : 's'})`,
+    );
+  }
+
+  /** Tracks tagged Unknown Artist/Album whose folders are `Artist/Album[/Disc]`. */
+  private async folderAlbumBackfill() {
+    const rows: Array<{ id: string; path: string | null; rootPath: string | null }> = await this.db.query(`
+      SELECT t.id, f.path, r.path AS rootPath
+        FROM tracks t
+        JOIN albums a ON a.id = t.albumId
+        JOIN artists ar ON ar.id = a.artistId
+        JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = t.id LIMIT 1)
+        LEFT JOIN library_roots r ON r.id = f.libraryRootId
+       WHERE ar.name = 'Unknown Artist' OR a.title = 'Unknown Album'`);
+    let moved = 0;
+    for (const row of rows) {
+      if (!row.path) continue;
+      const parsed = albumFromFolder(row.path, row.rootPath);
+      if (!parsed) continue;
+      const artistId = await this.artistEnsure(parsed.artistName);
+      const albumId = await this.albumEnsure(artistId, parsed.albumTitle, parsed.year);
+      await this.db.query('UPDATE tracks SET artistId = ?, albumId = ? WHERE id = ?', [artistId, albumId, row.id]);
+      await this.db.query('UPDATE music_plays SET albumId = ? WHERE trackId = ?', [albumId, row.id]);
+      moved += 1;
+    }
+    if (!moved) return;
+    await this.db.query('DELETE FROM albums WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.albumId = albums.id)');
+    await this.db.query(`
+      DELETE FROM artists WHERE NOT EXISTS (SELECT 1 FROM albums a WHERE a.artistId = artists.id)
+        AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artistId = artists.id)`);
+    this.logger.log(`music backfill: set artist/album from folders on ${moved} track${moved === 1 ? '' : 's'}`);
+  }
+
+  private async artistEnsure(name: string) {
+    const existing: Array<{ id: string }> = await this.db.query(
+      'SELECT id FROM artists WHERE name = ? COLLATE NOCASE LIMIT 1',
+      [name],
+    );
+    if (existing[0]) return existing[0].id;
+    const id = randomUUID();
+    await this.db.query('INSERT INTO artists (id, name) VALUES (?, ?)', [id, name]);
+    return id;
+  }
+
+  private async albumEnsure(artistId: string, title: string, year: number | null) {
+    const existing: Array<{ id: string; year: number | null }> = await this.db.query(
+      'SELECT id, year FROM albums WHERE artistId = ? AND title = ? COLLATE NOCASE LIMIT 1',
+      [artistId, title],
+    );
+    if (existing[0]) {
+      if (year && !existing[0].year) {
+        await this.db.query('UPDATE albums SET year = ? WHERE id = ?', [year, existing[0].id]);
+      }
+      return existing[0].id;
+    }
+    const id = randomUUID();
+    await this.db.query(
+      `INSERT INTO albums (id, artistId, title, year, createdAt) VALUES (?, ?, ?, ?, datetime('now'))`,
+      [id, artistId, title, year],
+    );
+    return id;
   }
 
   // ---------- row mapping ----------

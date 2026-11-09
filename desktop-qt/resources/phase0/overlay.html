@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phase 0 overlay</title>
+<style>
+  /* Transparent page: mpv's video shows through everywhere except the panels. */
+  html, body { margin: 0; height: 100%; background: transparent; color: #F2F0EB;
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  .bar { position: absolute; left: 0; right: 0; top: 0; height: 44px; display: flex; align-items: center;
+    gap: 8px; padding: 0 0 0 16px; background: #0B0B0Dcc; }
+  .bar .title { flex: 1; font-weight: 600; }
+  .bar button { height: 44px; width: 48px; background: none; border: 0; color: #A8A6A0; font-size: 16px; }
+  .bar button:hover { background: #26262D; color: #F2F0EB; }
+  .panel { position: absolute; left: 24px; top: 64px; width: 420px; padding: 14px 16px; border-radius: 10px;
+    background: #141417e6; border: 1px solid #26262D; font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; }
+  .panel b { color: #E8BC5A; font-weight: 600; }
+  .white { position: absolute; right: 24px; top: 64px; width: 160px; padding: 10px; border-radius: 10px;
+    background: #141417e6; border: 1px solid #26262D; text-align: center; font-size: 12px; color: #A8A6A0; }
+  .white div { height: 90px; margin-bottom: 8px; background: #FFFFFF; border-radius: 4px; }
+  .controls { position: absolute; left: 24px; right: 24px; bottom: 24px; display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; border-radius: 12px; background: #0B0B0Dcc; border: 1px solid #26262D; }
+  .controls button { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #26262D;
+    background: #1C1C21; color: #F2F0EB; font-size: 13px; }
+  .controls button:hover { background: #26262D; }
+  .controls button.accent { background: #E8BC5A; color: #0B0B0D; border-color: #E8BC5A; font-weight: 600; }
+  input[type=range] { flex: 1; accent-color: #E8BC5A; }
+  .time { font: 12px Consolas, monospace; color: #A8A6A0; min-width: 120px; text-align: right; }
+</style>
+</head>
+<body>
+  <div class="bar mn-drag">
+    <span class="title">Media Ninja Qt — Phase 0 HDR test</span>
+    <button title="Minimise" onclick="mediaNinja.window.minimize()">–</button>
+    <button title="Maximise" onclick="mediaNinja.window.maximize()">□</button>
+    <button title="Close" onclick="mediaNinja.window.close()">✕</button>
+  </div>
+
+  <div class="panel" id="info">Waiting for the bridge…</div>
+
+  <div class="white">
+    <div></div>
+    SDR white (#FFF). It should look like normal white, not dim grey or blinding.
+  </div>
+
+  <div class="controls">
+    <button class="accent" id="playPause">Pause</button>
+    <button id="back">−10s</button>
+    <button id="fwd">+30s</button>
+    <button id="mute">Mute</button>
+    <input type="range" id="seek" min="0" max="1" step="0.1" value="0">
+    <span class="time" id="time">0:00 / 0:00</span>
+    <button id="hdrOn">HDR on</button>
+    <button id="hdrOff">HDR off</button>
+    <button id="full">Fullscreen</button>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+  };
+  const state = { time: 0, duration: 0, paused: false, seeking: false, fullscreen: false };
+  const p = mediaNinja.player;
+
+  p.on('time', (t) => { state.time = t || 0; if (!state.seeking) $('seek').value = state.time; paintTime(); });
+  p.on('duration', (d) => { state.duration = d || 0; $('seek').max = state.duration || 1; paintTime(); });
+  p.on('paused', (v) => { state.paused = !!v; $('playPause').textContent = state.paused ? 'Play' : 'Pause'; });
+  p.on('error', (e) => { $('info').textContent = 'mpv error: ' + e; });
+  p.on('muted', (m) => { state.muted = !!m; $('mute').textContent = state.muted ? 'Unmute' : 'Mute'; });
+  const paintTime = () => { $('time').textContent = fmt(state.time) + ' / ' + fmt(state.duration); };
+  // Playback may have started before this page connected: take the current state.
+  p.state().then((s) => {
+    state.time = s.time || 0; state.duration = s.duration || 0; state.paused = !!s.paused; state.muted = !!s.muted;
+    $('seek').max = state.duration || 1; $('seek').value = state.time;
+    $('playPause').textContent = state.paused ? 'Play' : 'Pause';
+    $('mute').textContent = state.muted ? 'Unmute' : 'Mute';
+    paintTime();
+  });
+
+  $('playPause').onclick = () => (state.paused ? p.play() : p.pause());
+  $('back').onclick = () => p.seek(state.time - 10);
+  $('fwd').onclick = () => p.seek(state.time + 30);
+  $('mute').onclick = () => p.setMuted(!state.muted);
+  $('seek').oninput = () => { state.seeking = true; };
+  $('seek').onchange = () => { p.seek(Number($('seek').value)); state.seeking = false; };
+  $('hdrOn').onclick = () => mediaNinja.display.setHdr(true);
+  $('hdrOff').onclick = () => mediaNinja.display.setHdr(false);
+  $('full').onclick = () => { state.fullscreen = !state.fullscreen; mediaNinja.window.setFullscreen(state.fullscreen); };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === ' ') { e.preventDefault(); $('playPause').click(); }
+    if (e.key === 'f') $('full').click();
+    if (e.key === 'Escape' && state.fullscreen) $('full').click();
+  });
+
+  const line = (k, v) => '<b>' + k + '</b> ' + (v === undefined || v === null || v === '' ? '—' : v) + '\n';
+  const params = (v) => v ? [v.w && v.h ? v.w + 'x' + v.h : '', v.pixelformat, v.gamma, v.primaries,
+    v['sig-peak'] ? 'sig-peak ' + Number(v['sig-peak']).toFixed(2) : '', v['max-cll'] ? 'MaxCLL ' + v['max-cll'] : '',
+    v['max-luma'] ? 'max-luma ' + v['max-luma'] : ''].filter(Boolean).join('  ') : '';
+  const refresh = async () => {
+    const [d, dbg] = await Promise.all([mediaNinja.display.info(), mediaNinja.debug.info()]);
+    $('info').innerHTML =
+      line('display', d.found ? d.gdiName + '  ' + (d.monitorName || '') : 'not matched') +
+      line('Windows HDR', d.found ? (d.hdrSupported ? (d.hdrOn ? 'ON' : 'off') : 'not supported') : '') +
+      line('color mode', ['SDR', 'WCG', 'HDR'][d.colorMode] ?? d.colorMode) +
+      line('bits/channel', d.bitsPerColor) +
+      line('refresh', d.refreshHz ? Number(d.refreshHz).toFixed(3) + ' Hz' : '') +
+      '\n' +
+      line('file', dbg.path) +
+      line('codec', [dbg['video-codec'], dbg['file-format']].filter(Boolean).join(' · ')) +
+      line('video in', params(dbg['video-params'])) +
+      line('video out', params(dbg['video-out-params'])) +
+      line('vo / gpu', [dbg['current-vo'], dbg['gpu-context']].filter(Boolean).join(' / ')) +
+      line('hwdec', dbg['hwdec-current']) +
+      line('audio', [dbg['audio-codec-name'], dbg['audio-params'] && dbg['audio-params'].channels].filter(Boolean).join(' ')) +
+      line('display fps', dbg['display-fps'] ? Number(dbg['display-fps']).toFixed(3) : '') +
+      line('dropped / delayed', (dbg['frame-drop-count'] ?? '—') + ' / ' + (dbg['vo-delayed-frame-count'] ?? '—'));
+  };
+  setInterval(refresh, 1000);
+  refresh();
+</script>
+</body>
+</html>

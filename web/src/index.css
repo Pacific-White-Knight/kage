@@ -7,6 +7,35 @@ html, body, #root {
   background: #0B0B0D;
 }
 
+/* Qt desktop app (html.mn-qt, set in main.tsx): the document itself is always see-through and the
+   app's dark background is painted on #root instead. If html/body start opaque, QtWebEngine keeps
+   stale pixels wherever the page later turns see-through: the player then froze on the previous
+   page's (or the loader's) last frame over the video. Browser and Electron keep the rules above. */
+html.mn-qt,
+html.mn-qt body {
+  background: transparent;
+}
+
+html.mn-qt #root {
+  background: #0B0B0D;
+  min-height: 100vh;
+}
+
+/* Qt desktop app playing through mpv: the video is drawn in a native window *under* this page,
+   so the page behind the player is see-through. (On /play the layout renders only the player and
+   floating window buttons, so nothing else needs hiding.) Set by web/src/player/nativeEngine.ts. */
+html.mn-native-video,
+html.mn-native-video body,
+html.mn-native-video #root {
+  background: transparent !important;
+}
+
+/* The player's fullscreen button uses element fullscreen, and Chromium paints a black backdrop
+   behind a fullscreen element: that covered mpv's video (audio kept playing). */
+html.mn-native-video *::backdrop {
+  background: transparent !important;
+}
+
 * {
   -webkit-tap-highlight-color: transparent;
 }

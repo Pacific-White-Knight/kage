@@ -16,6 +16,8 @@ import { LibraryService } from '../library/library.service';
 import { TranscodeService } from './transcode.service';
 
 const DIRECT_AUDIO_EXT = new Set(['.mp3', '.aac', '.ogg', '.opus', '.wav', '.flac', '.m4a']);
+/** AAC / ALAC containers: players without those codecs (stock QtWebEngine) get MP3 instead. */
+const AAC_AUDIO_EXT = new Set(['.aac', '.m4a']);
 
 @Controller('api')
 @UseGuards(AuthGuard)
@@ -37,7 +39,7 @@ export class PlaybackController {
   async playback(
     @Param('fileId') fileId: string,
     @CurrentUser() user: IAuthUser,
-    @Query('profile') profile: 'browser' | 'remote' = 'browser',
+    @Query('profile') profile: 'browser' | 'remote' | 'native' = 'browser',
     @Query('start') start = '0',
     @Query('hevc') hevc = '0',
     @Query('quality') qualityRaw = 'original',
@@ -46,6 +48,23 @@ export class PlaybackController {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file) throw new NotFoundException('File not found');
     const startSeconds = Number(start) || 0;
+    if (profile === 'native') {
+      // Native players (the Qt app's mpv) play anything: always direct, never HLS. They open the
+      // local `file.path` when it exists on their machine, else the stream URL, and seek and pick
+      // audio/subtitle tracks themselves.
+      return {
+        mode: 'direct',
+        url: `/api/stream/${file.id}`,
+        duration: file.duration,
+        startSeconds,
+        file: this.library.filePublic(file, true),
+        ...await this.playbackExtras(file),
+        qualities: [],
+        quality: 'original',
+        audioTracks: await this.audioTracksFor(file),
+        audioIndex: 0,
+      };
+    }
     const canHevc = hevc === '1' || hevc === 'true';
     const quality = this.transcode.qualityParse(qualityRaw);
     const canDirect = this.transcode.canDirectPlay(file, profile, canHevc);
@@ -233,9 +252,13 @@ export class PlaybackController {
     @Query('bitrate') bitrateRaw: string,
     @Query('start') startRaw: string,
     @Query('format') formatRaw: string,
+    @Query('aac') aacRaw: string,
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    // ?aac=0: the player can't decode AAC/ALAC (the Qt app's browser), so .m4a/.aac files are
+    // converted to MP3 below instead of being sent as they are.
+    const playerHasAac = aacRaw !== '0';
     const track = await this.tracks.findOne({ where: { id: trackId }, relations: ['files'] });
     if (!track || !track.files?.length) throw new NotFoundException('Track not found');
     const file = track.files[0];
@@ -264,7 +287,8 @@ export class PlaybackController {
       });
       return;
     }
-    if (!bitrate && start < 1 && DIRECT_AUDIO_EXT.has(ext) && fs.existsSync(file.path)) {
+    const direct = DIRECT_AUDIO_EXT.has(ext) && (playerHasAac || !AAC_AUDIO_EXT.has(ext));
+    if (!bitrate && start < 1 && direct && fs.existsSync(file.path)) {
       sendRangedFile(file.path, req, res);
       return;
     }

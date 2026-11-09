@@ -13,9 +13,17 @@ const QUAL: Array<{ id: AudioQuality; label: string; sub: string; chip: string }
   { id: 128, label: 'Data saver', sub: 'AAC 128 kbps · converted', chip: 'AAC · 128' },
 ];
 
+// Stock QtWebEngine (the Qt desktop app) has no AAC/ALAC: ask the server to convert those files.
+const canPlayAac = typeof document !== 'undefined'
+  && Boolean(document.createElement('audio').canPlayType('audio/mp4; codecs="mp4a.40.2"'));
+
 const audioUrl = (trackId: string, quality: AudioQuality, start = 0) => {
   if (quality === 'original') {
-    return start > 0 ? `/api/audio/${trackId}?start=${start}` : `/api/audio/${trackId}`;
+    const params = new URLSearchParams();
+    if (start > 0) params.set('start', String(start));
+    if (!canPlayAac) params.set('aac', '0');
+    const query = params.toString();
+    return query ? `/api/audio/${trackId}?${query}` : `/api/audio/${trackId}`;
   }
   const params = new URLSearchParams({ bitrate: String(quality) });
   if (start > 0) params.set('start', String(start));

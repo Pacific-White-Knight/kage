@@ -1,4 +1,19 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
+
+// Frameless desktop windows (Electron, Qt): maximised = the window fills the screen's work area.
+// Read from the page itself, so neither shell needs an extra "is maximised" call.
+const maximizedNow = () => window.outerWidth >= window.screen.availWidth - 1
+  && window.outerHeight >= window.screen.availHeight - 1;
+
+const useMaximized = () => {
+  const [maximized, setMaximized] = useState(maximizedNow);
+  useEffect(() => {
+    const update = () => setMaximized(maximizedNow());
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return maximized;
+};
 
 const Btn = ({
   title,
@@ -23,14 +38,22 @@ const Btn = ({
 
 export const WindowControls = ({ floating = false }: { floating?: boolean }) => {
   const api = window.mediaNinja?.window;
+  const maximized = useMaximized();
   if (!api) return null;
   return (
     <div className={`mn-no-drag flex self-stretch ${floating ? 'fixed right-0 top-0 z-[80] h-16' : 'ml-1 border-l border-surface-2 pl-3'}`}>
       <Btn title="Minimise" onClick={() => { void api.minimize(); }}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" /></svg>
       </Btn>
-      <Btn title="Maximise" onClick={() => { void api.maximize(); }}>
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1" /></svg>
+      <Btn title={maximized ? 'Restore' : 'Maximise'} onClick={() => { void api.maximize(); }}>
+        {maximized ? (
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2.5 2.5V0.5h7v7h-2" fill="none" stroke="currentColor" strokeWidth="1" />
+            <rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        ) : (
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1" /></svg>
+        )}
       </Btn>
       <Btn title="Close" danger onClick={() => { void api.close(); }}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" /></svg>

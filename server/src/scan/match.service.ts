@@ -13,6 +13,7 @@ import {
 import { dataDirEnsure } from '../config/data-dir';
 import { mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
 import { trackArtStore } from '../music/cover-art';
+import { tagsFromFolder } from '../music/folder-tags';
 import { genreForTrack, isGameSoundtrackPath } from '../music/genre';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { ITmdbSeason, TmdbService } from '../metadata/tmdb.service';
@@ -484,13 +485,20 @@ export class MatchService {
     }
   }
 
-  private applyAudioMeta(meta: IAudioMetadata, fallbackTitle: string, filePath: string) {
+  private applyAudioMeta(meta: IAudioMetadata, fallbackTitle: string, filePath: string, rootPath?: string | null) {
     const pic = meta.common.picture?.[0];
+    const named = tagsFromFolder(
+      meta.common.albumartist || meta.common.artist || '',
+      meta.common.album || '',
+      meta.common.year || null,
+      filePath,
+      rootPath,
+    );
     return {
       title: meta.common.title || fallbackTitle,
-      artistName: meta.common.albumartist || meta.common.artist || 'Unknown Artist',
-      albumTitle: meta.common.album || 'Unknown Album',
-      year: meta.common.year || null,
+      artistName: named.artistName,
+      albumTitle: named.albumTitle,
+      year: named.year,
       trackNumber: meta.common.track?.no || null,
       discNumber: meta.common.disk?.no || null,
       duration: meta.format.duration || null,
@@ -499,7 +507,7 @@ export class MatchService {
     };
   }
 
-  private tagsFromProbeRaw(raw: unknown, fallbackTitle: string, duration: number | null, filePath: string) {
+  private tagsFromProbeRaw(raw: unknown, fallbackTitle: string, duration: number | null, filePath: string, rootPath?: string | null) {
     const format = raw && typeof raw === 'object' && 'format' in raw
       ? (raw as { format?: { tags?: Record<string, unknown>; duration?: string } }).format
       : undefined;
@@ -516,9 +524,13 @@ export class MatchService {
     const probeDuration = format?.duration ? Number(format.duration) : duration;
     return {
       title: pick('title') || fallbackTitle,
-      artistName: pick('album_artist', 'albumartist', 'artist') || 'Unknown Artist',
-      albumTitle: pick('album') || 'Unknown Album',
-      year: Number.isFinite(year) && year > 1900 ? year : null,
+      ...tagsFromFolder(
+        pick('album_artist', 'albumartist', 'artist') || '',
+        pick('album') || '',
+        Number.isFinite(year) && year > 1900 ? year : null,
+        filePath,
+        rootPath,
+      ),
       trackNumber: trackRaw ? Number(trackRaw.split('/')[0]) || null : null,
       discNumber: discRaw ? Number(discRaw.split('/')[0]) || null : null,
       duration: Number.isFinite(probeDuration) ? probeDuration : duration,
@@ -531,7 +543,7 @@ export class MatchService {
     const fallbackTitle = path.parse(file.path).name;
     try {
       const meta = await parseFile(file.path, { duration: false, skipCovers: true });
-      const tags = this.applyAudioMeta(meta, fallbackTitle, file.path);
+      const tags = this.applyAudioMeta(meta, fallbackTitle, file.path, file.libraryRoot?.path);
       try {
         const art = await parseFile(file.path, { duration: false, skipCovers: false });
         const pic = art.common.picture?.[0];
@@ -555,7 +567,7 @@ export class MatchService {
           file.duration = probe.duration;
           file.audioCodecs = JSON.stringify(probe.audioCodecs);
         }
-        return this.tagsFromProbeRaw(raw, fallbackTitle, file.duration, file.path);
+        return this.tagsFromProbeRaw(raw, fallbackTitle, file.duration, file.path, file.libraryRoot?.path);
       } catch (probeErr) {
         const probeMessage = probeErr instanceof Error ? probeErr.message : String(probeErr);
         await this.fileMarkDamaged(file, 'format', message || probeMessage);

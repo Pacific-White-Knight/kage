@@ -1,5 +1,10 @@
 # desktop-qt — Qt + libmpv desktop app, Plex HTPC style (plan)
 
+Status (2026-11-08): **Phase 0 passed (go); Phase 2 (native player) working.** The shell builds
+and runs (`npm run build:qt`, `npm run dev:qt`; see README.md); results under Phase 0 and Phase 2. Electron (`desktop/`) is still the app
+in daily use. The plan was also updated for the web and server changes since 2026-11-07 (see
+"What changed since the first draft" at the end).
+
 A second desktop shell next to `desktop/` (Electron), modelled on **Plex HTPC**:
 
 - The **existing React UI**, loaded from the server like Electron does.
@@ -62,7 +67,8 @@ Here both windows belong to one Qt process, share one event loop, and mpv is a l
 | Install Qt | Qt online installer / `aqtinstall` | Building QtWebEngine from source takes hours. |
 | libmpv | Prebuilt `mpv-dev-x86_64` (shinchiro), with libplacebo / gpu-next / d3d11 | `scripts/fetch-libmpv.ps1` → `third_party/mpv/` (gitignored). |
 | Build | CMake + `CMakePresets.json` | Root npm scripts: `dev:qt`, `build:qt`, `pack:qt`. |
-| UI | Existing `web/` app | Prod `http://127.0.0.1:3840`, dev Vite `http://127.0.0.1:5174`. |
+| UI | Existing `web/` app | Prod `http://127.0.0.1:18470` (the server serves the built `web/dist`; rebuild `web/` after UI changes), dev Vite `http://127.0.0.1:5174`. Same override as Electron: `MEDIA_NINJA_URL`, or `server.url` next to the exe. |
+| Web profile | **Persistent** named `QWebEngineProfile`, stored under `%APPDATA%\media-ninja\qt\web\` | The Qt 6 default profile is off-the-record. The app keeps the `mn_session` login cookie and per-user filters/sorts (`localStorage` key `mn-views`), and both must survive restarts. |
 | Electron | Stays as-is | The web app must keep working in browser, Electron and Qt. |
 
 ## Folder layout
@@ -128,14 +134,15 @@ passthrough, refresh-rate switching, audio passthrough codecs, exclusive audio.
 
 ## The bridge (`window.mediaNinja`)
 
-Keep the shape Electron exposes, and add `player` and `display`:
+Keep the shape Electron exposes (`desktop/src/preload/index.ts`), and add `player` and `display`:
 
 ```ts
 window.mediaNinja = {
   isDesktop: true,
   shell: 'qt',                          // Electron sets 'electron'
   pickFolder(): Promise<string | null>,
-  window: { minimize, maximize, close, startMove, setFullscreen(on), isFullscreen },
+  onClipboardUrls(cb: (urls: string[]) => void): () => void,  // download grabber; returns unsubscribe
+  window: { minimize, maximize /* toggles */, close, startMove, setFullscreen(on), isFullscreen },
   player?: {
     load(opts: { path?: string; url?: string; startSeconds: number; hdr?: boolean }),
     play(), pause(), seek(seconds), stop(),
@@ -151,16 +158,26 @@ window.mediaNinja = {
 ```
 
 - `qwebchannel.js` + `bridge-shim.js` are injected with `QWebEngineScript` at
-  `DocumentCreation`, so `window.mediaNinja` exists before React boots.
+  `DocumentCreation`, so `window.mediaNinja` exists before React boots. This matters:
+  `web/src/main.tsx` adds the `mn-desktop` class to `<html>` only if `window.mediaNinja`
+  exists at startup. That class turns on the desktop title bar (`mn-drag` regions), and
+  `WindowControls` shows only when `mediaNinja.window` exists.
 - `time` events are throttled to about 4 per second.
 
 ## Server changes (small)
 
-1. `GET /api/playback/:fileId?profile=native` → always `mode: 'direct'`, never starts HLS.
-   Same extras (segments, next episode, title), plus the local `path` and `hdrKind`.
-2. mpv opens the **local path directly** when it exists on this machine (best seeking on
-   the USB disks). Fallback: `/api/stream/:id`, with the `mn_session` cookie passed through
-   mpv `http-header-fields` (read from `QWebEngineCookieStore`, which sees httpOnly cookies).
+1. `GET /api/playback/:fileId?profile=native` (the route exists; add the profile) → always
+   `mode: 'direct'`, never starts HLS. Same extras (segments, next episode, title), plus the
+   local `path` and `hdrKind`. `hdrKind` is already stored per file (`media_files.hdrKind`,
+   from ffprobe).
+2. mpv opens the **local path directly** when it exists on this machine. Every library path
+   is now a local drive letter (`X:` movies, `Y:` and `Z:` series; `\\<server>\Y` was rewritten
+   to `Y:` on 2026-11-07), so this is the normal case. Fallback: `/api/stream/:fileId`, with
+   the `mn_session` cookie passed through mpv `http-header-fields` (read from
+   `QWebEngineCookieStore`, which sees httpOnly cookies).
+   mpv's reads skip the server's per-drive read limit (`server/src/common/drive-limit.ts`,
+   2 reads per drive). That's fine: heavy jobs run 2–6 AM, and playback's own `probe` is
+   deliberately not limited either.
 3. Audio and subtitle tracks come from mpv's `track-list` in native mode, so embedded
    subtitles work without any server support.
 
@@ -172,9 +189,13 @@ window.mediaNinja = {
    wrapping `window.mediaNinja.player`.
 3. `VideoPlayerPage` picks the engine once and only talks to the interface. Progress,
    intro/credits skip, post-play and next episode stay shared. (The earlier mpv work
-   scattered `if (mpv)` branches through the page; don't repeat that.)
-4. Native playback: the player page and `<html>` go transparent (`.mn-native-video`), and the
+   scattered `if (mpv)` branches through the page; don't repeat that.) Keep the page's
+   current Up Next behaviour: the series stays loaded across episodes, so the next
+   episode's thumbnail is always there.
+4. Native playback: the player page goes transparent (`.mn-native-video`), and the
    quality/transcode menu is hidden. Tracks, subtitles, HDR badge and audio format come from mpv.
+   Every opaque layer must clear, not just `<html>`: `body` and the layout root have
+   `bg-bg`, and pages scroll inside `[data-app-scroll]` (`components/Layout.tsx`).
 5. Fullscreen goes to `mediaNinja.window.setFullscreen`. WebEngine `fullScreenRequested` is
    also handled so trailers work.
 6. Title bar: `mn-drag` mousedown → `window.startMove()`; double-click → maximise.
@@ -189,19 +210,47 @@ This is the uncertain part. Prove it before building anything else:
    Confirm Windows reports HDR output, and that it looks right on the monitor and the TV.
 2. HDR switching: turn Windows HDR on and off from code on the display under the window, on
    your Windows 11 build.
-3. Transparent QtWebEngine window owned by the video window, loading `:3840`, with a few
+3. Transparent QtWebEngine window owned by the video window, loading `:18470`, with a few
    React controls drawn over the playing HDR video. Check that the UI looks normal (SDR
    white) over HDR video, that there's no tearing or stutter, and that GPU use is fine.
+   Also scroll the Movies page (about 1,100 posters) in the transparent window at 150%
+   scaling on the 5120-px-wide display, and check it stays about as smooth as Electron.
+   A per-pixel-transparent window costs extra compositing, and a slow library is a no-go
+   even if video is perfect. See "Web rendering rules".
 4. Drag/resize the pair windowed; fullscreen on the TV.
 5. While here: check whether QtWebEngine's `<audio>` plays your music (stock builds lack
    AAC). If not, music also goes through mpv.
 
+**Results (2026-11-08, RTX 5090, LG UltraGear+ 5120×2160 at 150%, Windows 11 build 26200):**
+
+| Test | Result |
+|---|---|
+| libmpv `gpu-next` + `d3d11` + `d3d11va`, HDR10 HEVC from `Y:` | Plays; output `p010`, `pq` / `bt.2020`, 1000-nit metadata passed through. Looked like real HDR to the user. |
+| HDR switching from code (24H2 `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE`) | On and off work; state restored on exit. `GET_ADVANCED_COLOR_INFO_2` reports HDR separately from advanced colour. |
+| Transparent QtWebEngine window over the video | Works; SDR white looks normal over HDR video. Qt makes it a layered window (`WS_EX_LAYERED`). |
+| Drag / resize / fullscreen of the pair | Smooth. Dropped/delayed frames rise during resizes and fullscreen toggles (swapchain rebuilds). Steady-state drops not measured yet; refresh-rate switching (Phase 3) should help, since this display runs 165 Hz for 23.976 fps content. |
+| Movies page (1,100 posters) in the transparent window | Smooth by hand. Login and saved filters survive a restart (persistent profile works). |
+| QtWebEngine codecs | MP3, FLAC, Opus, Vorbis, WAV yes. **No AAC, ALAC or H.264.** 49 of ~1,480 music tracks are `.m4a` and won't play in `<audio>`, so music needs mpv or a server transcode for those. |
+
+Gotchas found:
+- DevTools' `Input.synthesizeScrollGesture` crashes QtWebEngine 6.8.3 (access violation in
+  `Qt6WebEngineCore.dll`). Benchmark with JS-driven scrolling instead.
+- Chromium throttles windows it thinks are hidden (rAF at 66–200 ms when the app sits behind
+  another maximised window). Only measure with the Qt window in front.
+- `aqtinstall` 3.3 failed to read the download index for Qt 6.11.3; 6.8.3 (the planned LTS) installs fine.
+- shinchiro's package has no MSVC import library; `scripts/fetch-libmpv.ps1` builds `mpv.lib`.
+
 ### Phase 1 — shell parity with Electron
 - Window pair with frameless chrome, native resize borders, snap, shadow.
-- Bridge: window controls, `pickFolder`, `startMove`, fullscreen.
+- Bridge: window controls, `pickFolder`, `startMove`, fullscreen, and `onClipboardUrls`.
+  Electron watches the clipboard for download links and pushes them to the page; do the
+  same with `QClipboard::dataChanged`.
 - Server launcher (health check on `/api/health`, start the backend if it's down,
-  configurable server URL), tray, single instance, remember window geometry.
-- Dev: Vite URL plus `QTWEBENGINE_REMOTE_DEBUGGING=9223`.
+  configurable server URL), retry the first page load while the server boots (Electron
+  retries 20 times), tray, single instance, remember window geometry.
+- Persistent web profile (see Decisions). Check that login and saved filters survive a restart.
+- Dev: Vite URL plus `QTWEBENGINE_REMOTE_DEBUGGING=9223`. The scroll and frame-time checks
+  used on Electron (DevTools protocol on port 9222) work the same way on 9223.
 
 ### Phase 2 — native player
 - `MpvPlayer`: observe `time-pos`, `duration`, `pause`, `paused-for-cache`, `eof-reached`,
@@ -210,6 +259,47 @@ This is the uncertain part. Prove it before building anything else:
 - Server `profile=native`; web engine refactor; local path vs HTTP + cookie.
 - Check against the browser player: resume, intro/credits skip, next episode, post-play,
   progress saves.
+
+**Done (2026-11-08):**
+- Server: `/api/playback/:fileId?profile=native` → always `direct`, with `file.path`,
+  `hdrKind`, the requested `startSeconds`, segments and next episode.
+- Web: `web/src/player/engine.ts` (`IPlayerEngine`), `htmlEngine.ts` (the old `<video>` +
+  hls.js code, moved as-is), `nativeEngine.ts` (mpv over the bridge). `VideoPlayerPage` picks
+  one at mount (`window.mediaNinja.player` present → native) and only talks to the interface.
+  Native: no quality ladder; audio switches in place (server track N = mpv `aid` N+1);
+  subtitles listed from mpv's `track-list` (embedded + `.srt` beside the file).
+- `html.mn-native-video` (set by the native engine) makes `html`, `body` and `#root`
+  transparent. On `/play` the layout renders only the player and the floating window buttons,
+  so nothing else needs hiding. The player itself gets an alpha-1/255 backdrop: fully
+  transparent pixels pass the mouse through to the video window, so the controls never
+  came back after fading.
+- **The document must be see-through from the start** (`html.mn-qt`, set in `main.tsx`:
+  `html`/`body` transparent, the app's background painted on `#root`). If `html`/`body` start
+  opaque and only turn transparent when the player opens, QtWebEngine keeps stale pixels in the
+  areas that became see-through: the player froze on the previous page's (or the loader's)
+  last frame over the video, while controls still drew on top. Reloading straight onto `/play`
+  hid the bug. Found with the user, 2026-11-08.
+- Element fullscreen paints Chromium's black `::backdrop`, which hid the video (audio went on);
+  native mode makes it transparent (`index.css`).
+- `MN_QT_DIAG=1` logs the UI window's frames per second; the native engine logs `[native]`
+  steps (load, file opened, ready, buffering, error) into `qt.log`.
+- Engines have `start()`/`destroy()`, and `start()` works again after `destroy()`: React
+  StrictMode (dev builds) mounts, unmounts and remounts the player.
+- Qt: `QT_QPA_DISABLE_REDIRECTION_SURFACE=1` (set in `main.cpp`), so the transparent UI window
+  uses DirectComposition instead of a layered window.
+- Shell: plays the local path when it exists, else `/api/stream` with the web profile's
+  cookies (`QWebEngineCookieStore`, httpOnly included) in mpv `http-header-fields`.
+- HDR: the native engine turns Windows HDR on for HDR10 / Dolby Vision / HLG files and puts it
+  back when leaving the player (and on exit). Pulled forward from Phase 3; no setting yet.
+- Music in Qt: `/api/audio/:id?aac=0` converts `.m4a`/`.aac` to MP3 when the player has no AAC.
+- Tested in the Qt app: local HDR10 file from 10:00, clock, pause, seek, audio/subtitle lists,
+  leaving stops mpv and restores the page. Browser engine re-tested in headless Edge: direct
+  play, pause, seek, and HLS resume at 20:00.
+
+**Known:** while playing there's no title bar to drag (the floating window buttons are there);
+Back or Esc leaves the player. Direct-play starts of some MP4s wait for the 12 s fallback in headless
+Edge (buffered ranges report empty at `canplaythrough`); the logic is unchanged from before
+the refactor.
 
 ### Phase 3 — Plex HTPC feature set
 - HDR switching + metadata passthrough settings.
@@ -235,6 +325,38 @@ This is the uncertain part. Prove it before building anything else:
 - **Licensing**: libmpv builds are GPL/LGPL, Qt is LGPL. Fine for personal use.
 - **Three runtimes**: every web change must keep browser, Electron and Qt working.
   Feature-detect `mediaNinja.player` / `mediaNinja.display`; never scatter `shell === 'qt'` checks.
+
+## Web rendering rules (learned on Electron, apply to QtWebEngine too)
+
+QtWebEngine is Chromium (Qt 6.8 ships Chromium 122), so what made Electron choppy will make
+Qt choppy. Measured on the Movies page at 150% scaling, these were fixed on 2026-11-08:
+
+- **Big grids are virtualized.** Movies, TV, Music albums/artists and the Tracks list render
+  only the rows near the screen (`web/src/components/VirtualGrid.tsx`, `@tanstack/react-virtual`).
+  Rendering all ~1,100 posters (21k DOM nodes) gave about 25 fps on a fast scroll.
+- **No animations running under a scroll if avoidable.** Any running animation made Chromium
+  rebuild its layers every frame. The skeleton shimmer is now transform-only, and
+  `ArtImage` always removes its skeleton after the fade. Poster fade-in is kept by choice:
+  dropping it, or making poster skeletons static, would take a fast fling from about 30 to
+  about 70 fps.
+- **Sticky bars: no negative margins.** A `-1px` top margin on the sticky library toolbar
+  left a strip of posters showing above it at 150% scaling, only on the real screen; DevTools
+  protocol screenshots looked clean. Check sticky bars by eye on the real display.
+- The toolbar's `backdrop-filter` blur costs about 10% of frames on a fast fling. It's kept
+  for the look. Drop it first if the transparent Qt window needs headroom.
+- Posters are served as WebP at the size shown (`web/src/lib/art.ts` → server `?w=&f=webp`).
+  QtWebEngine decodes WebP, so nothing to change.
+
+## What changed since the first draft (2026-11-08)
+
+- Prod UI URL is `:18470` (was written as `:3840`).
+- Bridge gained `onClipboardUrls` (download grabber) in Electron; Qt must match.
+- Per-user view state (`mn-views`) and the login cookie need a persistent web profile.
+- Library paths are all local drive letters (`X:`, `Y:`, `Z:`), so mpv direct-opens files.
+- Server already has `hdrKind` per file and a per-drive read limit for background jobs.
+- The web app scrolls inside `[data-app-scroll]` under a fixed header, not the window.
+- Library grids are virtualized; rendering rules above.
+- Phase 0 adds a library scroll test in the transparent UI window.
 
 ## Reference
 

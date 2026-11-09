@@ -1,6 +1,5 @@
 import { PointerEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import Hls from 'hls.js';
 import { getJson, putJson } from '../api';
 import { NinjaEqLoader } from '../components/NinjaEqLoader';
 import { PlayerSwitch } from '../components/PlayerSwitch';
@@ -9,29 +8,11 @@ import {
   audioLabel, audioTrackLabel, audioTrackSub, codecLabel, posterTone, preferredFileId,
   qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
 } from '../lib/format';
-import { IAudioTrack, IEpisode, IMediaFile, IMediaSegment, IMovieCard, ISeriesCard } from '../types';
+import { IEpisode, IMediaFile, IMovieCard, ISeriesCard } from '../types';
 import { artSized } from '../lib/art';
-
-interface IPlaybackSession {
-  mode: 'direct' | 'hls';
-  url: string;
-  duration?: number | null;
-  startSeconds?: number;
-  file: IMediaFile;
-  segments?: IMediaSegment[];
-  title?: string | null;
-  subtitle?: string | null;
-  seriesId?: string | null;
-  seasonNumber?: number | null;
-  episodeNumber?: number | null;
-  nextFileId?: string | null;
-  nextTitle?: string | null;
-  quality?: string;
-  qualities?: { id: string; label: string; sub: string }[];
-  audioTracks?: IAudioTrack[];
-  audioIndex?: number;
-  sessionId?: string;
-}
+import { IEngineHandlers, IPlaybackSession, IPlayerEngine, ISubtitleTrack } from '../player/engine';
+import { createHtmlEngine, remoteProfile } from '../player/htmlEngine';
+import { createNativeEngine, nativePlayerAvailable } from '../player/nativeEngine';
 
 type Panel = 'tracks' | 'settings' | 'episodes' | null;
 
@@ -56,37 +37,7 @@ const qualityFallback = (file?: IMediaFile | null) => {
     }));
 };
 
-const remoteProfile = () => {
-  const host = window.location.hostname;
-  if (host === 'localhost' || host === '127.0.0.1') return 'browser';
-  if (host.startsWith('100.')) return 'remote';
-  return 'browser';
-};
-
-const hevcSupported = () => {
-  if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported) return false;
-  return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')
-    || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L93.B0"');
-};
-
 const titleFromFile = (file: IMediaFile) => file.basename.replace(/\.[^.]+$/, '');
-
-const inBuffered = (video: HTMLVideoElement, local: number) => {
-  const ranges = video.buffered;
-  for (let i = 0; i < ranges.length; i += 1) {
-    if (local >= ranges.start(i) && local <= ranges.end(i) - 0.15) return true;
-  }
-  return false;
-};
-
-const bufferedAhead = (video: HTMLVideoElement) => {
-  const time = video.currentTime;
-  const ranges = video.buffered;
-  for (let i = 0; i < ranges.length; i += 1) {
-    if (time + 0.05 >= ranges.start(i) && time <= ranges.end(i)) return ranges.end(i) - time;
-  }
-  return ranges.length ? Math.max(0, ranges.end(0) - ranges.start(0)) : 0;
-};
 
 const AP_EP_KEY = 'mn-autoplay-episode';
 const AP_SUGGEST_KEY = 'mn-autoplay-suggestions';
@@ -112,13 +63,6 @@ const episodeMinutes = (episode?: IEpisode | null) => {
 };
 
 const episodeFileId = (episode?: IEpisode | null) => preferredFileId(episode?.files) || episode?.files[0]?.id || '';
-
-const fileHasAudio = (file: IMediaFile) => Array.isArray(file.audioCodecs) && file.audioCodecs.length > 0;
-
-const audioBytes = (video: HTMLVideoElement) => {
-  const bytes = (video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
-  return typeof bytes === 'number' ? bytes : null;
-};
 
 const ratioAt = (event: PointerEvent<HTMLElement>, el: HTMLElement | null) => {
   if (!el) return 0;
@@ -162,18 +106,36 @@ export const VideoPlayerPage = () => {
   const { fileId } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // The engine is picked once: mpv in the Qt desktop app, else a <video> element. Its callbacks go
+  // through handlersRef so they always see this render's state.
+  const handlersRef = useRef<IEngineHandlers | null>(null);
+  const [engine] = useState<IPlayerEngine>(() => {
+    const handlers: IEngineHandlers = {
+      onReady: () => handlersRef.current?.onReady(),
+      onError: (message) => handlersRef.current?.onError(message),
+      onPlayState: (isPaused) => handlersRef.current?.onPlayState(isPaused),
+      onStall: (stalledNow) => handlersRef.current?.onStall(stalledNow),
+      onTime: (local, readyLocal) => handlersRef.current?.onTime(local, readyLocal),
+      onEnded: () => handlersRef.current?.onEnded(),
+      onVolume: (value, isMuted) => handlersRef.current?.onVolume(value, isMuted),
+      onSubtitles: (tracks, selected) => handlersRef.current?.onSubtitles(tracks, selected),
+      isWaiting: () => handlersRef.current?.isWaiting() ?? true,
+    };
+    return nativePlayerAvailable() ? createNativeEngine(handlers) : createHtmlEngine(handlers);
+  });
+  useEffect(() => {
+    engine.start();
+    return () => engine.destroy();
+  }, [engine]);
   const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const volRef = useRef<HTMLDivElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
   const startRef = useRef(0);
   const hideTimer = useRef<number>(0);
   const volTimer = useRef<number>(0);
   const lastSaved = useRef(0);
   const waitingRef = useRef(true);
-  const seekToken = useRef(0);
   const mutedRef = useRef(false);
   const urlStart = Math.max(0, Number(params.get('start')) || 0);
   const [seekStart, setSeekStart] = useState(urlStart);
@@ -185,21 +147,8 @@ export const VideoPlayerPage = () => {
   const [stalled, setStalled] = useState(false);
   const [hasFreeze, setHasFreeze] = useState(false);
   const freezeCapture = () => {
-    const video = videoRef.current;
     const canvas = freezeCanvasRef.current;
-    if (!video || !canvas || video.readyState < 2 || !video.videoWidth) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    try {
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-      }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      setHasFreeze(true);
-    } catch {
-      /* tainted frame */
-    }
+    if (canvas && engine.freezeFrame(canvas)) setHasFreeze(true);
   };
   const waitingSet = (on: boolean) => {
     if (on) freezeCapture();
@@ -222,8 +171,10 @@ export const VideoPlayerPage = () => {
   const [panel, setPanel] = useState<Panel>(null);
   const [volOpen, setVolOpen] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [qualityId, setQualityId] = useState(() => (remoteProfile() === 'remote' ? '720' : 'original'));
+  const [qualityId, setQualityId] = useState(() => (!engine.native && remoteProfile() === 'remote' ? '720' : 'original'));
   const [audioIndex, setAudioIndex] = useState(0);
+  const [subtitles, setSubtitles] = useState<ISubtitleTrack[]>([]);
+  const [subtitleId, setSubtitleId] = useState<number | null>(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
@@ -254,14 +205,15 @@ export const VideoPlayerPage = () => {
     // episode list empty after autoplay / Next, since the seriesId (and so that effect) didn't change.
     setHasFreeze(false);
     setAudioIndex(0);
+    setSubtitles([]);
+    setSubtitleId(null);
   }, [fileId, urlStart]);
 
   useEffect(() => {
     if (!fileId) return;
     let cancelled = false;
     const query = new URLSearchParams({
-      profile: remoteProfile(),
-      hevc: hevcSupported() ? '1' : '0',
+      ...engine.sessionQuery(),
       start: String(Math.floor(seekStart)),
       quality: qualityId,
       audio: String(audioIndex),
@@ -270,7 +222,7 @@ export const VideoPlayerPage = () => {
     setError('');
     void getJson<IPlaybackSession>(`/api/playback/${fileId}?${query}`).then((data) => {
       if (cancelled) return;
-      startRef.current = data.startSeconds || 0;
+      startRef.current = engine.timelineStart(data);
       currentRef.current = data.startSeconds || 0;
       setCurrent(data.startSeconds || 0);
       setDuration(data.duration || data.file.duration || 0);
@@ -282,7 +234,7 @@ export const VideoPlayerPage = () => {
       setError(err instanceof Error ? err.message : 'Playback failed');
     });
     return () => { cancelled = true; };
-  }, [fileId, seekStart, qualityId, audioIndex]);
+  }, [engine, fileId, seekStart, qualityId, audioIndex]);
 
   useEffect(() => {
     if (!info?.seriesId) {
@@ -298,103 +250,11 @@ export const VideoPlayerPage = () => {
   }, [info?.seriesId]);
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !info) return;
+    if (!info) return;
     waitingSet(true);
-    video.pause();
-    hlsRef.current?.destroy();
-    hlsRef.current = null;
-    let frags = 0;
-    let audioBuffered = false;
-    let rewound = false;
-    let revealed = false;
-    const wantAudio = fileHasAudio(info.file);
-    const audioBytes0 = audioBytes(video);
-    const reveal = () => {
-      if (revealed) return;
-      revealed = true;
-      window.clearTimeout(readyTimer);
-      video.playbackRate = speed;
-      waitingSet(false);
-      video.muted = mutedRef.current;
-      void video.play().catch(() => undefined);
-    };
-    const readyTimer = window.setTimeout(() => { reveal(); }, 12000);
-    const tryShow = () => {
-      if (revealed) return;
-      if (video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
-      if (info.mode === 'hls' && frags < 1) return;
-      if (bufferedAhead(video) < 0.75) return;
-      if (wantAudio && info.mode === 'hls' && !audioBuffered) return;
-      const decoded = audioBytes(video);
-      if (wantAudio && decoded !== null && audioBytes0 !== null && decoded <= audioBytes0) {
-        if (video.paused) void video.play().catch(() => undefined);
-        return;
-      }
-      if (info.mode === 'hls' && !rewound && video.currentTime > 0.2) {
-        rewound = true;
-        video.pause();
-        video.currentTime = 0;
-        return;
-      }
-      reveal();
-    };
-    const onProgress = () => { tryShow(); };
-    video.addEventListener('canplay', onProgress);
-    video.addEventListener('canplaythrough', onProgress);
-    video.addEventListener('loadeddata', onProgress);
-    video.addEventListener('progress', onProgress);
-    video.addEventListener('playing', onProgress);
-    video.addEventListener('timeupdate', onProgress);
-    video.addEventListener('seeked', onProgress);
-    if (info.mode === 'hls' && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startPosition: 0,
-        maxLiveSyncPlaybackRate: 1,
-        xhrSetup: (xhr) => { xhr.withCredentials = true; },
-      });
-      hls.on(Hls.Events.BUFFER_APPENDED, (_event, data) => {
-        if (data.type === 'audio' || data.type === 'audiovideo') audioBuffered = true;
-        tryShow();
-      });
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        frags += 1;
-        tryShow();
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hls.startLoad();
-          return;
-        }
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-          return;
-        }
-        waitingSet(false);
-        setError(data.details || 'Playback error');
-      });
-      hls.loadSource(info.url);
-      hls.attachMedia(video);
-      hlsRef.current = hls;
-    } else {
-      video.src = info.url;
-    }
-    return () => {
-      window.clearTimeout(readyTimer);
-      video.removeEventListener('canplay', onProgress);
-      video.removeEventListener('canplaythrough', onProgress);
-      video.removeEventListener('loadeddata', onProgress);
-      video.removeEventListener('progress', onProgress);
-      video.removeEventListener('playing', onProgress);
-      video.removeEventListener('timeupdate', onProgress);
-      video.removeEventListener('seeked', onProgress);
-      hlsRef.current?.destroy();
-      hlsRef.current = null;
-    };
-  }, [info]);
+    engine.load(info, { rate: speed, volume, muted: () => mutedRef.current });
+    return () => engine.unload();
+  }, [engine, info]);
 
   const showChrome = useCallback(() => {
     setChromeOn(true);
@@ -434,39 +294,15 @@ export const VideoPlayerPage = () => {
     if (!info) return;
     const target = Math.min(Math.max(0, absolute), duration || absolute);
     if (label) flash(label);
-    const video = videoRef.current;
-    if (!video) return;
     const local = target - startRef.current;
-    const hls = hlsRef.current;
-    const vod = Boolean(hls?.levels?.[0]?.details && !hls.levels[0].details.live);
-    const inSession = info.mode === 'direct'
-      || (local >= 0 && (inBuffered(video, local) || (vod && local < (video.duration || 0) - 0.5)));
-    if (inSession) {
-      const token = seekToken.current + 1;
-      seekToken.current = token;
-      const resume = !video.paused && !waitingRef.current;
-      video.pause();
+    if (engine.canSeekInSession(info, local)) {
       currentRef.current = target;
       setCurrent(target);
-      const playhead = info.mode === 'direct' ? target : local;
-      let finished = false;
-      const onSeeked = () => {
-        if (finished || token !== seekToken.current) return;
-        finished = true;
-        video.removeEventListener('seeked', onSeeked);
-        if (resume) void video.play().catch(() => undefined);
-      };
-      if (Math.abs(video.currentTime - playhead) < 0.04) {
-        onSeeked();
-        return;
-      }
-      video.addEventListener('seeked', onSeeked);
-      video.currentTime = playhead;
-      if (!video.seeking) onSeeked();
+      engine.seek(info.mode === 'direct' ? target : local);
       return;
     }
-    seekToken.current += 1;
-    video.pause();
+    // Outside what this HLS session covers: ask the server for a new one starting there.
+    engine.stopForRestart();
     startRef.current = Math.floor(target);
     currentRef.current = target;
     setCurrent(target);
@@ -476,10 +312,8 @@ export const VideoPlayerPage = () => {
 
   const togglePlay = () => {
     if (waitingRef.current) return;
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) void video.play().catch(() => undefined);
-    else video.pause();
+    if (engine.paused) engine.play();
+    else engine.pause();
   };
 
   const toggleFullscreen = () => {
@@ -493,17 +327,16 @@ export const VideoPlayerPage = () => {
     const value = Math.min(1, Math.max(0, next));
     setVolume(value);
     setMuted(value === 0);
-    const video = videoRef.current;
-    if (video) {
-      video.volume = value;
-      video.muted = value === 0;
-    }
+    engine.setVolume(value);
+    engine.setMuted(value === 0);
   };
 
   const speedSet = (value: number) => {
     setSpeed(value);
-    if (videoRef.current) videoRef.current.playbackRate = value;
+    engine.setRate(value);
   };
+
+  const muteToggle = () => engine.setMuted(!engine.muted);
 
   const exitPlayer = () => {
     if (info?.seriesId) {
@@ -530,7 +363,14 @@ export const VideoPlayerPage = () => {
   const audioSet = (index: number) => {
     if (index === audioIndex) return;
     setAudioIndex(index);
+    // mpv switches in place; the browser needs a new session with that audio track.
+    if (engine.setAudioTrack(index)) return;
     setSeekStart(Math.floor(currentRef.current));
+  };
+
+  const subtitleSet = (id: number | null) => {
+    setSubtitleId(id);
+    engine.setSubtitle(id);
   };
 
   const barTime = (event: PointerEvent<HTMLDivElement>) => ratioAt(event, barRef.current) * (duration || 0);
@@ -543,7 +383,7 @@ export const VideoPlayerPage = () => {
       if (event.key === 'ArrowRight') seekTo(currentRef.current + 30, '+30s');
       if (event.key === 'ArrowLeft') seekTo(currentRef.current - 10, '−10s');
       if (key === 'f') toggleFullscreen();
-      if (key === 'm' && videoRef.current) videoRef.current.muted = !videoRef.current.muted;
+      if (key === 'm') muteToggle();
       if (key === 'c') setPanel((value) => (value === 'tracks' ? null : 'tracks'));
       if (key === 'n' && info?.nextFileId) playFile(info.nextFileId);
       if (event.key === 'Escape') {
@@ -599,7 +439,10 @@ export const VideoPlayerPage = () => {
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
   const sourceQuality = qualityFromHeight(info?.file.height);
-  const qualityOpts = info?.qualities?.length ? info.qualities : qualityFallback(info?.file);
+  // mpv always plays the original file.
+  const qualityOpts = engine.native
+    ? [{ id: 'original', label: 'Original', sub: `${sourceQuality || 'source'} · direct play` }]
+    : info?.qualities?.length ? info.qualities : qualityFallback(info?.file);
   const selectedQuality = qualityOpts.find((row) => row.id === qualityId) || qualityOpts[0];
   const volPct = `${(muted ? 0 : volume) * 100}%`;
   const hoverPct = hover ?? (duration ? shown / duration : 0);
@@ -659,8 +502,7 @@ export const VideoPlayerPage = () => {
     setPostPlay(true);
     setPpCount(COUNT_S);
     setPanel(null);
-    const video = videoRef.current;
-    if (video && !video.paused) video.pause();
+    if (!engine.paused) engine.pause();
     if (itemId && duration) {
       lastSaved.current = 0;
       void putJson('/api/progress', {
@@ -671,20 +513,17 @@ export const VideoPlayerPage = () => {
         watched: true,
       });
     }
-  }, [duration, itemId, itemKind]);
+  }, [duration, engine, itemId, itemKind]);
 
   const replay = () => {
     postPlayRef.current = false;
     setPostPlay(false);
     setUpNextDismissed(false);
     setPpCount(COUNT_S);
-    const video = videoRef.current;
+    // A new server session (HLS, start outside it) starts playing by itself.
+    const inSession = Boolean(info && engine.canSeekInSession(info, -startRef.current));
     seekTo(0);
-    if (video) {
-      const play = () => { void video.play().catch(() => undefined); };
-      video.addEventListener('seeked', play, { once: true });
-      if (!video.seeking) play();
-    }
+    if (inSession) engine.play();
   };
 
   const playNext = () => {
@@ -919,6 +758,39 @@ export const VideoPlayerPage = () => {
 
   const ppPlayLabel = counting ? `Playing in ${ppCount}s` : ppPlayStatic;
 
+  handlersRef.current = {
+    onReady: () => waitingSet(false),
+    onError: (message) => {
+      waitingSet(false);
+      setError(message);
+    },
+    onPlayState: (isPaused) => setPaused(isPaused),
+    onStall: (stalledNow) => {
+      if (!stalledNow) setStalled(false);
+      else if (!waitingRef.current) setStalled(true);
+    },
+    onTime: (local, readyLocal) => {
+      if (waitingRef.current) return;
+      const abs = startRef.current + local;
+      currentRef.current = abs;
+      setCurrent(abs);
+      setReadyEnd(startRef.current + readyLocal);
+      saveProgress(abs);
+      if (duration && abs >= duration - 0.35) openPostPlay();
+    },
+    onEnded: () => openPostPlay(),
+    onVolume: (value, isMuted) => {
+      if (waitingRef.current) return;
+      setVolume(value);
+      setMuted(isMuted);
+    },
+    onSubtitles: (tracks, selected) => {
+      setSubtitles(tracks);
+      setSubtitleId(selected);
+    },
+    isWaiting: () => waitingRef.current,
+  };
+
   const optionRow = (label: string, sub: string, selected: boolean, onPick: () => void) => (
     <button
       type="button"
@@ -938,37 +810,21 @@ export const VideoPlayerPage = () => {
   return (
     <div
       ref={shellRef}
-      className={`fixed inset-0 z-50 bg-black text-[#F2F0EB] outline-none ${postPlay || chromeVisible ? 'cursor-default' : 'cursor-none'}`}
+      className={`fixed inset-0 z-50 ${engine.native ? '' : 'bg-black'} text-[#F2F0EB] outline-none ${postPlay || chromeVisible ? 'cursor-default' : 'cursor-none'}`}
+      // Native: the video is under the page. Alpha 1/255 is invisible, but fully transparent
+      // pixels let the mouse fall through to the video window, so the controls never came back.
+      style={engine.native ? { background: 'rgba(0, 0, 0, 0.004)' } : undefined}
       tabIndex={0}
       onMouseMove={showChrome}
     >
-      <video
-        ref={videoRef}
-        className={`h-full w-full bg-black object-contain ${waiting ? 'opacity-0' : 'opacity-100'}`}
-        playsInline
-        muted={waiting || muted}
-        onPlay={() => setPaused(false)}
-        onPause={() => setPaused(true)}
-        onVolumeChange={(event) => {
-          if (waitingRef.current) return;
-          setVolume(event.currentTarget.volume);
-          setMuted(event.currentTarget.muted);
-        }}
-        onWaiting={() => { if (!waitingRef.current) setStalled(true); }}
-        onPlaying={() => setStalled(false)}
-        onTimeUpdate={(event) => {
-          if (waitingRef.current) return;
-          const el = event.currentTarget;
-          const abs = startRef.current + el.currentTime;
-          currentRef.current = abs;
-          setCurrent(abs);
-          const buffered = el.buffered.length ? el.buffered.end(el.buffered.length - 1) : el.duration || 0;
-          setReadyEnd(startRef.current + (Number.isFinite(buffered) ? buffered : 0));
-          saveProgress(abs);
-          if (duration && abs >= duration - 0.35) openPostPlay();
-        }}
-        onEnded={openPostPlay}
-      />
+      {engine.videoRef ? (
+        <video
+          ref={engine.videoRef}
+          className={`h-full w-full bg-black object-contain ${waiting ? 'opacity-0' : 'opacity-100'}`}
+          playsInline
+          muted={waiting || muted}
+        />
+      ) : null}
       <canvas
         ref={freezeCanvasRef}
         className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${waiting && hasFreeze ? 'opacity-100' : 'opacity-0'}`}
@@ -976,6 +832,9 @@ export const VideoPlayerPage = () => {
       {!postPlay ? (
         <div className="absolute inset-0" onClick={togglePlay} />
       ) : null}
+      {/* Desktop apps: the player has no header, so its top strip is the window's title bar
+          (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
+      {!fullscreen && !postPlay ? <div className="mn-drag absolute inset-x-0 top-0 h-16" /> : null}
 
       {waiting || stalled ? (
         <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
@@ -989,7 +848,7 @@ export const VideoPlayerPage = () => {
         <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        <div className={`mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6 ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
+        <div className={`mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6 ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
           <button
             type="button"
             title="Back"
@@ -1147,9 +1006,7 @@ export const VideoPlayerPage = () => {
                   type="button"
                   title="Mute (M)"
                   className={`flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/[0.12] ${volOpen ? 'bg-white/[0.12]' : ''}`}
-                  onClick={() => {
-                    if (videoRef.current) videoRef.current.muted = !videoRef.current.muted;
-                  }}
+                  onClick={muteToggle}
                 >
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
@@ -1190,7 +1047,8 @@ export const VideoPlayerPage = () => {
                   </div>
                   <div className="flex flex-col gap-0.5 border-l border-line pl-1">
                     <div className="px-3 pb-2 pt-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Subtitles</div>
-                    {optionRow('Off', '', true, () => undefined)}
+                    {optionRow('Off', '', subtitleId === null, () => subtitleSet(null))}
+                    {subtitles.map((track) => optionRow(track.label, track.sub, track.id === subtitleId, () => subtitleSet(track.id)))}
                   </div>
                 </div>
               ) : null}
