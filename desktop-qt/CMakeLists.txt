@@ -40,6 +40,12 @@ qt_add_resources(media-ninja-qt "app"
 )
 
 target_include_directories(media-ninja-qt PRIVATE "${MPV_DIR}/include")
+
+# Dev builds (preset "dev") open the DevTools port 9223 by default; release builds don't.
+option(MN_DEV "Development build" OFF)
+if(MN_DEV)
+  target_compile_definitions(media-ninja-qt PRIVATE MN_DEV)
+endif()
 target_compile_definitions(media-ninja-qt PRIVATE
   NOMINMAX UNICODE _UNICODE
   # Windows 11 SDK guards: the 24H2 HDR DisplayConfig structs need NTDDI_WIN11_GA or later.

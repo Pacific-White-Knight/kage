@@ -160,8 +160,11 @@ int main(int argc, char *argv[])
   AppLog::consoleAttach();
   QCoreApplication::setOrganizationName(QStringLiteral("media-ninja"));
   QCoreApplication::setApplicationName(QStringLiteral("media-ninja-qt"));
-  // DevTools protocol for the web UI (same idea as Electron's 9222), loopback only.
+#ifdef MN_DEV
+  // Dev builds: DevTools protocol for the web UI (same idea as Electron's 9222), loopback only.
+  // Release builds only open it if QTWEBENGINE_REMOTE_DEBUGGING is set.
   if (!qEnvironmentVariableIsSet("QTWEBENGINE_REMOTE_DEBUGGING")) qputenv("QTWEBENGINE_REMOTE_DEBUGGING", "127.0.0.1:9223");
+#endif
 
   // The UI window is per-pixel transparent so mpv's video shows through the player page. This
   // makes Qt composite its D3D11 swapchain through DirectComposition (no redirection surface)

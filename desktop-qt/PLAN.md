@@ -1,7 +1,7 @@
 # desktop-qt — Qt + libmpv desktop app, Plex HTPC style (plan)
 
-Status (2026-11-08): **Phases 0, 1 and 3 done except the deferred items; Phase 2 (native
-player) working. Phase 4 (packaging) next.** The shell builds and runs (`npm run build:qt`,
+Status (2026-11-08): **All phases done (0–4) except the items under "Deferred (later)".
+Installer: `npm run pack:qt`.** The shell builds and runs (`npm run build:qt`,
 `npm run dev:qt`; see README.md); results and deferred items under each phase. Electron (`desktop/`) is still the app
 in daily use. The plan was also updated for the web and server changes since 2026-11-07 (see
 "What changed since the first draft" at the end).
@@ -298,6 +298,9 @@ Gotchas found:
   hid the bug. Found with the user, 2026-11-08.
 - Element fullscreen paints Chromium's black `::backdrop`, which hid the video (audio went on);
   native mode makes it transparent (`index.css`).
+- No `backdrop-filter` in the Qt app (`html.mn-qt *`): on the see-through page, the blurred
+  sticky library filter row left stale compositor frames after heavy scrolling, and posters
+  flashed over it. Found with the user by toggling the blur live over DevTools.
 - `MN_QT_DIAG=1` logs the UI window's frames per second; the native engine logs `[native]`
   steps (load, file opened, ready, buffering, error) into `qt.log`.
 - Engines have `start()`/`destroy()`, and `start()` works again after `destroy()`: React
@@ -342,8 +345,30 @@ the refactor.
 - Exclusive-mode audio.
 
 ### Phase 4 — packaging
-- `desktop-qt/scripts/pack.ps1`: Release build → `windeployqt` → copy `libmpv-2.dll` → zip
-  (later an Inno Setup installer). Version from root `package.json`.
+
+**Done (2026-11-08):** `npm run pack:qt` (`scripts/pack.ps1`): release build → staging folder
+(`windeployqt --qmldir`, `libmpv-2.dll`, the VC++ runtime DLLs app-local, `server.url` =
+`http://192.168.1.100:18470`) → Inno Setup 6 (`installer/media-ninja-qt.iss`) →
+`build/installer/MediaNinja-Setup-<version>.exe`. Version from root `package.json`.
+Per-user install (`%LOCALAPPDATA%\Programs\Media Ninja`, no admin), Start menu + optional
+desktop shortcut with AppUserModelID `com.kage.qt`, uninstaller, launch at the end; a new
+version clears the old files first; `%APPDATA%\media-ninja\qt` (login, settings) is kept.
+~138 MB installer, ~410 MB installed (QtWebEngine and libmpv are most of it). Release builds
+don't open the DevTools port unless `QTWEBENGINE_REMOTE_DEBUGGING` is set (dev builds do).
+Checked: the staged app runs with Qt off `PATH` and loads the UI from the server URL.
+
+Not tested yet: playing on a second PC, where the library paths don't exist and mpv streams
+`/api/stream` with the web profile's cookies (built in Phase 2, never run for real).
+
+## Deferred (later)
+
+- Media keys / SMTC; prevent sleep while playing (`SetThreadExecutionState`; check whether
+  embedded mpv's `stop-screensaver` already covers it).
+- Exclusive-mode audio.
+- Start the server when it's down (Electron does this).
+- Windows 11 snap-layout flyout on the maximise button (`HTMAXBUTTON`).
+- A "server address" prompt instead of the `server.url` file baked into the installer.
+- G-Sync / VRR as the monitor's alternative to refresh-rate switching.
 
 ## Risks / things to know
 

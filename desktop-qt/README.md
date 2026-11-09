@@ -25,6 +25,16 @@ npm run dev:qt -- --play "Y:\path\file.mkv"       # Phase 0 overlay test page ov
 npm run dev:qt -- --hdr-info                      # displays and their HDR state
 ```
 
+### Installer
+
+```
+npm run pack:qt        # -> desktop-qt/build/installer/MediaNinja-Setup-<version>.exe
+```
+
+Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup --scope user`). The installed app talks
+to `http://192.168.1.100:18470` (`server.url` next to the exe; `pack.ps1 -ServerUrl <url>` to
+change it). Per-user install, no admin prompt.
+
 Other options: `--fullscreen`, `--start <seconds>`, `--overlay`, `--mpv name=value` (repeatable,
 e.g. `--mpv mute=yes`). Log: `%APPDATA%\media-ninja\qt\qt.log`. Web profile (login, saved
 filters): `%APPDATA%\media-ninja\qt\web`. DevTools for the web UI: `http://127.0.0.1:9223`.

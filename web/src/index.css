@@ -21,6 +21,15 @@ html.mn-qt #root {
   min-height: 100vh;
 }
 
+/* Qt app: no backdrop blur anywhere. On the see-through page, a blurred sticky bar (the library
+   filter row) left stale compositor frames after heavy scrolling: posters flashed over it. Every
+   blurred surface already has a 90%+ opaque background, and in the player the video isn't part
+   of the page, so there was nothing to blur there anyway. */
+html.mn-qt * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* Qt desktop app playing through mpv: the video is drawn in a native window *under* this page,
    so the page behind the player is see-through. (On /play the layout renders only the player and
    floating window buttons, so nothing else needs hiding.) Set by web/src/player/nativeEngine.ts. */
