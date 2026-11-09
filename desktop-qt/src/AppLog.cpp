@@ -1,5 +1,6 @@
 #include "AppLog.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -41,9 +42,13 @@ void AppLog::install(const QString &dataDir)
 {
   QDir().mkpath(dataDir);
   g_file = new QFile(QDir(dataDir).filePath(QStringLiteral("qt.log")));
-  if (!g_file->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+  // Append (a second launch that only hands over to the running copy must not wipe its log);
+  // start over once it's past 5 MB.
+  const bool restart = g_file->size() > 5 * 1024 * 1024;
+  if (!g_file->open(QIODevice::WriteOnly | (restart ? QIODevice::Truncate : QIODevice::Append) | QIODevice::Text)) {
     delete g_file;
     g_file = nullptr;
   }
   qInstallMessageHandler(handler);
+  qInfo().noquote() << "---- start, pid" << QCoreApplication::applicationPid();
 }

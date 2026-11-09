@@ -4,6 +4,7 @@ import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
 import { DownloaderSettings } from '../components/DownloaderSettings';
 import { Menu } from '../components/Menu';
+import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
 import { Toggle } from '../components/Toggle';
 import { DamagedSection } from '../components/DamagedSection';
 import { UnmatchedSection } from '../components/UnmatchedSection';
@@ -12,7 +13,7 @@ import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
 
-type SettingsTab = 'libraries' | 'downloader' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'downloader' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
@@ -22,6 +23,8 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'activity', label: 'Activity log' },
   { id: 'metadata', label: 'Metadata sources' },
   { id: 'downloader', label: 'Downloader' },
+  // Desktop app (Qt) only: its player's display / audio settings.
+  ...(desktopPlaybackAvailable() ? [{ id: 'playback' as const, label: 'Playback' }] : []),
   { id: 'server', label: 'Server' },
   { id: 'accounts', label: 'Accounts' },
 ];
@@ -895,6 +898,8 @@ export const SettingsPage = () => {
           ) : null}
 
           {tab === 'downloader' ? <DownloaderSettings /> : null}
+
+          {tab === 'playback' ? <PlaybackSettings /> : null}
 
           {tab === 'server' ? (
             <section>

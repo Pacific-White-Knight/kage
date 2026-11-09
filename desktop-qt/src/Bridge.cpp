@@ -1,26 +1,78 @@
 #include "Bridge.h"
 
+#include "DisplayMode.h"
 #include "MpvPlayer.h"
-#include "VideoWindow.h"
 #include "WindowPair.h"
 
 #include <QClipboard>
 #include <QDebug>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QNetworkCookie>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QUrl>
 #include <QWebEngineCookieStore>
 #include <QtWebEngineQuick/QQuickWebEngineProfile>
-#include <QGuiApplication>
-#include <QQuickWindow>
-#include <QRegularExpression>
-#include <QScreen>
 
-Bridge::Bridge(MpvPlayer *player, QObject *parent) : QObject(parent), m_player(player)
+namespace {
+// Dolby Digital, Dolby Digital Plus and DTS: what soundbars and receivers decode themselves
+// (TrueHD / DTS-HD MA need HDMI to a receiver, so they're left out).
+const QString kPassthroughCodecs = QStringLiteral("ac3,eac3,dts");
+const QList<double> kSubtitleScales = {0.75, 1.0, 1.25, 1.5};
+}
+
+Bridge::Bridge(MpvPlayer *player, DisplayMode *display, QSettings *settings, QObject *parent)
+    : QObject(parent), m_player(player), m_display(display), m_settings(settings)
 {
   connect(m_player, &MpvPlayer::event, this, &Bridge::playerEvent);
+  // The page's player shows the display state (HDR on / SDR display) as it changes.
+  connect(m_display, &DisplayMode::changed, this, [this](const QVariantMap &info) { emit playerEvent(QStringLiteral("display"), info); });
   connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &Bridge::clipboardCheck);
+}
+
+QVariantMap Bridge::displaySettings() const
+{
+  m_settings->beginGroup(QStringLiteral("playback"));
+  QVariantMap out = {
+      {QStringLiteral("autoHdr"), m_settings->value(QStringLiteral("autoHdr"), true).toBool()},
+      {QStringLiteral("hdrMetadata"), m_settings->value(QStringLiteral("hdrMetadata"), true).toBool()},
+      {QStringLiteral("matchRefresh"), m_settings->value(QStringLiteral("matchRefresh"), true).toBool()},
+      {QStringLiteral("passthrough"), m_settings->value(QStringLiteral("passthrough"), false).toBool()},
+      {QStringLiteral("subtitleScale"), m_settings->value(QStringLiteral("subtitleScale"), 1.0).toDouble()},
+  };
+  m_settings->endGroup();
+  return out;
+}
+
+QVariantMap Bridge::displaySetSettings(const QVariantMap &changes)
+{
+  m_settings->beginGroup(QStringLiteral("playback"));
+  for (const char *key : {"autoHdr", "hdrMetadata", "matchRefresh", "passthrough"}) {
+    const QString name = QString::fromLatin1(key);
+    if (changes.contains(name)) m_settings->setValue(name, changes.value(name).toBool());
+  }
+  if (changes.contains(QStringLiteral("subtitleScale"))) {
+    const double scale = changes.value(QStringLiteral("subtitleScale")).toDouble();
+    if (kSubtitleScales.contains(scale)) m_settings->setValue(QStringLiteral("subtitleScale"), scale);
+  }
+  m_settings->endGroup();
+  m_settings->sync();
+  settingsApply();
+  return displaySettings();
+}
+
+void Bridge::settingsApply()
+{
+  const QVariantMap s = displaySettings();
+  m_display->setAutoHdr(s.value(QStringLiteral("autoHdr")).toBool());
+  m_display->setMatchRefresh(s.value(QStringLiteral("matchRefresh")).toBool());
+  // On: the file's HDR10 metadata goes to the display, which tone-maps. Off: mpv tone-maps.
+  m_player->setProperty(QStringLiteral("target-colorspace-hint"), s.value(QStringLiteral("hdrMetadata")).toBool());
+  m_player->setProperty(QStringLiteral("audio-spdif"), s.value(QStringLiteral("passthrough")).toBool() ? kPassthroughCodecs : QString());
+  m_player->setProperty(QStringLiteral("sub-scale"), s.value(QStringLiteral("subtitleScale")).toDouble());
+  qInfo().noquote() << "playback settings" << s;
 }
 
 void Bridge::setPair(WindowPair *pair)
@@ -92,7 +144,11 @@ void Bridge::playerSeek(double seconds)
 {
   m_player->command({QStringLiteral("seek"), QString::number(seconds, 'f', 3), QStringLiteral("absolute")});
 }
-void Bridge::playerStop() { m_player->command({QStringLiteral("stop")}); }
+void Bridge::playerStop()
+{
+  m_player->command({QStringLiteral("stop")});
+  m_display->restoreAll();
+}
 void Bridge::playerSetVolume(double volume) { m_player->setProperty(QStringLiteral("volume"), qBound(0.0, volume, 100.0)); }
 void Bridge::playerSetMuted(bool muted) { m_player->setProperty(QStringLiteral("mute"), muted); }
 void Bridge::playerSetSpeed(double speed) { m_player->setProperty(QStringLiteral("speed"), qBound(0.25, speed, 4.0)); }
@@ -111,49 +167,19 @@ QVariantMap Bridge::playerState() const
   return state;
 }
 
-HdrDisplay Bridge::displayCurrent(bool *ok) const
-{
-  if (!m_pair) {
-    *ok = false;
-    return {};
-  }
-  return HdrSwitch::forWindow(reinterpret_cast<HWND>(m_pair->video()->winId()), ok);
-}
-
 QVariantMap Bridge::displayInfo() const
 {
-  bool ok = false;
-  const HdrDisplay display = displayCurrent(&ok);
-  QVariantMap info = ok ? display.toMap() : QVariantMap{};
-  info.insert(QStringLiteral("found"), ok);
-  if (m_pair && m_pair->ui()->screen()) info.insert(QStringLiteral("refreshHz"), m_pair->ui()->screen()->refreshRate());
-  return info;
+  return m_display->info();
 }
 
 bool Bridge::displaySetHdr(bool on)
 {
-  bool ok = false;
-  const HdrDisplay display = displayCurrent(&ok);
-  if (!ok || !display.hdrSupported) return false;
-  if (display.hdrOn == on) return true;
-  if (!m_hdrOriginal.contains(display.gdiName)) m_hdrOriginal.insert(display.gdiName, {display, display.hdrOn});
-  qInfo().noquote() << "HDR" << (on ? "on" : "off") << "for" << display.gdiName << display.monitorName;
-  return HdrSwitch::setHdr(display, on);
+  return m_display->hdrSet(on);
 }
 
 void Bridge::displayRestoreHdr()
 {
-  hdrRestore();
-}
-
-void Bridge::hdrRestore()
-{
-  for (auto it = m_hdrOriginal.cbegin(); it != m_hdrOriginal.cend(); ++it) {
-    const auto &[display, wasOn] = it.value();
-    qInfo().noquote() << "HDR restore" << display.gdiName << (wasOn ? "on" : "off");
-    HdrSwitch::setHdr(display, wasOn);
-  }
-  m_hdrOriginal.clear();
+  m_display->restoreAll();
 }
 
 QVariantMap Bridge::debugInfo() const

@@ -5,7 +5,7 @@ import { NinjaEqLoader } from '../components/NinjaEqLoader';
 import { PlayerSwitch } from '../components/PlayerSwitch';
 import { IPostPlayRow, PostPlayScreen } from '../components/PostPlayScreen';
 import {
-  audioLabel, audioTrackLabel, audioTrackSub, codecLabel, posterTone, preferredFileId,
+  audioLabel, audioTrackLabel, audioTrackSub, codecLabel, hdrLabel, posterTone, preferredFileId,
   qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
 } from '../lib/format';
 import { IEpisode, IMediaFile, IMovieCard, ISeriesCard } from '../types';
@@ -38,6 +38,9 @@ const qualityFallback = (file?: IMediaFile | null) => {
 };
 
 const titleFromFile = (file: IMediaFile) => file.basename.replace(/\.[^.]+$/, '');
+
+/** Quality / HDR pills on the player's details line (Video Player design). */
+const PLAYER_PILL = 'rounded-[5px] border border-white/25 bg-black/20 px-2 font-mono text-xs font-medium leading-[22px] text-[#F2F0EB]';
 
 const AP_EP_KEY = 'mn-autoplay-episode';
 const AP_SUGGEST_KEY = 'mn-autoplay-suggestions';
@@ -119,6 +122,7 @@ export const VideoPlayerPage = () => {
       onEnded: () => handlersRef.current?.onEnded(),
       onVolume: (value, isMuted) => handlersRef.current?.onVolume(value, isMuted),
       onSubtitles: (tracks, selected) => handlersRef.current?.onSubtitles(tracks, selected),
+      onDisplay: (state) => handlersRef.current?.onDisplay(state),
       isWaiting: () => handlersRef.current?.isWaiting() ?? true,
     };
     return nativePlayerAvailable() ? createNativeEngine(handlers) : createHtmlEngine(handlers);
@@ -175,6 +179,9 @@ export const VideoPlayerPage = () => {
   const [audioIndex, setAudioIndex] = useState(0);
   const [subtitles, setSubtitles] = useState<ISubtitleTrack[]>([]);
   const [subtitleId, setSubtitleId] = useState<number | null>(null);
+  // Native player: is the display in HDR right now (null until the shell says)?
+  const [displayHdr, setDisplayHdr] = useState<boolean | null>(null);
+  const displayHdrRef = useRef<boolean | null>(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
@@ -438,6 +445,7 @@ export const VideoPlayerPage = () => {
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
+  const hdrKindLabel = hdrLabel(info?.file.hdrKind);
   const sourceQuality = qualityFromHeight(info?.file.height);
   // mpv always plays the original file.
   const qualityOpts = engine.native
@@ -788,6 +796,13 @@ export const VideoPlayerPage = () => {
       setSubtitles(tracks);
       setSubtitleId(selected);
     },
+    onDisplay: (state) => {
+      if (typeof state.hdrOn !== 'boolean') return;
+      // Say so when the shell switches the display into HDR for this video.
+      if (state.hdrOn && displayHdrRef.current === false && hdrKindLabel) flash('HDR on', 1600);
+      displayHdrRef.current = state.hdrOn;
+      setDisplayHdr(state.hdrOn);
+    },
     isWaiting: () => waitingRef.current,
   };
 
@@ -859,7 +874,25 @@ export const VideoPlayerPage = () => {
           </button>
           <div className="min-w-0 pt-0.5">
             <div className="truncate font-display text-[22px] font-bold leading-[1.15] tracking-[-0.01em]">{heading}</div>
-            {info?.subtitle ? <div className="mt-1 text-sm text-[#D6D3CC]">{info.subtitle}</div> : null}
+            {info && (info.subtitle || sourceQuality || hdrKindLabel) ? (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#D6D3CC]">
+                {info.subtitle ? <span>{info.subtitle}</span> : null}
+                {info.subtitle && (sourceQuality || hdrKindLabel) ? <span className="text-text-3">·</span> : null}
+                {sourceQuality ? <span className={PLAYER_PILL}>{sourceQuality}</span> : null}
+                {hdrKindLabel ? (
+                  // Native player on an SDR display: the HDR picture is tone-mapped, so say so.
+                  engine.native && displayHdr === false ? (
+                    <span className={`${PLAYER_PILL} text-text-2`} title="The display is in SDR: the player tone-maps the HDR picture">
+                      {hdrKindLabel} · SDR
+                    </span>
+                  ) : (
+                    <span className={PLAYER_PILL} title={engine.native && displayHdr ? 'Windows HDR is on for this video' : undefined}>
+                      {hdrKindLabel}
+                    </span>
+                  )
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </div>
 

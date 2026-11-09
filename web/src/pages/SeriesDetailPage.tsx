@@ -9,12 +9,18 @@ import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
-import { filesByQuality, playVersionFromFile, posterTone, preferredFileId, progressRatio, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
+import { filesByQuality, hdrLabel, playVersionFromFile, posterTone, preferredFileId, progressRatio, qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IEpisode, ISeriesCard } from '../types';
 import { artSized } from '../lib/art';
 
 const TAB_LIMIT = 9;
+
+const QualityChip = ({ label }: { label: string }) => (
+  <span className="rounded border border-line px-1.5 py-px font-mono text-[10px] font-medium tracking-[0.03em] text-text-2">
+    {label}
+  </span>
+);
 
 const episodePlayTo = (episode: IEpisode, fileId?: string) => {
   const file = (fileId && episode.files.find((row) => row.id === fileId)) || episode.files[0];
@@ -264,11 +270,16 @@ export const SeriesDetailPage = () => {
 
             <div className="flex flex-col gap-1">
               {season.episodes.map((episode) => {
-                const file = episode.files[0];
                 const isNext = next?.episode.id === episode.id;
+                const file = (isNext && fileId && episode.files.find((row) => row.id === fileId))
+                  || filesByQuality(episode.files)[0]
+                  || episode.files[0];
                 const hasProgress = isNext && inProgress;
                 const ratio = progressRatio(episode.playback.positionSeconds, episode.playback.durationSeconds);
                 const minutes = file?.duration ? Math.max(1, Math.round(file.duration / 60)) : series.runtime;
+                const quality = qualityFromHeight(file?.height);
+                const hdr = hdrLabel(file?.hdrKind);
+                const chips = [...(quality ? [quality] : []), ...(hdr ? [hdr] : [])];
                 const to = episodePlayTo(episode, isNext ? fileId : undefined);
                 const RowTag = to ? Link : 'div';
                 return (
@@ -297,11 +308,14 @@ export const SeriesDetailPage = () => {
                       ) : null}
                     </div>
                     <div className="min-w-0">
-                      <div className="mb-1.5 flex flex-wrap items-baseline gap-3">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-2">
                         <span className="text-base font-semibold">{episode.title}</span>
                         {isNext ? (
                           <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-on">UP NEXT</span>
                         ) : null}
+                        {chips.map((label) => (
+                          <QualityChip key={label} label={label} />
+                        ))}
                       </div>
                       <div className="mb-2 font-mono text-xs text-text-3">
                         {[`S${season.seasonNumber}`, `E${episode.episodeNumber}`, minutes ? runtimeLabel(minutes) : '', hasProgress ? timeLeftLabel(episode.playback.positionSeconds, episode.playback.durationSeconds) : ''].filter(Boolean).join(' · ')}

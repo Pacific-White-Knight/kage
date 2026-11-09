@@ -1,4 +1,4 @@
-import { IEngineHandlers, ILoadOptions, IPlayerEngine, ISubtitleTrack } from './engine';
+import { IDisplayState, IEngineHandlers, ILoadOptions, IPlayerEngine, ISubtitleTrack } from './engine';
 
 /**
  * Qt desktop app: libmpv plays the file in a native window under this (transparent) page.
@@ -104,6 +104,7 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
       handlers.onError(String(value || 'Playback error'));
     }),
     api.on('tracks', (value) => tracksApply(value)),
+    api.on('display', (value) => handlers.onDisplay((value || {}) as IDisplayState)),
   ];
 
   function tracksApply(value: unknown) {
@@ -124,6 +125,7 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
         muted = Boolean(state.muted);
         if (typeof state.volume === 'number') volume = Math.min(1, Math.max(0, state.volume / 100));
       });
+      void window.mediaNinja?.display?.info().then((info) => handlers.onDisplay(info as IDisplayState));
     },
     native: true,
     // mpv plays everything as-is; the server never transcodes for it.
@@ -148,10 +150,8 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
       // Loading always unpauses mpv; it won't report that if it was already unpaused.
       paused = false;
       handlers.onPlayState(false);
-      // Plex-style: Windows HDR on for HDR10 / Dolby Vision / HLG files (put back when leaving).
-      const hdr = Boolean(session.file.hdrKind && session.file.hdrKind !== 'none');
-      if (hdr) void window.mediaNinja?.display?.setHdr(true);
-      else void window.mediaNinja?.display?.restoreHdr?.();
+      // HDR and refresh-rate switching happen in the shell (DisplayMode), from what mpv decodes,
+      // per Settings > Playback; stopping playback (destroy) puts the display back.
     },
     unload: () => {
       loading = false;
@@ -186,7 +186,6 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
       offs.forEach((off) => off());
       offs = [];
       void api.stop();
-      void window.mediaNinja?.display?.restoreHdr?.();
       document.documentElement.classList.remove('mn-native-video');
     },
   };

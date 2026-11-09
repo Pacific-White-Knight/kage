@@ -71,6 +71,11 @@
       info: () => call('displayInfo'),
       setHdr: (on) => call('displaySetHdr', Boolean(on)),
       restoreHdr: () => call('displayRestoreHdr'),
+      /** Settings > Playback: { autoHdr, hdrMetadata, matchRefresh, passthrough, subtitleScale } */
+      settings: {
+        get: () => call('displaySettings'),
+        set: (changes) => call('displaySetSettings', changes || {}),
+      },
     },
     debug: {
       info: () => call('debugInfo'),

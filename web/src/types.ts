@@ -1,5 +1,14 @@
 export * from '@media-ninja/shared';
 
+/** Qt desktop app's playback settings (desktop-qt Bridge::displaySettings). */
+export interface IDesktopPlaybackSettings {
+  autoHdr: boolean;
+  hdrMetadata: boolean;
+  matchRefresh: boolean;
+  passthrough: boolean;
+  subtitleScale: number;
+}
+
 declare global {
   interface Window {
     /** Desktop shells: Electron (desktop/src/preload) or Qt (desktop-qt/resources/js/bridge-shim.js). */
@@ -35,6 +44,11 @@ declare global {
         info: () => Promise<Record<string, unknown>>;
         setHdr: (on: boolean) => Promise<boolean>;
         restoreHdr?: () => Promise<void>;
+        /** Settings > Playback (this computer only). */
+        settings?: {
+          get: () => Promise<IDesktopPlaybackSettings>;
+          set: (changes: Partial<IDesktopPlaybackSettings>) => Promise<IDesktopPlaybackSettings>;
+        };
       };
     };
   }

@@ -2,16 +2,15 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPair>
 #include <QStringList>
 #include <QVariantMap>
 
-#include <utility>
-
-#include "HdrSwitch.h"
-
+class DisplayMode;
 class MpvPlayer;
-class QNetworkCookie;
 class QQuickWebEngineProfile;
+class QSettings;
+class QUrl;
 class WindowPair;
 
 /**
@@ -22,12 +21,12 @@ class Bridge : public QObject
 {
   Q_OBJECT
 public:
-  explicit Bridge(MpvPlayer *player, QObject *parent = nullptr);
+  Bridge(MpvPlayer *player, DisplayMode *display, QSettings *settings, QObject *parent = nullptr);
   void setPair(WindowPair *pair);
   /** Follows the web profile's cookies, so mpv can stream from the server as the logged-in user. */
   void setProfile(QQuickWebEngineProfile *profile);
-  /** Puts every display's HDR back the way it was before we changed it. */
-  void hdrRestore();
+  /** Applies the saved playback settings to mpv and the display switching (at startup). */
+  void settingsApply();
 
 public slots:
   void windowMinimize();
@@ -44,6 +43,7 @@ public slots:
   void playerPlay();
   void playerPause();
   void playerSeek(double seconds);
+  /** Stops playback and puts the display's HDR / refresh rate back. */
   void playerStop();
   void playerSetVolume(double volume);
   void playerSetMuted(bool muted);
@@ -55,9 +55,16 @@ public slots:
   QVariantMap playerState() const;
 
   QVariantMap displayInfo() const;
+  /** Manual HDR switch (Phase 0 test page); the player switches by itself (DisplayMode). */
   bool displaySetHdr(bool on);
-  /** Put HDR back the way it was before the app switched it (leaving the player). */
   void displayRestoreHdr();
+  /**
+   * Desktop playback settings (Settings > Playback), kept in qt.ini:
+   * autoHdr, hdrMetadata, matchRefresh, passthrough (bool), subtitleScale (number).
+   */
+  QVariantMap displaySettings() const;
+  /** Saves the given keys, applies them, and returns all settings. */
+  QVariantMap displaySetSettings(const QVariantMap &changes);
   QVariantMap debugInfo() const;
 
 signals:
@@ -67,14 +74,13 @@ signals:
 
 private:
   void clipboardCheck();
-  HdrDisplay displayCurrent(bool *ok) const;
   QString cookieHeaderFor(const QUrl &url) const;
 
   MpvPlayer *m_player;
+  DisplayMode *m_display;
+  QSettings *m_settings;
   WindowPair *m_pair = nullptr;
   QString m_clipboardLast;
   // "domain|path|name" -> cookie, mirrored from the web profile (includes httpOnly ones).
   QHash<QString, QPair<QString, QString>> m_cookies;  // key -> (domain, "name=value")
-  // gdiName -> HDR state before we first switched it.
-  QHash<QString, std::pair<HdrDisplay, bool>> m_hdrOriginal;
 };

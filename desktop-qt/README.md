@@ -36,5 +36,7 @@ filters): `%APPDATA%\media-ninja\qt\web`. DevTools for the web UI: `http://127.0
 - `src/WindowPair` — keeps the two windows together (move, resize, minimise, maximise, fullscreen).
 - `src/MpvPlayer` — libmpv: `vo=gpu-next`, `gpu-api=d3d11`, `hwdec=d3d11va`, events to the bridge.
 - `src/HdrSwitch` — Windows "Use HDR" per display (24H2 DisplayConfig calls, older fallback).
+- `src/DisplayMode` — while playing: HDR on for HDR video, refresh rate matched to the frame
+  rate; both put back on stop / quit (Settings > Playback).
 - `src/Bridge` + `resources/js/bridge-shim.js` — `window.mediaNinja` over QWebChannel.
 - `resources/phase0/overlay.html` — the Phase 0 HDR/overlay test page.

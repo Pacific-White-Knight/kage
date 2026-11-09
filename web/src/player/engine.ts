@@ -22,6 +22,13 @@ export interface IPlaybackSession {
   sessionId?: string;
 }
 
+export interface IDisplayState {
+  hdrOn?: boolean;
+  hdrSupported?: boolean;
+  refreshHz?: number;
+  refreshSwitched?: boolean;
+}
+
 export interface ISubtitleTrack {
   id: number;
   label: string;
@@ -40,6 +47,8 @@ export interface IEngineHandlers {
   onEnded(): void;
   onVolume(volume: number, muted: boolean): void;
   onSubtitles(tracks: ISubtitleTrack[], selected: number | null): void;
+  /** Native only: the display's state as the shell switches it (HDR on/off, refresh rate). */
+  onDisplay(info: IDisplayState): void;
   /** Whether the page is showing the loader (playback not revealed yet). */
   isWaiting(): boolean;
 }

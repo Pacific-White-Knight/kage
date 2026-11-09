@@ -197,6 +197,15 @@ bool WindowPair::isFullscreen() const
   return m_fullscreen;
 }
 
+void WindowPair::bringToFront()
+{
+  if (!m_uiHwnd) return;
+  if (IsIconic(m_uiHwnd)) ShowWindow(m_uiHwnd, SW_RESTORE);
+  else if (!IsWindowVisible(m_uiHwnd)) ShowWindow(m_uiHwnd, SW_SHOW);
+  SetForegroundWindow(m_uiHwnd);
+  m_ui->requestActivate();
+}
+
 void WindowPair::close()
 {
   geometrySave();

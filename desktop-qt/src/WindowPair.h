@@ -31,6 +31,8 @@ public:
   void setFullscreen(bool on);
   bool isFullscreen() const;
   void close();
+  /** Restore if minimised and bring to the front (second launch, tray icon). */
+  void bringToFront();
 
   QQuickWindow *ui() const { return m_ui; }
   VideoWindow *video() const { return m_video; }

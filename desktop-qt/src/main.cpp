@@ -8,6 +8,7 @@
 
 #include "AppLog.h"
 #include "Bridge.h"
+#include "DisplayMode.h"
 #include "HdrSwitch.h"
 #include "MpvPlayer.h"
 #include "VideoWindow.h"
@@ -15,8 +16,14 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QIcon>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -30,6 +37,7 @@
 
 #include <atomic>
 #include <windows.h>
+#include <shobjidl.h>
 
 namespace {
 
@@ -120,8 +128,35 @@ int hdrCommand(const QString &arg)
 
 } // namespace
 
+namespace {
+
+/** One running copy per data folder: the local socket's name is derived from it. */
+QString instanceName()
+{
+  const QByteArray hash = QCryptographicHash::hash(dataDir().toLower().toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
+  return QStringLiteral("media-ninja-qt-") + QString::fromLatin1(hash);
+}
+
+/** If another copy is running, ask it to come to the front and return true. */
+bool otherInstanceShow()
+{
+  QLocalSocket socket;
+  socket.connectToServer(instanceName());
+  if (!socket.waitForConnected(500)) return false;
+  AllowSetForegroundWindow(ASFW_ANY);  // let the running copy take the foreground
+  socket.write("show\n");
+  socket.flush();
+  socket.waitForBytesWritten(500);
+  socket.disconnectFromServer();
+  return true;
+}
+
+} // namespace
+
 int main(int argc, char *argv[])
 {
+  // Its own taskbar identity (Electron uses com.kage.app), so the two apps don't group.
+  SetCurrentProcessExplicitAppUserModelID(L"com.kage.qt");
   AppLog::consoleAttach();
   QCoreApplication::setOrganizationName(QStringLiteral("media-ninja"));
   QCoreApplication::setApplicationName(QStringLiteral("media-ninja-qt"));
@@ -135,6 +170,7 @@ int main(int argc, char *argv[])
   QtWebEngineQuick::initialize();
   QQuickWindow::setDefaultAlphaBuffer(true);
   QApplication app(argc, argv);
+  app.setWindowIcon(QIcon(QStringLiteral(":/icons/icon.png")));
   AppLog::install(dataDir());
 
   QCommandLineParser parser;
@@ -154,6 +190,15 @@ int main(int argc, char *argv[])
   if (parser.isSet(hdrInfoOpt)) return hdrCommand(QStringLiteral("info"));
   if (parser.isSet(hdrOpt)) return hdrCommand(parser.value(hdrOpt).toLower());
 
+  // Already running: bring that window to the front instead of opening a second copy.
+  if (otherInstanceShow()) {
+    qInfo() << "already running; asked it to come to the front";
+    return 0;
+  }
+  QLocalServer instanceServer;
+  QLocalServer::removeServer(instanceName());  // stale socket from a crash
+  instanceServer.listen(instanceName());
+
   QSettings settings(QDir(dataDir()).filePath(QStringLiteral("qt.ini")), QSettings::IniFormat);
 
   VideoWindow video;
@@ -161,7 +206,9 @@ int main(int argc, char *argv[])
   MpvPlayer player;
   if (!player.start(video.winId(), parser.values(mpvOpt))) return 1;
 
-  Bridge bridge(&player);
+  DisplayMode display(&player);
+  Bridge bridge(&player, &display, &settings);
+  bridge.settingsApply();
   QQuickWebEngineProfile *profile = profileCreate(&app);
   bridge.setProfile(profile);
   const bool overlay = parser.isSet(overlayOpt) || (parser.isSet(playOpt) && !parser.isSet(uiOpt));
@@ -198,8 +245,29 @@ int main(int argc, char *argv[])
 
   WindowPair pair(&video, ui, &settings);
   bridge.setPair(&pair);
-  QObject::connect(&app, &QCoreApplication::aboutToQuit, &bridge, &Bridge::hdrRestore);
   pair.show(parser.isSet(fullOpt));
+  display.setWindow(reinterpret_cast<HWND>(ui->winId()));
+  // HDR and refresh rate back to how they were, however the app ends.
+  QObject::connect(&app, &QCoreApplication::aboutToQuit, &display, &DisplayMode::restoreAll);
+
+  QObject::connect(&instanceServer, &QLocalServer::newConnection, &pair, [&instanceServer, &pair] {
+    while (QLocalSocket *socket = instanceServer.nextPendingConnection()) {
+      QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+      pair.bringToFront();
+    }
+  });
+
+  // Tray icon, like Electron's: click or "Show" brings the window back, "Quit" quits.
+  QSystemTrayIcon tray(QIcon(QStringLiteral(":/icons/icon.png")));
+  tray.setToolTip(QStringLiteral("Media Ninja"));
+  QMenu trayMenu;
+  trayMenu.addAction(QStringLiteral("Show"), &pair, &WindowPair::bringToFront);
+  trayMenu.addAction(QStringLiteral("Quit"), &pair, &WindowPair::close);
+  tray.setContextMenu(&trayMenu);
+  QObject::connect(&tray, &QSystemTrayIcon::activated, &pair, [&pair](QSystemTrayIcon::ActivationReason reason) {
+    if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) pair.bringToFront();
+  });
+  tray.show();
 
   if (parser.isSet(playOpt)) player.load(parser.value(playOpt), parser.value(startOpt).toDouble());
   return app.exec();

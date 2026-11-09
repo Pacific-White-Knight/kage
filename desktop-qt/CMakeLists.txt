@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(media-ninja-qt VERSION 0.1.0 LANGUAGES CXX)
+project(media-ninja-qt VERSION 0.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,9 @@ qt_add_executable(media-ninja-qt WIN32
   src/WindowPair.cpp src/WindowPair.h
   src/MpvPlayer.cpp src/MpvPlayer.h
   src/HdrSwitch.cpp src/HdrSwitch.h
+  src/DisplayMode.cpp src/DisplayMode.h
   src/Bridge.cpp src/Bridge.h
+  resources/app.rc
 )
 
 qt_add_resources(media-ninja-qt "app"
@@ -34,6 +36,7 @@ qt_add_resources(media-ninja-qt "app"
     resources/qml/UiWindow.qml
     resources/js/bridge-shim.js
     resources/phase0/overlay.html
+    resources/icons/icon.png
 )
 
 target_include_directories(media-ninja-qt PRIVATE "${MPV_DIR}/include")
@@ -47,6 +50,7 @@ target_link_libraries(media-ninja-qt PRIVATE
   "${MPV_DIR}/mpv.lib"
   user32
   dwmapi
+  shell32
 )
 
 # libmpv-2.dll next to the exe.

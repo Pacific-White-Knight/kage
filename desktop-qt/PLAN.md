@@ -1,7 +1,8 @@
 # desktop-qt — Qt + libmpv desktop app, Plex HTPC style (plan)
 
-Status (2026-11-08): **Phase 0 passed (go); Phase 2 (native player) working.** The shell builds
-and runs (`npm run build:qt`, `npm run dev:qt`; see README.md); results under Phase 0 and Phase 2. Electron (`desktop/`) is still the app
+Status (2026-11-08): **Phases 0, 1 and 3 done except the deferred items; Phase 2 (native
+player) working. Phase 4 (packaging) next.** The shell builds and runs (`npm run build:qt`,
+`npm run dev:qt`; see README.md); results and deferred items under each phase. Electron (`desktop/`) is still the app
 in daily use. The plan was also updated for the web and server changes since 2026-11-07 (see
 "What changed since the first draft" at the end).
 
@@ -257,6 +258,13 @@ Gotchas found:
 - Server launcher (health check on `/api/health`, start the backend if it's down,
   configurable server URL), retry the first page load while the server boots (Electron
   retries 20 times), tray, single instance, remember window geometry.
+- **Done (2026-11-08):** single running copy (`QLocalServer` named from the data folder; a
+  second launch brings the window to the front and exits), tray icon (Show / Quit), app
+  icon (window, taskbar, exe via `resources/app.rc`; own taskbar id `com.kage.qt`),
+  remembered geometry, server URL (`MEDIA_NINJA_URL` / `server.url`), first-load retries,
+  Electron-style frameless window (see Window architecture).
+- **Deferred:** starting the server when it's down; Windows 11 snap-layout flyout on the
+  maximise button (`HTMAXBUTTON`).
 - Persistent web profile (see Decisions). Check that login and saved filters survive a restart.
 - Dev: Vite URL plus `QTWEBENGINE_REMOTE_DEBUGGING=9223`. The scroll and frame-time checks
   used on Electron (DevTools protocol on port 9222) work the same way on 9223.
@@ -311,13 +319,27 @@ Edge (buffered ranges report empty at `canplaythrough`); the logic is unchanged 
 the refactor.
 
 ### Phase 3 — Plex HTPC feature set
-- HDR switching + metadata passthrough settings.
-- Audio passthrough (WASAPI, `audio-spdif`), exclusive mode.
-- Refresh-rate switching (e.g. 23.976 content → 23.976 Hz on the TV via
-  `ChangeDisplaySettingsEx`, restored after).
-- Subtitles: embedded + external `.srt/.ass` beside the file; style settings.
+
+**Done (2026-11-08):**
+- `src/DisplayMode`: when mpv reports a new video (`video-params`), Windows HDR goes on for
+  PQ/HLG (from what mpv decodes, not the server's label), and the refresh rate is matched:
+  the highest mode at the same resolution that's an exact multiple of `container-fps`
+  (NTSC rates from `DEVMODE` read as x*1000/1001). `ChangeDisplaySettingsEx(CDS_FULLSCREEN)`,
+  i.e. temporary. Both are put back on stop (`playerStop`), an SDR file after an HDR one, and
+  quit.
+- Settings > **Playback** tab (shown only when `mediaNinja.display.settings` exists): auto HDR,
+  HDR metadata to the display (`target-colorspace-hint`), match refresh rate, passthrough
+  (`audio-spdif=ac3,eac3,dts`, off by default: soundbars decode DD/DD+/DTS; TrueHD and
+  DTS-HD MA need HDMI to a receiver), subtitle size (`sub-scale` 0.75–1.5). Saved in
+  `%APPDATA%\media-ninja\qt\qt.ini` `[playback]`, applied to mpv at once.
+- Subtitles: embedded and `.srt/.ass` beside the file already come from mpv (Phase 2).
+- Found: the user's monitor (5120x2160) only offers 60, 100 and 165 Hz, so refresh matching
+  only helps 25/50 fps there (→ 100 Hz); films stay at 165 Hz with `display-resample`. It's
+  for TVs with 23.976/24 Hz modes. G-Sync/VRR would be the monitor's route (not done).
+
+**Deferred:**
 - Media keys / SMTC; prevent sleep while playing (`SetThreadExecutionState`).
-- Per-app settings in `%APPDATA%\media-ninja\qt\`.
+- Exclusive-mode audio.
 
 ### Phase 4 — packaging
 - `desktop-qt/scripts/pack.ps1`: Release build → `windeployqt` → copy `libmpv-2.dll` → zip
