@@ -460,6 +460,17 @@ export const VideoPlayerPage = () => {
   // drag strip and title stop short of them and the episode list starts below them.
   const windowButtons = Boolean(window.mediaNinja?.window) && !fullscreen;
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
+  // mpv draws subtitles under this page: while the controls show, ask it to keep them above the
+  // control bar (they'd sit under it, darkened); when the controls fade they go back down.
+  const liftSubtitles = engine.native && chromeVisible && !postPlay;
+  useEffect(() => {
+    const api = window.mediaNinja?.player;
+    if (!api?.setSubtitleLift) return;
+    const top = barRef.current?.getBoundingClientRect().top;
+    const share = liftSubtitles && top && window.innerHeight ? (window.innerHeight - top + 16) / window.innerHeight : 0;
+    void api.setSubtitleLift(share);
+  }, [liftSubtitles, fullscreen]);
+  useEffect(() => () => { void window.mediaNinja?.player?.setSubtitleLift?.(0); }, []);
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
   const hdrKindLabel = hdrLabel(info?.file.hdrKind);

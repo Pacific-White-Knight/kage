@@ -11,6 +11,8 @@ export interface IDesktopPlaybackSettings {
   matchRefresh?: boolean;
   passthrough: boolean;
   subtitleScale: number;
+  /** Where subtitles sit in a widescreen film: in the picture, or in the black bars below it. */
+  subtitlePosition?: 'picture' | 'bars';
 }
 
 /** Qt desktop app's drawing mode (desktop-qt-legacy Bridge::graphicsSettings); applies after a restart. */
@@ -56,6 +58,8 @@ declare global {
         setAudioTrack: (id: number) => Promise<void>;
         setSubtitleTrack: (id: number | null) => Promise<void>;
         state: () => Promise<Record<string, unknown>>;
+        /** Kage: share of the window height the controls cover, so subtitles stay above them. */
+        setSubtitleLift?: (share: number) => Promise<void>;
         on: (event: string, cb: (value: unknown) => void) => () => void;
       };
       display?: {

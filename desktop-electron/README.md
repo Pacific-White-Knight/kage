@@ -19,7 +19,12 @@ squares on NVIDIA GPUs, and the first Electron app (`desktop/`), which played th
 - Local files play from disk when the path exists on this PC; otherwise the stream URL plays
   with the login cookie (`Cookie:` header from Electron's session).
 
-Also: Settings > Playback (audio passthrough, subtitle size; `playback.json`), tray icon
+Subtitles (`src/subtitle-place.js`): "In the black bars" centres each subtitle line in the bottom
+bar of a widescreen film, from mpv's bar size, the line count and the track's style (ASS header or
+mpv's text style); while the player's controls show, subtitles move up above them. Blu-ray picture
+subtitles keep the disc's placement (stretched to the window).
+
+Also: Settings > Playback (audio passthrough, subtitle size and position; `playback.json`), tray icon
 (Show / Quit), copied rapidgator links go to the page, one running copy, window size and
 position remembered, its own taskbar identity. Snapping: drag to the left / right edge or a
 corner, Win+Left / Win+Right (`win32.js` adds `WS_THICKFRAME`, which Electron leaves off

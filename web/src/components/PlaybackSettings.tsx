@@ -11,6 +11,11 @@ const SUBTITLE_SIZES = [
   { value: 1.5, label: 'Extra large' },
 ];
 
+const SUBTITLE_POSITIONS: Array<{ value: 'picture' | 'bars'; label: string }> = [
+  { value: 'picture', label: 'In the picture' },
+  { value: 'bars', label: 'In the black bars' },
+];
+
 interface IDisplayInfo {
   found?: boolean;
   monitorName?: string;
@@ -152,6 +157,29 @@ export const PlaybackSettings = () => {
                 })}
               </div>
             </Row>
+            {settings.subtitlePosition === undefined ? null : (
+              <Row
+                title="Subtitle position"
+                detail="Where subtitles sit in widescreen films. In the black bars puts them below the picture when there are bars above and below it."
+              >
+                <div className="flex gap-0.5 rounded-lg border border-line bg-bg p-[3px]">
+                  {SUBTITLE_POSITIONS.map((position) => {
+                    const on = settings.subtitlePosition === position.value;
+                    return (
+                      <button
+                        key={position.value}
+                        type="button"
+                        className="h-8 whitespace-nowrap rounded-md px-3 text-[13px]"
+                        style={{ background: on ? '#1C1C21' : 'transparent', color: on ? '#F2F0EB' : '#A8A6A0', fontWeight: on ? 500 : 400 }}
+                        onClick={() => change({ subtitlePosition: position.value })}
+                      >
+                        {position.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Row>
+            )}
           </div>
         </>
       )}

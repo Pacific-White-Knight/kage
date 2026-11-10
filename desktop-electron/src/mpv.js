@@ -18,6 +18,9 @@ const OBSERVED = {
   'hwdec-current': 'hwdec',
   volume: 'volume',
   mute: 'muted',
+  // For subtitle placement (main.js / subtitle-place.js): window and black bar sizes, current text.
+  'osd-dimensions': 'osd',
+  'sub-text': 'subText',
 };
 
 class Mpv extends EventEmitter {

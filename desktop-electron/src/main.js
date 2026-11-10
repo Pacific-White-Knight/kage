@@ -9,6 +9,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, T
 const fs = require('fs');
 const path = require('path');
 const { Mpv } = require('./mpv');
+const { assStyle, subtitlePos } = require('./subtitle-place');
 const { displayHdr, frameLook, isZoomed, restore, snapStyleApply, unzoomTo, videoChildSettle } = require('./win32');
 
 const root = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
@@ -53,15 +54,84 @@ let tray = null;
 // left on by the user, so the page doesn't show those. Stored in <userData>/playback.json.
 const PASSTHROUGH_CODECS = 'ac3,eac3,dts';  // Dolby Digital, DD+, DTS: what soundbars decode
 const SUBTITLE_SCALES = [0.75, 1, 1.25, 1.5];
-let playback = { passthrough: false, subtitleScale: 1 };
+// 'picture': mpv's default. 'bars': subtitles go in the black bars of a widescreen film (below the
+// picture), for every kind: text already does; ASS needs sub-ass-force-margins, and picture
+// subtitles (Blu-ray PGS) stretch-image-subs-to-screen, which draws them on the whole window
+// where the disc placed them (sub-pos has no effect on those).
+const SUBTITLE_POSITIONS = ['picture', 'bars'];
+let playback = { passthrough: false, subtitleScale: 1, subtitlePosition: 'picture' };
 const playbackFile = () => path.join(app.getPath('userData'), 'playback.json');
 const playbackLoad = () => {
   try { playback = { ...playback, ...JSON.parse(fs.readFileSync(playbackFile(), 'utf8')) }; } catch { /* defaults */ }
 };
+// While the player's controls show, subtitles move up out of their way (the page sets this:
+// share of the window height the controls cover). Bars mode then goes back to the picture.
+let subtitleLift = 0;
+// What the placement needs (subtitle-place.js): bar sizes, the current subtitle's line count and
+// its track's style; mpv reports them as they change.
+const sub = { osd: null, lines: 1, style: null, trackKey: null, pos: 100, textFont: 38, textMargin: 34 };
+
+const subPosApply = () => {
+  if (!mpv) return;
+  const bars = playback.subtitlePosition === 'bars' && subtitleLift <= 0;
+  const style = sub.style || { kind: 'text', fontSize: sub.textFont, marginY: sub.textMargin };
+  const pos = subtitlePos({
+    osd: sub.osd,
+    lines: sub.lines,
+    style,
+    subScale: playback.subtitleScale,
+    bars,
+    liftPx: subtitleLift > 0 && sub.osd ? subtitleLift * sub.osd.h : 0,
+  });
+  const rounded = Math.round(Math.max(50, Math.min(150, pos)) * 100) / 100;
+  if (rounded === sub.pos) return;
+  sub.pos = rounded;
+  void mpv.set('sub-pos', rounded);
+};
+
+const subtitlesApply = () => {
+  if (!mpv) return;
+  const bars = playback.subtitlePosition === 'bars' && subtitleLift <= 0;
+  void mpv.set('sub-ass-force-margins', bars);
+  void mpv.set('stretch-image-subs-to-screen', bars);
+  subPosApply();
+};
+
+const IMAGE_SUBS = new Set(['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub', 'pgssub', 'dvdsub']);
+
+/** mpv events the placement follows: window / bar size, subtitle text, the selected track. */
+const subtitleEvent = (name, value) => {
+  if (name === 'osd') {
+    sub.osd = value && value.h ? value : null;
+    subPosApply();
+  } else if (name === 'subText') {
+    sub.lines = typeof value === 'string' && value ? value.split('\n').length : 1;
+    subPosApply();
+  } else if (name === 'tracks') {
+    const track = (Array.isArray(value) ? value : []).find((t) => t.type === 'sub' && t.selected);
+    const key = track ? `${track.id}:${track.codec}:${track['ff-index'] ?? ''}` : null;
+    if (key === sub.trackKey) return;
+    sub.trackKey = key;
+    if (!track || IMAGE_SUBS.has(track.codec)) {
+      sub.style = track ? { kind: 'image' } : null;
+      subPosApply();
+      return;
+    }
+    sub.style = null;  // mpv's own text style until the ASS header (if any) is read
+    void mpv.get('sub-ass-extradata').then((extradata) => {
+      if (sub.trackKey !== key) return;
+      sub.style = track.codec === 'ass' || track.codec === 'ssa' ? assStyle(extradata) : null;
+      subPosApply();
+    });
+    subPosApply();
+  }
+};
+
 const playbackApply = () => {
   if (!mpv) return;
   void mpv.set('audio-spdif', playback.passthrough ? PASSTHROUGH_CODECS : '');
   void mpv.set('sub-scale', playback.subtitleScale);
+  subtitlesApply();
 };
 
 /**
@@ -182,7 +252,10 @@ const create = () => {
 
   const wid = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
   mpv = new Mpv({ exe: mpvExe, wid, logFile: path.join(app.getPath('userData'), 'mpv.log'), log });
-  mpv.on('event', (name, value) => { if (win && !win.isDestroyed()) win.webContents.send('player-event', name, value); });
+  mpv.on('event', (name, value) => {
+    subtitleEvent(name, value);
+    if (win && !win.isDestroyed()) win.webContents.send('player-event', name, value);
+  });
   mpv.start();
   playbackApply();
   // mpv's window under the page, always (see win32.js). Cheap check; Chromium can recreate its
@@ -240,6 +313,12 @@ ipcMain.handle('player-set', (_e, name, value) => mpv.set(name, value));
 ipcMain.handle('player-seek', (_e, seconds) => mpv.send(['seek', String(seconds), 'absolute']));
 ipcMain.handle('player-stop', () => mpv.send(['stop']));
 ipcMain.handle('player-state', () => mpv.snapshot());
+ipcMain.handle('player-subtitle-lift', (_e, share) => {
+  const next = Math.max(0, Math.min(0.5, Number(share) || 0));
+  if (Math.abs(next - subtitleLift) < 0.005) return;
+  subtitleLift = next;
+  subtitlesApply();
+});
 ipcMain.handle('display-info', () => {
   const d = screen.getDisplayMatching(win.getBounds());
   const hwnd = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
@@ -250,6 +329,7 @@ ipcMain.handle('playback-get', () => ({ ...playback }));
 ipcMain.handle('playback-set', (_e, changes) => {
   if (changes && typeof changes.passthrough === 'boolean') playback.passthrough = changes.passthrough;
   if (changes && SUBTITLE_SCALES.includes(Number(changes.subtitleScale))) playback.subtitleScale = Number(changes.subtitleScale);
+  if (changes && SUBTITLE_POSITIONS.includes(changes.subtitlePosition)) playback.subtitlePosition = changes.subtitlePosition;
   try { fs.writeFileSync(playbackFile(), JSON.stringify(playback)); } catch { /* ignore */ }
   playbackApply();
   log('playback settings', JSON.stringify(playback));

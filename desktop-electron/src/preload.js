@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('mediaNinja', {
     setAudioTrack: (id) => call('player-set', 'aid', Number(id)),
     setSubtitleTrack: (id) => call('player-set', 'sid', id == null || id < 0 ? 'no' : Number(id)),
     state: () => call('player-state'),
+    /** Share of the window height (0–0.5) the page's controls cover: subtitles stay above it. */
+    setSubtitleLift: (share) => call('player-subtitle-lift', Number(share) || 0),
     on: (name, cb) => {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name).add(cb);
@@ -49,7 +51,7 @@ contextBridge.exposeInMainWorld('mediaNinja', {
   },
   display: {
     info: () => call('display-info'),
-    /** Settings > Playback: { passthrough, subtitleScale } (no HDR / refresh-rate switching yet). */
+    /** Settings > Playback: { passthrough, subtitleScale, subtitlePosition } (no HDR / refresh-rate switching). */
     settings: {
       get: () => call('playback-get'),
       set: (changes) => call('playback-set', changes || {}),

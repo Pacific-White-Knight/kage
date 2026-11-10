@@ -54,18 +54,19 @@
       }
     },
     {
-      "label": "Start Electron",
+      // Kage, the desktop app (desktop-electron/, root npm run dev:desktop). First time on a PC:
+      // npm run setup:desktop. The old desktop/ and desktop-qt-legacy/ apps have no tasks.
+      "label": "Start Kage",
       "type": "npm",
-      "script": "dev",
-      "path": "desktop/",
+      "script": "dev:desktop",
       "isBackground": true,
       "problemMatcher": {
-        "owner": "electron-vite",
+        "owner": "kage",
         "pattern": { "regexp": "^$" },
         "background": {
           "activeOnStart": true,
           "beginsPattern": ".",
-          "endsPattern": "start electron app"
+          "endsPattern": "UI http"
         }
       },
       "presentation": {
@@ -74,8 +75,8 @@
       }
     },
     {
-      "label": "Start Backend and Electron",
-      "dependsOn": ["Start Backend", "Start Electron"],
+      "label": "Start Backend and Kage",
+      "dependsOn": ["Start Backend", "Start Kage"],
       "dependsOrder": "parallel",
       "problemMatcher": [],
       "group": {
@@ -84,11 +85,10 @@
       }
     },
     {
-      // Windows installer for the Media Ninja desktop app (desktop/, npm run pack).
-      "label": "Desktop Release · Build Windows installer",
+      // Kage's Windows installer: desktop-electron/dist/Kage-Setup-<version>.exe (root npm run pack:desktop).
+      "label": "Kage Release · Build Windows installer",
       "type": "npm",
-      "script": "pack",
-      "path": "desktop/",
+      "script": "pack:desktop",
       "problemMatcher": [],
       "group": "build",
       "presentation": {
