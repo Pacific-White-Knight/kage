@@ -15,6 +15,18 @@ const useMaximized = () => {
   return maximized;
 };
 
+// The player's fullscreen is element fullscreen (the shells follow it with the window), and a
+// fullscreen window has no minimise / maximise / close.
+const useFullscreen = () => {
+  const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  useEffect(() => {
+    const update = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, []);
+  return fullscreen;
+};
+
 const Btn = ({
   title,
   danger,
@@ -39,7 +51,8 @@ const Btn = ({
 export const WindowControls = ({ floating = false }: { floating?: boolean }) => {
   const api = window.mediaNinja?.window;
   const maximized = useMaximized();
-  if (!api) return null;
+  const fullscreen = useFullscreen();
+  if (!api || fullscreen) return null;
   return (
     <div className={`mn-no-drag flex self-stretch ${floating ? 'fixed right-0 top-0 z-[80] h-16' : 'ml-1 border-l border-surface-2 pl-3'}`}>
       <Btn title="Minimise" onClick={() => { void api.minimize(); }}>

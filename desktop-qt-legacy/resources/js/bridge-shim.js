@@ -77,10 +77,58 @@
         set: (changes) => call('displaySetSettings', changes || {}),
       },
     },
+    /** Settings > Playback > Graphics: { mode, active, reverted }; a new mode needs restart(). */
+    graphics: {
+      get: () => call('graphicsSettings'),
+      setMode: (mode) => call('graphicsSetMode', String(mode)),
+      setUnlimitedFps: (on) => call('graphicsSetUnlimitedFps', Boolean(on)),
+      restart: () => call('appRestart'),
+    },
     debug: {
       info: () => call('debugInfo'),
     },
   };
+
+  // With the 60 fps cap lifted (Settings > Playback > Graphics, --disable-frame-rate-limit), any
+  // running CSS animation makes the page redraw back to back: thousands of frames a second, about
+  // three CPU cores for the music player's equalizer. Endless keyframe animations (equalizer,
+  // loading shimmer, spinners) are paused here and stepped by a timer at the display's refresh
+  // rate instead. Scrolling and short transitions keep running unthrottled.
+  const animationsGovern = (hz) => {
+    const governed = new Map();  // animation -> performance.now() at its time 0
+    let timer = 0;
+    let scanQueued = false;
+    const step = () => {
+      const now = performance.now();
+      for (const [animation, start] of governed) {
+        const target = animation.effect && animation.effect.target;
+        if (animation.playState === 'idle' || !target || !target.isConnected) governed.delete(animation);
+        else animation.currentTime = now - start;
+      }
+      if (!governed.size) { clearInterval(timer); timer = 0; }
+    };
+    const scan = () => {
+      scanQueued = false;
+      for (const animation of document.getAnimations()) {
+        if (governed.has(animation) || !(animation instanceof CSSAnimation) || animation.playState !== 'running') continue;
+        if (animation.effect.getComputedTiming().iterations !== Infinity) continue;
+        governed.set(animation, performance.now() - (animation.currentTime || 0));
+        animation.pause();
+      }
+      if (governed.size && !timer) timer = setInterval(step, 1000 / hz);
+    };
+    document.addEventListener('animationstart', () => {
+      if (!scanQueued) { scanQueued = true; setTimeout(scan, 0); }
+    }, true);
+    scan();
+  };
+  call('graphicsSettings').then((graphics) => {
+    if (!graphics || !graphics.unlimitedFpsActive) return;
+    call('displayInfo').then((info) => {
+      const hz = info && info.refreshHz > 0 ? Math.min(info.refreshHz, 240) : 120;
+      animationsGovern(hz);
+    });
+  });
 
   // QtWebEngine ignores `-webkit-app-region: drag`, so the web title bar (`.mn-drag`) moves the
   // window through the bridge instead; double-click maximises, like a native title bar.

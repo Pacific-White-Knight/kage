@@ -75,6 +75,49 @@ void Bridge::settingsApply()
   qInfo().noquote() << "playback settings" << s;
 }
 
+QStringList Bridge::graphicsModes()
+{
+  return {QStringLiteral("standard"), QStringLiteral("opengl"), QStringLiteral("vulkan")};
+}
+
+void Bridge::setGraphicsActive(const QString &mode, bool reverted, bool unlimitedFps)
+{
+  m_graphicsActive = mode;
+  m_graphicsReverted = reverted;
+  m_unlimitedFpsActive = unlimitedFps;
+}
+
+QVariantMap Bridge::graphicsSettings() const
+{
+  return {
+      {QStringLiteral("mode"), m_settings->value(QStringLiteral("graphics/mode"), QStringLiteral("standard")).toString()},
+      {QStringLiteral("active"), m_graphicsActive},
+      {QStringLiteral("reverted"), m_graphicsReverted},
+      {QStringLiteral("unlimitedFps"), m_settings->value(QStringLiteral("graphics/unlimitedFps"), true).toBool()},
+      {QStringLiteral("unlimitedFpsActive"), m_unlimitedFpsActive},
+  };
+}
+
+QVariantMap Bridge::graphicsSetMode(const QString &mode)
+{
+  if (graphicsModes().contains(mode)) {
+    m_settings->setValue(QStringLiteral("graphics/mode"), mode);
+    m_settings->sync();
+    qInfo().noquote() << "graphics mode saved:" << mode << "(after restart)";
+  }
+  return graphicsSettings();
+}
+
+QVariantMap Bridge::graphicsSetUnlimitedFps(bool on)
+{
+  m_settings->setValue(QStringLiteral("graphics/unlimitedFps"), on);
+  m_settings->sync();
+  qInfo().noquote() << "unlimited frame rate saved:" << on << "(after restart)";
+  return graphicsSettings();
+}
+
+void Bridge::appRestart() { emit restartRequested(); }
+
 void Bridge::setPair(WindowPair *pair)
 {
   m_pair = pair;
@@ -123,7 +166,8 @@ void Bridge::playerLoad(const QVariantMap &opts)
   const QString url = opts.value(QStringLiteral("url")).toString();
   const double start = opts.value(QStringLiteral("startSeconds")).toDouble();
   // Local path first: the library is on this machine's drives, and mpv seeks best on files.
-  if (!path.isEmpty() && QFileInfo::exists(path)) {
+  // MN_QT_FORCE_STREAM=1 streams anyway (tests the other-PC path on the server's own PC).
+  if (!path.isEmpty() && QFileInfo::exists(path) && !qEnvironmentVariableIsSet("MN_QT_FORCE_STREAM")) {
     qInfo().noquote() << "play file" << path << "from" << start;
     m_player->load(path, start);
     return;

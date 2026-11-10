@@ -23,10 +23,14 @@ npm run dev
 Open the Vite URL, create the first admin account, add a library folder, and scan.
 
 ```powershell
-npm run dev:desktop
+npm run setup:desktop    # once: the app's packages and the mpv player (vendor/mpv)
+npm run dev:desktop      # the desktop app against http://127.0.0.1:18470
+npm run pack:desktop     # desktop-electron/dist/Kage-Setup-<version>.exe
 ```
 
-starts the Electron shell against the same server. It uses the same built-in player as the browser: direct play when the file is compatible, otherwise direct stream (video copied, audio and container converted) or a transcode.
+The desktop app, **Kage**, is `desktop-electron/`: the web UI in Electron, with mpv playing every file directly underneath the player page (no transcoding; HDR goes out as HDR when Windows HDR is on). See [desktop-electron/README.md](desktop-electron/README.md). Set `MEDIA_NINJA_URL` to point it at another server or the Vite UI.
+
+Kept for reference only, with no root scripts: `desktop/` (the first Electron shell, playing through the browser's `<video>` with direct stream or transcode) and `desktop-qt-legacy/` (Qt + libmpv; dropped because QtWebEngine shows black squares on NVIDIA, see its PLAN.md).
 
 ## Production (Windows)
 

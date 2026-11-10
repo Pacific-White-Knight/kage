@@ -1,0 +1,46 @@
+# desktop-electron
+
+**Kage**, the Media Ninja desktop app: the web UI in Electron, with mpv playing every file directly
+underneath the player page (no transcoding, hardware decoding, HDR out as HDR when Windows HDR is
+on). It replaced the Qt + libmpv app (`desktop-qt-legacy/`), whose QtWebEngine showed black
+squares on NVIDIA GPUs, and the first Electron app (`desktop/`), which played through `<video>`.
+
+## How it works
+
+- One frameless, **see-through** Electron window loads the web UI from the server.
+- `mpv.exe` runs as a **child window** of it (`--wid`), below Chromium's content. On the player
+  page the web UI's native engine (`web/src/player/nativeEngine.ts`) makes the page see-through,
+  so the React controls draw over the video. Clicks over the video still go to the page.
+  Chromium draws straight to its own window: no frame handoff. The child window moves, snaps,
+  maximises and goes fullscreen with the app window by itself.
+- `src/preload.js` gives the page the same `window.mediaNinja.player` API as desktop-qt-legacy's bridge.
+  `src/mpv.js` drives mpv over its JSON IPC pipe, with the same options and event names as
+  desktop-qt-legacy's `MpvPlayer`.
+- Local files play from disk when the path exists on this PC; otherwise the stream URL plays
+  with the login cookie (`Cookie:` header from Electron's session).
+
+Also: Settings > Playback (audio passthrough, subtitle size; `playback.json`), tray icon
+(Show / Quit), copied rapidgator links go to the page, one running copy, window size and
+position remembered, its own taskbar identity. Snapping: drag to the left / right edge or a
+corner, Win+Left / Win+Right (`win32.js` adds `WS_THICKFRAME`, which Electron leaves off
+transparent windows; Chromium's occlusion check is off, or it stopped drawing the page).
+Maximising by dragging to the top edge doesn't work; the maximise button does.
+
+Not in yet: switching Windows HDR on/off and matching the refresh rate (desktop-qt-legacy's
+`DisplayMode`; HDR video still goes out as HDR when Windows HDR is already on), auto-update.
+
+## Run
+
+```
+npm install
+npm run fetch:mpv      # vendor/mpv: shinchiro's mpv build 20261109 (pinned; -Tag latest for newer)
+npm start              # UI from http://127.0.0.1:18470 (MEDIA_NINJA_URL or server.url to change)
+npm run pack           # dist/Kage-Setup-<version>.exe, talks to http://192.168.1.100:18470
+```
+
+From a VS Code terminal, clear `ELECTRON_RUN_AS_NODE` first (`pack.ps1` does), or Electron
+starts as plain Node. `MN_DEVTOOLS=1` opens DevTools on port 9225; `MN_USER_DATA` points the
+profile elsewhere. Logs: `app.log` and `mpv.log` in `%APPDATA%\Kage`.
+
+`spike/spike.js` is the first experiment (transparent window + mpv child, hit-testing and
+captures); it uses `koffi` too.

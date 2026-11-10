@@ -1,5 +1,11 @@
 # desktop-qt — Qt + libmpv desktop app, Plex HTPC style (plan)
 
+> **Legacy, kept for reference.** Superseded by [desktop-electron](../desktop-electron/README.md)
+> (Electron + mpv): QtWebEngine 6 shows black squares / stale frames on NVIDIA GPUs in every
+> graphics mode (see PLAN.md). Renamed from `desktop-qt`; a rebuild needs a fresh CMake configure
+> (delete `build/`, whose cache holds the old path). No root npm scripts any more: run
+> `scripts\build.ps1`, `scripts\run.ps1` and `scripts\pack.ps1` in this folder.
+
 Status (2026-11-08): **All phases done (0–4) except the items under "Deferred (later)".
 Installer: `npm run pack:qt`.** The shell builds and runs (`npm run build:qt`,
 `npm run dev:qt`; see README.md); results and deferred items under each phase. Electron (`desktop/`) is still the app
@@ -305,8 +311,73 @@ Gotchas found:
   steps (load, file opened, ready, buffering, error) into `qt.log`.
 - Engines have `start()`/`destroy()`, and `start()` works again after `destroy()`: React
   StrictMode (dev builds) mounts, unmounts and remounts the player.
-- Qt: `QT_QPA_DISABLE_REDIRECTION_SURFACE=1` (set in `main.cpp`), so the transparent UI window
-  uses DirectComposition instead of a layered window.
+- Qt: the transparent UI window is a standard layered window, like Plex's (Qt 5, a layered UI
+  over a separate `Plex Inner` video window). `QT_QPA_DISABLE_REDIRECTION_SURFACE=1`
+  (DirectComposition) was used at first and removed. On NVIDIA GPUs (RTX 4090 at 120 Hz, RTX
+  5090) it showed black squares that only went away on redraw, and stale frames that made
+  scrolling jump up and down. Qt's own source marks that switch "use it with care".
+- The UI window is layered now, and DWM draws no frames for layered windows. Windows can then fall
+  back to painting a classic grey frame and caption buttons; this showed on the 4090 PC after
+  leaving fullscreen. `WindowPair` swallows `WM_NCPAINT` / `WM_NCUAHDRAWCAPTION` /
+  `WM_NCUAHDRAWFRAME` (like Chromium) and runs another `SWP_FRAMECHANGED` after fullscreen exits.
+  Fullscreen and maximize round trips look clean on the 5090 PC with or without that fix.
+- That wasn't enough: Windows still paints the old-style frame into the window's GDI surface,
+  underneath Qt's alpha swapchain. Those pixels have zero alpha and don't show, until a snap
+  (drag to an edge, Win+arrow), maximise or fullscreen switch copies them in visibly: a grey
+  "Media Ninja" title bar and light blue frame edges, often where the window was before, over the
+  see-through player, until a restart (worse on the 4090). Reproduced on the 5090 PC with
+  Win+Left / Win+Up (about 2 in 3 tries). DWM transitions off, `SWP_NOCOPYBITS` and dropping
+  `WS_EX_LAYERED` (then the frame shows all the time; the alpha swapchain alone is see-through)
+  didn't fix it. `WindowPair::backgroundWipe` fills that surface with black (GDI writes zero
+  alpha, so transparent) 120 ms and 720 ms after the window last moved or resized: 0 of 7 snaps
+  and maximises left a ghost in both modes.
+- Losing focus (clicking another app) paints the inactive title bar there too, even with
+  `WM_NCACTIVATE` lParam -1; the wipe also runs right after `WM_NCACTIVATE`.
+- Windows 11 kept the rounded corners and 1 px outline (`DWMWA_WINDOW_CORNER_PREFERENCE` set in
+  `frameStyleApply`) on the fullscreen window; fullscreen sets them square with no outline. The
+  page hides its own minimise / maximise / close while it's fullscreen (`WindowControls`).
+- Settings > Playback > Graphics (qt.ini `[graphics] mode`): standard / opengl, applied as env
+  vars before Qt starts. OpenGL fixed the black squares on the RTX 4090. Pages-with-OpenGL
+  (`--use-angle=gl`) and pages-without-GPU (`--disable-gpu`, which crashed on the 4090) were tried
+  and dropped. A rare ~0.5 s flicker remains on the 4090 at the start of middle-click autoscroll.
+  It's most likely the same handoff bug, which shows up more with frames coming back to back. These modes exist for the NVIDIA black-square bug (QTBUG-123181 /
+  QTBUG-129721). A mode that never draws a frame falls back to standard on the next launch. The
+  tray also has "Reset graphics and restart".
+- The mode was first offered as "Direct3D 12" (`QSG_RHI_BACKEND=d3d12`). QtWebEngine can't share
+  frames with D3D12, so Qt Quick quietly ran on OpenGL (`QSG_INFO=1`: "Creating QRhi with backend
+  OpenGL"). It's named OpenGL now; a saved `d3d12` reads as `opengl`. `qt.log` names the API Qt
+  Quick really runs on ("Qt Quick graphics API").
+- Why Plex (Qt 5.15) has no artifacts: Qt 5 hands web frames over as OpenGL textures in one
+  shared context, capped at 60 fps. Qt 6 shares them from Chromium's GPU process through D3D11,
+  and that handoff shows unfinished or old frames on NVIDIA: QTBUG-142355 (RTX 5080, Windows 11,
+  opaque view; still in 6.11 / 6.12; workarounds `QSG_RHI_BACKEND=opengl` or
+  `--disable-gpu-compositing`), QTBUG-129721 (open), QTBUG-127911 (transparent layers). So an
+  opaque UI window alone wouldn't fix it. A third mode, `vulkan`, is offered for the 4090 to try
+  (pages draw, video shows through, fullscreen gets the same 1 px inset as OpenGL). The frame-rate
+  toggle is labelled "Match the display's refresh rate"; off caps pages at 60 fps.
+- OpenGL fullscreen on the RTX 4090: black video, controls still visible. An OpenGL surface that
+  exactly covers the monitor gets presented straight to the screen by the NVIDIA driver, past the
+  compositor, so the page's see-through areas are black. In OpenGL mode the UI's client area is 1 px
+  short of the screen in fullscreen (`WM_NCCALCSIZE`), like Qt's own `setHasBorderInFullScreen`.
+- Starting maximised (saved state) or `--fullscreen` crashed every time, in every mode: heap
+  corruption. The slot that clears the graphics "trial" on the first frame disconnected itself
+  by hand, but a queued connection had several frames queued already (a maximised start swaps a
+  few at once), and the second run double-freed. Now `Qt::SingleShotConnection`. It looked like a
+  D3D12 cold-start crash on the 4090: the restarted run wasn't maximised, the next cold start was,
+  and deleting the data folder only "fixed" it by forgetting the maximised state.
+- `qt.log` gets a crash report (exception code and call stack, with function names where a
+  .pdb is present) from `AppLog`'s unhandled-exception and vectored handlers.
+- QtWebEngine renders at 60 fps whatever the display. Its offscreen `ui::Compositor` never gets
+  vsync parameters, so Chromium's frame clock stays at the 60 Hz default; there is no switch for
+  it. On 120/165 Hz displays each frame then shows for an uneven 2 or 3 refreshes, which made
+  scrolling judder. Fix: `--disable-frame-rate-limit` ("Smooth scrolling on high refresh rate
+  displays", on by default), and Qt shows the newest frame at each refresh.
+  - Side effect: any running CSS animation redraws back to back. The music equalizer took about
+    2.8 CPU cores, against 0.2 with the cap.
+  - `bridge-shim.js` pauses endless keyframe animations and steps their `currentTime` from a
+    timer at the display's refresh rate. That brought the equalizer down to 0.4 cores. Idle cost
+    is ~0 either way.
+  - The proper fix (vsync parameters for that compositor) needs a patched QtWebEngine.
 - Shell: plays the local path when it exists, else `/api/stream` with the web profile's
   cookies (`QWebEngineCookieStore`, httpOnly included) in mpv `http-header-fields`.
 - HDR: the native engine turns Windows HDR on for HDR10 / Dolby Vision / HLG files and puts it

@@ -61,7 +61,7 @@ export interface ILoadOptions {
 
 /**
  * The thing that actually plays video, so VideoPlayerPage doesn't care whether it's a <video>
- * element (browser, Electron) or mpv in the Qt desktop app.
+ * element (browser, Electron) or mpv in the desktop app.
  */
 export interface IPlayerEngine {
   /** mpv: plays every format directly, switches audio in place, no quality ladder, video drawn under the page. */

@@ -30,7 +30,7 @@ html.mn-qt * {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Qt desktop app playing through mpv: the video is drawn in a native window *under* this page,
+/* Desktop app playing through mpv: the video is drawn in a native window *under* this page,
    so the page behind the player is see-through. (On /play the layout renders only the player and
    floating window buttons, so nothing else needs hiding.) Set by web/src/player/nativeEngine.ts. */
 html.mn-native-video,

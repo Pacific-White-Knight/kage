@@ -1,0 +1,58 @@
+// window.mediaNinja for the web UI: Electron's shape (desktop/src/preload) plus the native player
+// API that desktop-qt-legacy's bridge-shim.js provides, so the web's native engine drives mpv.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const listeners = new Map();
+ipcRenderer.on('player-event', (_e, name, value) => {
+  for (const cb of listeners.get(name) || []) cb(value);
+  for (const cb of listeners.get('*') || []) cb(name, value);
+});
+const fullscreenListeners = new Set();
+ipcRenderer.on('fullscreen', (_e, on) => { for (const cb of fullscreenListeners) cb(on); });
+
+const call = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
+
+contextBridge.exposeInMainWorld('mediaNinja', {
+  isDesktop: true,
+  shell: 'electron',
+  pickFolder: () => call('pick-folder'),
+  onClipboardUrls: (cb) => {
+    const handler = (_e, urls) => cb(urls);
+    ipcRenderer.on('clipboard-urls', handler);
+    return () => { ipcRenderer.removeListener('clipboard-urls', handler); };
+  },
+  window: {
+    minimize: () => call('window-minimize'),
+    maximize: () => call('window-maximize'),
+    close: () => call('window-close'),
+    setFullscreen: (on) => call('window-fullscreen', Boolean(on)),
+    isFullscreen: () => call('window-is-fullscreen'),
+    onFullscreenChange: (cb) => { fullscreenListeners.add(cb); return () => { fullscreenListeners.delete(cb); }; },
+  },
+  player: {
+    load: (opts) => call('player-load', opts || {}),
+    play: () => call('player-set', 'pause', false),
+    pause: () => call('player-set', 'pause', true),
+    seek: (seconds) => call('player-seek', Number(seconds) || 0),
+    stop: () => call('player-stop'),
+    setVolume: (volume) => call('player-set', 'volume', Math.min(100, Math.max(0, Number(volume) || 0))),
+    setMuted: (muted) => call('player-set', 'mute', Boolean(muted)),
+    setSpeed: (speed) => call('player-set', 'speed', Math.min(4, Math.max(0.25, Number(speed) || 1))),
+    setAudioTrack: (id) => call('player-set', 'aid', Number(id)),
+    setSubtitleTrack: (id) => call('player-set', 'sid', id == null || id < 0 ? 'no' : Number(id)),
+    state: () => call('player-state'),
+    on: (name, cb) => {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(cb);
+      return () => { listeners.get(name).delete(cb); };
+    },
+  },
+  display: {
+    info: () => call('display-info'),
+    /** Settings > Playback: { passthrough, subtitleScale } (no HDR / refresh-rate switching yet). */
+    settings: {
+      get: () => call('playback-get'),
+      set: (changes) => call('playback-set', changes || {}),
+    },
+  },
+});

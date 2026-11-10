@@ -67,7 +67,24 @@ public slots:
   QVariantMap displaySetSettings(const QVariantMap &changes);
   QVariantMap debugInfo() const;
 
+  /**
+   * How the app draws its window (Settings > Playback > Graphics), kept in qt.ini [graphics]:
+   * { mode: saved mode, active: mode this run started with, reverted: last mode failed to start }.
+   * Modes: see graphicsModes(). A new mode takes effect after appRestart().
+   */
+  QVariantMap graphicsSettings() const;
+  QVariantMap graphicsSetMode(const QString &mode);
+  /** Lifts the web view's 60 fps cap (on by default); after appRestart(). */
+  QVariantMap graphicsSetUnlimitedFps(bool on);
+  /** Starts a new copy of the app and quits this one. */
+  void appRestart();
+
+public:
+  static QStringList graphicsModes();
+  void setGraphicsActive(const QString &mode, bool reverted, bool unlimitedFps);
+
 signals:
+  void restartRequested();
   void playerEvent(const QString &name, const QVariant &value);
   void clipboardUrls(const QStringList &urls);
   void fullscreenChanged(bool on);
@@ -80,6 +97,9 @@ private:
   DisplayMode *m_display;
   QSettings *m_settings;
   WindowPair *m_pair = nullptr;
+  QString m_graphicsActive = QStringLiteral("standard");
+  bool m_graphicsReverted = false;
+  bool m_unlimitedFpsActive = false;
   QString m_clipboardLast;
   // "domain|path|name" -> cookie, mirrored from the web profile (includes httpOnly ones).
   QHash<QString, QPair<QString, QString>> m_cookies;  // key -> (domain, "name=value")

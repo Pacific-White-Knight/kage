@@ -57,6 +57,7 @@ target_link_libraries(media-ninja-qt PRIVATE
   user32
   dwmapi
   shell32
+  dbghelp
 )
 
 # libmpv-2.dll next to the exe.

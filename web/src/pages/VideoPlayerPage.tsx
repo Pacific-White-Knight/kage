@@ -109,7 +109,7 @@ export const VideoPlayerPage = () => {
   const { fileId } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  // The engine is picked once: mpv in the Qt desktop app, else a <video> element. Its callbacks go
+  // The engine is picked once: mpv in the desktop app, else a <video> element. Its callbacks go
   // through handlersRef so they always see this render's state.
   const handlersRef = useRef<IEngineHandlers | null>(null);
   const [engine] = useState<IPlayerEngine>(() => {

@@ -1,17 +1,35 @@
 export * from '@media-ninja/shared';
 
-/** Qt desktop app's playback settings (desktop-qt Bridge::displaySettings). */
+/**
+ * Desktop app's playback settings (desktop-electron playback.json; desktop-qt-legacy
+ * Bridge::displaySettings). The display ones are left out by shells that don't switch HDR or the
+ * refresh rate (desktop-electron, whose Settings page then hides them).
+ */
 export interface IDesktopPlaybackSettings {
-  autoHdr: boolean;
-  hdrMetadata: boolean;
-  matchRefresh: boolean;
+  autoHdr?: boolean;
+  hdrMetadata?: boolean;
+  matchRefresh?: boolean;
   passthrough: boolean;
   subtitleScale: number;
 }
 
+/** Qt desktop app's drawing mode (desktop-qt-legacy Bridge::graphicsSettings); applies after a restart. */
+export interface IDesktopGraphics {
+  /** Saved mode: standard | opengl | vulkan */
+  mode: string;
+  /** Mode the running app started with. */
+  active: string;
+  /** The saved mode didn't start last time, so the app went back to standard. */
+  reverted: boolean;
+  /** Saved: the web view's 60 fps cap lifted. */
+  unlimitedFps: boolean;
+  /** Whether the running app started with it. */
+  unlimitedFpsActive: boolean;
+}
+
 declare global {
   interface Window {
-    /** Desktop shells: Electron (desktop/src/preload) or Qt (desktop-qt/resources/js/bridge-shim.js). */
+    /** Desktop shells: Electron (desktop-electron/src/preload.js; legacy desktop/src/preload) or Qt (desktop-qt-legacy/resources/js/bridge-shim.js). */
     mediaNinja?: {
       isDesktop: true;
       shell?: 'electron' | 'qt';
@@ -49,6 +67,13 @@ declare global {
           get: () => Promise<IDesktopPlaybackSettings>;
           set: (changes: Partial<IDesktopPlaybackSettings>) => Promise<IDesktopPlaybackSettings>;
         };
+      };
+      /** Qt: Settings > Playback > Graphics. */
+      graphics?: {
+        get: () => Promise<IDesktopGraphics>;
+        setMode: (mode: string) => Promise<IDesktopGraphics>;
+        setUnlimitedFps?: (on: boolean) => Promise<IDesktopGraphics>;
+        restart: () => Promise<void>;
       };
     };
   }

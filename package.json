@@ -14,13 +14,11 @@
   ],
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run start:dev -w server\" \"npm run dev -w web\"",
-    "dev:desktop": "npm run dev -w desktop",
-    "build:qt": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop-qt/scripts/build.ps1",
-    "dev:qt": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop-qt/scripts/run.ps1",
-    "pack:qt": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop-qt/scripts/pack.ps1",
+    "setup:desktop": "npm install --prefix desktop-electron && npm run fetch:mpv --prefix desktop-electron",
+    "dev:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; npm start --prefix desktop-electron\"",
+    "pack:desktop": "npm run pack --prefix desktop-electron",
     "build": "npm run build -w server && npm run build -w web",
     "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",
-    "pack:desktop": "npm run pack -w desktop",
     "start": "npm run start:prod -w server",
     "lint": "npm run lint -w server && npm run lint -w web"
   },

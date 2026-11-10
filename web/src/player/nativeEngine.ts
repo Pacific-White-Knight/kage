@@ -1,7 +1,8 @@
 import { IDisplayState, IEngineHandlers, ILoadOptions, IPlayerEngine, ISubtitleTrack } from './engine';
 
 /**
- * Qt desktop app: libmpv plays the file in a native window under this (transparent) page.
+ * Desktop app (desktop-electron; also desktop-qt-legacy): mpv plays the file in a native window
+ * under this (transparent) page.
  * Everything plays directly; audio and subtitle tracks come from mpv. Available when the shell
  * provides window.mediaNinja.player.
  */
@@ -54,7 +55,7 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
   let loading = false;
   let loaded = false;
 
-  // Breadcrumbs: the Qt shell copies "[native]" console lines into qt.log.
+  // Breadcrumbs: the desktop shell copies "[native]" console lines into its log.
   const trace = (...parts: unknown[]) => console.info('[native]', ...parts);
   let readyTimer = 0;
   const ready = (why: string) => {

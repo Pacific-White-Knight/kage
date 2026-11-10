@@ -64,9 +64,17 @@ export class AuthController {
     return { ok: true };
   }
 
+  /**
+   * A cookie session gets its cookie sent again (the session itself still expires on its own date).
+   * The Qt desktop app depends on it: Qt 6.8 never hands back cookies saved by an earlier run
+   * (loadAllCookies is a no-op), so it can only pass the session to mpv for streaming once it sees
+   * the cookie set again.
+   */
   @Get('me')
   @UseGuards(AuthGuard)
-  me(@CurrentUser() user: IAuthUser) {
+  me(@CurrentUser() user: IAuthUser, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const cookieToken = req.cookies?.[SESSION_COOKIE];
+    if (cookieToken) this.cookieSet(res, cookieToken);
     return { user };
   }
 

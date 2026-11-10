@@ -1,5 +1,11 @@
 # desktop-qt
 
+> **Legacy, kept for reference.** Superseded by [desktop-electron](../desktop-electron/README.md)
+> (Electron + mpv): QtWebEngine 6 shows black squares / stale frames on NVIDIA GPUs in every
+> graphics mode (see PLAN.md). Renamed from `desktop-qt`; a rebuild needs a fresh CMake configure
+> (delete `build/`, whose cache holds the old path). No root npm scripts any more: run
+> `scripts\build.ps1`, `scripts\run.ps1` and `scripts\pack.ps1` in this folder.
+
 Qt 6 + libmpv desktop app (Plex HTPC style). Design and phases: [PLAN.md](PLAN.md).
 
 ## Setup (once)

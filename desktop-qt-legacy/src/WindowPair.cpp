@@ -7,6 +7,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QSettings>
+#include <QTimer>
 
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -16,6 +17,35 @@ WindowPair::WindowPair(VideoWindow *video, QQuickWindow *ui, QSettings *settings
 {
   qApp->installNativeEventFilter(this);
   connect(qApp, &QCoreApplication::aboutToQuit, this, &WindowPair::geometrySave);
+  m_wipeTimer = new QTimer(this);
+  m_wipeTimer->setSingleShot(true);
+  m_wipeTimer->setInterval(120);
+  connect(m_wipeTimer, &QTimer::timeout, this, [this] {
+    backgroundWipe();
+    QTimer::singleShot(600, this, &WindowPair::backgroundWipe);  // after a late snap animation
+  });
+}
+
+// The UI window is layered with an alpha swapchain on top (Qt). Underneath, Windows keeps the
+// window's ordinary GDI surface, and because DWM draws no frame for layered windows, Windows
+// paints an old-style frame and title bar into it (with WS_CAPTION / WS_THICKFRAME, which snap
+// and the min/max animations need). Normally those pixels have zero alpha and don't show, but a
+// snap, maximise or fullscreen switch copies them in visibly: a grey "Media Ninja" title bar and
+// light blue frame edges, often where the window was before, showing wherever the page is
+// see-through (the player) and staying until a restart (worse on the RTX 4090). Nothing else
+// ever draws that surface, so fill it with black after each change: GDI writes zero alpha, so
+// it's transparent again. Swallowing WM_NCPAINT, turning off DWM transitions, SWP_NOCOPYBITS and
+// dropping WS_EX_LAYERED were all tried and didn't stop it.
+void WindowPair::backgroundWipe()
+{
+  if (!m_uiHwnd || IsIconic(m_uiHwnd)) return;
+  RECT rect;
+  GetWindowRect(m_uiHwnd, &rect);
+  OffsetRect(&rect, -rect.left, -rect.top);
+  HDC dc = GetWindowDC(m_uiHwnd);
+  if (!dc) return;
+  FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+  ReleaseDC(m_uiHwnd, dc);
 }
 
 WindowPair::~WindowPair()
@@ -58,11 +88,18 @@ bool WindowPair::nativeEventFilter(const QByteArray &eventType, void *message, q
     if (msg->wParam) {
       // The whole window is client area (no visible frame). A maximised window with sizing
       // borders hangs past the screen edges, so pull it back to the monitor's work area.
+      auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
       if (IsZoomed(msg->hwnd) && !m_fullscreen) {
-        auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam);
         MONITORINFO info = {};
         info.cbSize = sizeof(info);
         if (GetMonitorInfoW(MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST), &info)) params->rgrc[0] = info.rcWork;
+      } else if (m_fullscreen && m_fullscreenInset) {
+        // OpenGL mode: an OpenGL surface that exactly covers the monitor gets presented straight
+        // to the screen by the driver (NVIDIA), past the compositor, so the page's see-through
+        // areas turn black and hide the video (RTX 4090: black fullscreen video, controls still
+        // showing). One pixel short of the screen keeps it composited; Qt's own workaround for
+        // fullscreen OpenGL windows (setHasBorderInFullScreen) does the same with a border.
+        params->rgrc[0].bottom -= 1;
       }
       *result = 0;
       return true;
@@ -92,11 +129,29 @@ bool WindowPair::nativeEventFilter(const QByteArray &eventType, void *message, q
   }
 
   case WM_NCACTIVATE:
-    // Don't let Windows paint a classic caption on activation changes.
+    // Don't let Windows paint a classic caption on activation changes. It still does on
+    // deactivation (the inactive title bar showed in the player after clicking another app), so
+    // wipe it straight after, and once more when things have settled.
     *result = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, -1);
+    backgroundWipe();
+    if (m_wipeTimer) m_wipeTimer->start();
+    return true;
+
+  case WM_NCPAINT:
+  case 0x00AE:  // WM_NCUAHDRAWCAPTION (undocumented; Chromium handles it the same way)
+  case 0x00AF:  // WM_NCUAHDRAWFRAME
+    // The UI window is layered (per-pixel transparent), and DWM doesn't draw frames for layered
+    // windows, so Windows falls back to painting a classic grey frame and caption buttons. The
+    // window never shows a frame: paint nothing. (Windows still paints it in other ways, so see
+    // backgroundWipe too.)
+    *result = 0;
     return true;
 
   case WM_WINDOWPOSCHANGED:
+    // Moved, resized, snapped, maximised, fullscreen: clear what Windows painted underneath once
+    // it has settled (see backgroundWipe).
+    if (m_wipeTimer) m_wipeTimer->start();
+    [[fallthrough]];
   case WM_SIZE:
     sync();
     return false;  // Qt handles these too
@@ -180,6 +235,12 @@ void WindowPair::setFullscreen(bool on)
 {
   if (on == m_fullscreen) return;
   m_fullscreen = on;
+  // Windows 11 keeps the rounded corners and the 1 px outline asked for in frameStyleApply on a
+  // fullscreen window too: square and no outline while fullscreen.
+  const DWORD corners = on ? 1 /* DWMWCP_DONOTROUND */ : 2 /* DWMWCP_ROUND */;
+  DwmSetWindowAttribute(m_uiHwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+  const COLORREF border = on ? 0xFFFFFFFE /* DWMWA_COLOR_NONE */ : 0xFFFFFFFF /* DWMWA_COLOR_DEFAULT */;
+  DwmSetWindowAttribute(m_uiHwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
   if (on) {
     m_wasMaximized = m_ui->windowState() == Qt::WindowMaximized;
     m_ui->showFullScreen();
@@ -189,6 +250,16 @@ void WindowPair::setFullscreen(bool on)
     m_ui->showNormal();
   }
   sync();
+  if (!on) {
+    // Qt puts the caption / sizing styles back when leaving fullscreen. Once it has settled, have
+    // Windows recalculate the frame again (WM_NCCALCSIZE: no frame), so no leftover frame area
+    // can remain around the page.
+    QTimer::singleShot(0, this, [this] {
+      if (!m_uiHwnd || m_fullscreen) return;
+      SetWindowPos(m_uiHwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+      sync();
+    });
+  }
   emit fullscreenChanged(on);
 }
 

@@ -1,0 +1,74 @@
+{
+  "name": "kage-desktop",
+  "productName": "Kage",
+  "version": "0.1.0",
+  "private": true,
+  "author": "Kage",
+  "description": "Kage desktop app: Electron UI with mpv playing underneath (see README.md)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "fetch:mpv": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mpv.ps1",
+    "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "koffi@2.16.3": true
+  },
+  "build": {
+    "appId": "com.kage.desktop",
+    "productName": "Kage",
+    "electronVersion": "33.4.11",
+    "npmRebuild": false,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**",
+      "build/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mpv",
+        "to": "mpv",
+        "filter": [
+          "mpv.exe",
+          "d3dcompiler_43.dll",
+          "VERSION"
+        ]
+      }
+    ],
+    "extraFiles": [
+      {
+        "from": "build/server.url",
+        "to": "server.url"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Kage-Setup-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  }
+}

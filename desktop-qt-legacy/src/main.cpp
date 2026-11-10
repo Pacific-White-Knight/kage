@@ -23,6 +23,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QProcess>
 #include <QSystemTrayIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -45,6 +46,68 @@ QString dataDir()
 {
   // Same root as the server (%APPDATA%\media-ninja), in its own folder.
   return QDir(qEnvironmentVariable("APPDATA")).filePath(QStringLiteral("media-ninja/qt"));
+}
+
+struct GraphicsStart
+{
+  QString mode;
+  bool reverted = false;
+};
+
+void envAppend(const char *name, const QByteArray &value)
+{
+  QByteArray current = qgetenv(name);
+  qputenv(name, current.isEmpty() ? value : current + ' ' + value);
+}
+
+// Settings > Playback > Graphics (qt.ini [graphics] mode). It has to be applied before Qt and the
+// web engine start, so it's read here and passed on as their environment variables. Variables
+// already set in the environment win.
+//   standard  Qt Quick on Direct3D 11, the web engine on its default (ANGLE on D3D11)
+//   opengl    Qt Quick on OpenGL: fixed the black squares on an RTX 4090
+//   vulkan    Qt Quick on Vulkan: another way for web pages to reach the window (QTBUG-142355:
+//             the Direct3D 11 handoff shows unfinished or old frames on NVIDIA)
+// This mode used to be "d3d12" (QSG_RHI_BACKEND=d3d12), but QtWebEngine can't share frames with
+// Direct3D 12 and quietly switches Qt Quick to OpenGL, so it always ran on OpenGL ("Creating
+// QRhi with backend OpenGL" with QSG_INFO=1). Saved "d3d12" is read as "opengl".
+// (Pages-with-OpenGL and pages-without-GPU were tried too and dropped: no better, and
+// pages-without-GPU crashed on the RTX 4090.)
+// A mode that never got the window on screen (crashed or hung at start) goes back to standard on
+// the next launch: "trial" is set here and cleared once the window has drawn.
+GraphicsStart graphicsModeApply()
+{
+  QSettings ini(QDir(dataDir()).filePath(QStringLiteral("qt.ini")), QSettings::IniFormat);
+  GraphicsStart start;
+  start.mode = ini.value(QStringLiteral("graphics/mode"), QStringLiteral("standard")).toString();
+  if (start.mode == QLatin1String("d3d12")) {
+    start.mode = QStringLiteral("opengl");  // what it always ran as (see above)
+    ini.setValue(QStringLiteral("graphics/mode"), start.mode);
+  }
+  if (!Bridge::graphicsModes().contains(start.mode)) {
+    start.mode = QStringLiteral("standard");  // a mode from an earlier version that's gone now
+    ini.setValue(QStringLiteral("graphics/mode"), start.mode);
+  }
+  if (start.mode != QLatin1String("standard") && ini.value(QStringLiteral("graphics/trial")).toBool()) {
+    start.mode = QStringLiteral("standard");
+    start.reverted = true;
+    ini.setValue(QStringLiteral("graphics/mode"), start.mode);
+  }
+  ini.setValue(QStringLiteral("graphics/trial"), start.mode != QLatin1String("standard"));
+  ini.sync();
+
+  const auto rhi = [](const char *backend) {
+    if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND")) qputenv("QSG_RHI_BACKEND", backend);
+  };
+  if (start.mode == QLatin1String("opengl")) rhi("opengl");
+  if (start.mode == QLatin1String("vulkan")) rhi("vulkan");
+
+  // QtWebEngine never learns the display's refresh rate for its frame clock, so pages animate and
+  // scroll at 60 fps; on a 120 / 165 Hz display each frame then shows for an uneven 2 or 3
+  // refreshes and scrolling judders. Unlimited: the page draws whenever it changes and Qt shows
+  // the newest frame at each refresh. Costs CPU/GPU only while something on the page moves.
+  if (ini.value(QStringLiteral("graphics/unlimitedFps"), true).toBool())
+    envAppend("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-frame-rate-limit");
+  return start;
 }
 
 QString serverUrl()
@@ -166,15 +229,19 @@ int main(int argc, char *argv[])
   if (!qEnvironmentVariableIsSet("QTWEBENGINE_REMOTE_DEBUGGING")) qputenv("QTWEBENGINE_REMOTE_DEBUGGING", "127.0.0.1:9223");
 #endif
 
-  // The UI window is per-pixel transparent so mpv's video shows through the player page. This
-  // makes Qt composite its D3D11 swapchain through DirectComposition (no redirection surface)
-  // instead of the legacy layered-window path, which copies every frame through GDI.
-  if (!qEnvironmentVariableIsSet("QT_QPA_DISABLE_REDIRECTION_SURFACE")) qputenv("QT_QPA_DISABLE_REDIRECTION_SURFACE", "1");
+  // The UI window is per-pixel transparent so mpv's video shows through the player page. It uses
+  // Windows' standard layered-window path (like Plex). QT_QPA_DISABLE_REDIRECTION_SURFACE=1
+  // (DirectComposition) was tried and caused black squares and stale, jumping frames on NVIDIA
+  // GPUs (RTX 4090 and 5090), so it is no longer set.
+  const GraphicsStart graphics = graphicsModeApply();
   QtWebEngineQuick::initialize();
   QQuickWindow::setDefaultAlphaBuffer(true);
   QApplication app(argc, argv);
   app.setWindowIcon(QIcon(QStringLiteral(":/icons/icon.png")));
   AppLog::install(dataDir());
+  qInfo().noquote() << "graphics mode" << graphics.mode << (graphics.reverted ? "(the saved mode failed to start last time)" : "")
+                    << "QSG_RHI_BACKEND=" + qEnvironmentVariable("QSG_RHI_BACKEND")
+                    << "QTWEBENGINE_CHROMIUM_FLAGS=" + qEnvironmentVariable("QTWEBENGINE_CHROMIUM_FLAGS");
 
   QCommandLineParser parser;
   parser.setApplicationDescription(QStringLiteral("Media Ninja desktop (Qt + libmpv)"));
@@ -212,6 +279,8 @@ int main(int argc, char *argv[])
   DisplayMode display(&player);
   Bridge bridge(&player, &display, &settings);
   bridge.settingsApply();
+  bridge.setGraphicsActive(graphics.mode, graphics.reverted,
+                           qEnvironmentVariable("QTWEBENGINE_CHROMIUM_FLAGS").contains(QLatin1String("--disable-frame-rate-limit")));
   QQuickWebEngineProfile *profile = profileCreate(&app);
   bridge.setProfile(profile);
   const bool overlay = parser.isSet(overlayOpt) || (parser.isSet(playOpt) && !parser.isSet(uiOpt));
@@ -247,6 +316,16 @@ int main(int argc, char *argv[])
   }
 
   WindowPair pair(&video, ui, &settings);
+  // What Qt Quick really runs on (QtWebEngine overrides some requested backends).
+  const QSGRendererInterface::GraphicsApi api = QQuickWindow::graphicsApi();
+  qInfo().noquote() << "Qt Quick graphics API:"
+                    << (api == QSGRendererInterface::OpenGL       ? QStringLiteral("OpenGL")
+                        : api == QSGRendererInterface::Vulkan     ? QStringLiteral("Vulkan")
+                        : api == QSGRendererInterface::Direct3D11 ? QStringLiteral("Direct3D 11")
+                                                                  : QString::number(int(api)));
+  // OpenGL and Vulkan swapchains that exactly cover the monitor can be presented past the
+  // compositor by the driver (see WindowPair's WM_NCCALCSIZE); Direct3D 11 doesn't need it.
+  pair.setFullscreenInset(api == QSGRendererInterface::OpenGL || api == QSGRendererInterface::Vulkan);
   bridge.setPair(&pair);
   pair.show(parser.isSet(fullOpt));
   display.setWindow(reinterpret_cast<HWND>(ui->winId()));
@@ -260,11 +339,39 @@ int main(int argc, char *argv[])
     }
   });
 
+  // The window drew, so this graphics mode works: clear its "trial" (see graphicsModeApply).
+  // SingleShotConnection drops the connection as the first frame is signalled. (A hand-rolled
+  // disconnect inside the slot ran once per frame already queued: a maximised or fullscreen
+  // start swaps several frames first, and the second run double-freed and crashed every start.)
+  QObject::connect(ui, &QQuickWindow::frameSwapped, &app, [&settings] {
+    QTimer::singleShot(3000, &settings, [&settings] {
+      settings.setValue(QStringLiteral("graphics/trial"), false);
+      settings.sync();
+    });
+  }, static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
+
+  // Restart (Settings > Playback > Graphics, or the tray): free the single-instance name first,
+  // so the new copy doesn't hand over to this one, then quit like the close button does.
+  const auto restart = [&instanceServer, &pair] {
+    instanceServer.close();
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
+    pair.close();
+  };
+  QObject::connect(&bridge, &Bridge::restartRequested, &app, restart, Qt::QueuedConnection);
+
   // Tray icon, like Electron's: click or "Show" brings the window back, "Quit" quits.
   QSystemTrayIcon tray(QIcon(QStringLiteral(":/icons/icon.png")));
   tray.setToolTip(QStringLiteral("Media Ninja"));
   QMenu trayMenu;
   trayMenu.addAction(QStringLiteral("Show"), &pair, &WindowPair::bringToFront);
+  // A way back if a graphics mode leaves the window unusable.
+  if (graphics.mode != QLatin1String("standard")) {
+    trayMenu.addAction(QStringLiteral("Reset graphics and restart"), &pair, [&settings, restart] {
+      settings.setValue(QStringLiteral("graphics/mode"), QStringLiteral("standard"));
+      settings.sync();
+      restart();
+    });
+  }
   trayMenu.addAction(QStringLiteral("Quit"), &pair, &WindowPair::close);
   tray.setContextMenu(&trayMenu);
   QObject::connect(&tray, &QSystemTrayIcon::activated, &pair, [&pair](QSystemTrayIcon::ActivationReason reason) {

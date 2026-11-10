@@ -8,6 +8,7 @@
 
 class QQuickWindow;
 class QSettings;
+class QTimer;
 class VideoWindow;
 
 /**
@@ -30,6 +31,8 @@ public:
   void startMove();
   void setFullscreen(bool on);
   bool isFullscreen() const;
+  /** Fullscreen keeps the UI's drawing area 1 px short of the screen (OpenGL; see the .cpp). */
+  void setFullscreenInset(bool on) { m_fullscreenInset = on; }
   void close();
   /** Restore if minimised and bring to the front (second launch, tray icon). */
   void bringToFront();
@@ -44,6 +47,7 @@ signals:
 
 private:
   void frameStyleApply();
+  void backgroundWipe();
   void sync();
   void geometrySave();
   QRect geometryInitial() const;
@@ -56,4 +60,6 @@ private:
   HWND m_videoHwnd = nullptr;
   bool m_fullscreen = false;
   bool m_wasMaximized = false;
+  bool m_fullscreenInset = false;
+  QTimer *m_wipeTimer = nullptr;
 };
