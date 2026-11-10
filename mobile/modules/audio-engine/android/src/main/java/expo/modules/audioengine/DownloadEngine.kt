@@ -178,9 +178,40 @@ internal class DownloadEngine private constructor(private val context: Context) 
 
   // ---------- worker ----------
 
+  /** Covers of downloaded tracks are all kept (see [coversBackfill]); false = check again. */
+  @Volatile private var coversKept = false
+  private var coversNextTry = 0L
+
+  /**
+   * Keeps the covers of every downloaded track on the phone (ArtworkProvider.keep), so the lock
+   * screen and car show them offline. Downloads made before covers were kept get them here, once
+   * the server is reachable; it stops at the first failure and tries again in 10 minutes.
+   */
+  private fun coversBackfill() {
+    if (coversKept || System.currentTimeMillis() < coversNextTry || EnginePrefs.offlineMode(context) || !EnginePrefs.signedIn(context)) return
+    val paths = db.readableDatabase.rawQuery(
+      """SELECT DISTINCT COALESCE(t.coverUrl, a.coverUrl) FROM download_files f JOIN tracks t ON t.id = f.trackId
+           LEFT JOIN albums a ON a.id = t.albumId""",
+      null,
+    ).use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
+    for (path in paths) {
+      if (!ArtworkProvider.keep(context, path)) {
+        coversNextTry = System.currentTimeMillis() + 10 * 60_000L
+        return
+      }
+    }
+    coversKept = true
+  }
+
+  private fun coverPathOf(trackId: String): String? = db.readableDatabase.rawQuery(
+    "SELECT COALESCE(t.coverUrl, a.coverUrl) FROM tracks t LEFT JOIN albums a ON a.id = t.albumId WHERE t.id = ?",
+    arrayOf(trackId),
+  ).use { if (it.moveToFirst()) it.getString(0) else null }
+
   private fun loop() {
     while (true) {
       try {
+        coversBackfill()
         val next = nextQueued()
         if (next == null) {
           blockedReason = null
@@ -274,6 +305,8 @@ internal class DownloadEngine private constructor(private val context: Context) 
     db.writableDatabase.insertWithOnConflict("download_files", null, ContentValues().apply {
       put("trackId", trackId); put("path", target.path); put("size", target.length()); put("doneAt", System.currentTimeMillis())
     }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+    // Its cover too, for the lock screen / car offline (a failure is retried by coversBackfill).
+    if (!ArtworkProvider.keep(context, coverPathOf(trackId))) coversKept = false
     activeBytes = 0L
     changed(force = true)
   }

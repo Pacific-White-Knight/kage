@@ -46,6 +46,9 @@ const AP_EP_KEY = 'mn-autoplay-episode';
 const AP_SUGGEST_KEY = 'mn-autoplay-suggestions';
 const COUNT_S = 10;
 const CREDITS_FALLBACK = 25;
+/** Skip intro lands this far past the intro's end, so it's clearly over (about 6 frames). */
+const SKIP_PAST_END = 0.25;
+const SKIP_HIDE_BEFORE_END = 0.5;
 
 const flagLoad = (key: string, fallback: boolean) => {
   try {
@@ -136,6 +139,8 @@ export const VideoPlayerPage = () => {
   const barRef = useRef<HTMLDivElement | null>(null);
   const volRef = useRef<HTMLDivElement | null>(null);
   const startRef = useRef(0);
+  /** Where a seek outside the stream wanted to go; the restarted stream may start earlier. */
+  const seekTargetRef = useRef<number | null>(null);
   const hideTimer = useRef<number>(0);
   const volTimer = useRef<number>(0);
   const lastSaved = useRef(0);
@@ -214,6 +219,7 @@ export const VideoPlayerPage = () => {
     setAudioIndex(0);
     setSubtitles([]);
     setSubtitleId(null);
+    seekTargetRef.current = null;
   }, [fileId, urlStart]);
 
   useEffect(() => {
@@ -308,8 +314,11 @@ export const VideoPlayerPage = () => {
       engine.seek(info.mode === 'direct' ? target : local);
       return;
     }
-    // Outside what this HLS session covers: ask the server for a new one starting there.
+    // Outside what this HLS session covers: ask the server for a new one starting there. A
+    // direct stream (video copied) can only start on a keyframe, often 2–3 s earlier; once it's
+    // ready the player moves on to the exact target (catchUpSeek).
     engine.stopForRestart();
+    seekTargetRef.current = target;
     startRef.current = Math.floor(target);
     currentRef.current = target;
     setCurrent(target);
@@ -415,7 +424,9 @@ export const VideoPlayerPage = () => {
   const readyLeft = duration ? (startRef.current / duration) * 100 : 0;
   const intro = info?.segments?.find((segment) => segment.kind === 'intro');
   const credits = info?.segments?.find((segment) => segment.kind === 'credits');
-  const inIntro = Boolean(intro && shown >= intro.startSeconds && shown < intro.endSeconds);
+  // Hidden for the intro's last half second: a skip lands on the frame at the end, whose
+  // timestamp can sit a few hundredths before it, and paused there the button came back.
+  const inIntro = Boolean(intro && shown >= intro.startSeconds && shown < intro.endSeconds - SKIP_HIDE_BEFORE_END);
   const creditsStart = credits?.startSeconds ?? (duration > CREDITS_FALLBACK ? duration - CREDITS_FALLBACK : null);
   const inCredits = Boolean(
     !postPlay
@@ -766,8 +777,33 @@ export const VideoPlayerPage = () => {
 
   const ppPlayLabel = counting ? `Playing in ${ppCount}s` : ppPlayStatic;
 
+  // After a restarted stream comes up: if it started before the seek target (keyframe), go on
+  // to the target within it. Retried briefly while the first segments are still arriving.
+  const catchUpSeek = (attempt = 0) => {
+    const target = seekTargetRef.current;
+    if (target == null || !info) return;
+    if (target - currentRef.current < 0.3) {
+      seekTargetRef.current = null;
+      return;
+    }
+    const local = target - startRef.current;
+    if (engine.canSeekInSession(info, local)) {
+      seekTargetRef.current = null;
+      currentRef.current = target;
+      setCurrent(target);
+      engine.seek(info.mode === 'direct' ? target : local);
+    } else if (attempt < 10) {
+      window.setTimeout(() => catchUpSeek(attempt + 1), 300);
+    } else {
+      seekTargetRef.current = null;
+    }
+  };
+
   handlersRef.current = {
-    onReady: () => waitingSet(false),
+    onReady: () => {
+      waitingSet(false);
+      catchUpSeek();
+    },
     onError: (message) => {
       waitingSet(false);
       setError(message);
@@ -900,7 +936,7 @@ export const VideoPlayerPage = () => {
           <button
             type="button"
             className={`absolute bottom-[150px] right-8 flex h-12 items-center gap-2.5 rounded-lg bg-[#F2F0EB] px-[22px] text-[15px] font-semibold text-[#0B0B0D] shadow-[0_12px_32px_#00000080] hover:bg-white ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
-            onClick={() => seekTo(intro.endSeconds)}
+            onClick={() => seekTo(intro.endSeconds + SKIP_PAST_END)}
           >
             Skip intro
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 5l9 7-9 7zM16 5h3v14h-3z" /></svg>
