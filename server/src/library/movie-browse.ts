@@ -89,8 +89,11 @@ export const qualityFromSize = (width: number | null | undefined, height: number
   return 'SD';
 };
 
+/** Movies / episodes count as started (Continue watching, progress bars) from this many seconds in. */
+export const MIN_PROGRESS_SECONDS = 120;
+
 export const movieInProgress = (row: Pick<IMovieIndexRow, 'watched' | 'positionSeconds' | 'durationSeconds'>) => (
-  !row.watched && row.positionSeconds > 8 && row.durationSeconds > 0 && row.positionSeconds / row.durationSeconds < 0.9
+  !row.watched && row.positionSeconds >= MIN_PROGRESS_SECONDS && row.durationSeconds > 0 && row.positionSeconds / row.durationSeconds < 0.9
 );
 
 const decadeOf = (year: number | null) => (year ? Math.floor(year / 10) * 10 : 0);

@@ -456,6 +456,9 @@ export const VideoPlayerPage = () => {
   const autoplayOn = suggestMode ? autoplaySuggest : autoplayEp;
   const showUpNext = inCredits && !suggestMode && Boolean(info?.nextFileId);
   const showMovieCredits = inCredits && suggestMode;
+  // Desktop apps show minimise / maximise / close in the top-right corner (not in fullscreen): the
+  // drag strip and title stop short of them and the episode list starts below them.
+  const windowButtons = Boolean(window.mediaNinja?.window) && !fullscreen;
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   const showPause = waiting || !paused;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
@@ -888,7 +891,7 @@ export const VideoPlayerPage = () => {
       ) : null}
       {/* Desktop apps: the player has no header, so its top strip is the window's title bar
           (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
-      {!fullscreen && !postPlay ? <div className="mn-drag absolute inset-x-0 top-0 h-16" /> : null}
+      {!fullscreen && !postPlay ? <div className={`mn-drag absolute left-0 top-0 h-16 ${windowButtons ? 'right-[156px]' : 'right-0'}`} /> : null}
 
       {waiting || stalled ? (
         <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
@@ -902,7 +905,7 @@ export const VideoPlayerPage = () => {
         <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        <div className={`mn-player-top absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6 ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
+        <div className={`mn-player-top absolute left-0 top-0 flex items-start gap-4 px-8 pt-6 ${windowButtons ? 'right-[156px]' : 'right-0'} ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
           <button
             type="button"
             title="Back"
@@ -1223,7 +1226,7 @@ export const VideoPlayerPage = () => {
       {panel === 'episodes' && currentSeason ? (
         <>
           <div className="absolute inset-0 bg-black/40" onClick={() => setPanel(null)} />
-          <aside className="absolute inset-y-0 right-0 flex w-[440px] max-w-full flex-col border-l border-[#1C1C21] bg-[#0B0B0Df5] backdrop-blur-md">
+          <aside className={`absolute bottom-0 right-0 flex w-[440px] max-w-full flex-col border-l border-[#1C1C21] bg-[#0B0B0Df5] backdrop-blur-md ${windowButtons ? 'top-16 border-t' : 'top-0'}`}>
             <div className="flex items-center gap-3 border-b border-[#1C1C21] px-6 py-6">
               <div>
                 <div className="font-display text-[22px] font-medium">{currentSeason.title || `Season ${currentSeason.seasonNumber}`}</div>

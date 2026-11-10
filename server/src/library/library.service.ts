@@ -20,7 +20,7 @@ import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../m
 import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
 import { autostartStatus, productionMode } from './autostart-status';
-import { IMovieIndexRow, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
+import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
 import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
@@ -771,6 +771,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const duration = body.durationSeconds || 0;
     const position = body.positionSeconds || 0;
     const watched = body.watched ?? (duration > 0 && (position / duration >= 0.9 || duration - position < 12));
+    // A peek at something new (under MIN_PROGRESS_SECONDS, not finished) isn't kept: it would land
+    // in Continue watching. Progress that already exists keeps updating.
+    if (!row && !watched && body.itemKind !== ItemKind.TRACK && position < MIN_PROGRESS_SECONDS) return null;
     if (!row) {
       row = this.states.create({
         userId,
@@ -1256,7 +1259,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     });
     const items: Array<Record<string, unknown>> = [];
     for (const row of rows) {
-      if (row.itemKind === ItemKind.TRACK || row.positionSeconds < 8) continue;
+      if (row.itemKind === ItemKind.TRACK || row.positionSeconds < MIN_PROGRESS_SECONDS) continue;
       const hydrated = await this.historyItemHydrate(row);
       if (hydrated) items.push(hydrated);
     }

@@ -119,4 +119,66 @@ const displayHdr = (hwnd) => {
   }
 };
 
-module.exports = { videoChildSettle, snapStyleApply, displayHdr };
+// --- Windows 11 frame look (rounded corners, thin outline) ---
+const DwmSetWindowAttribute = koffi.load('dwmapi.dll').func('long __stdcall DwmSetWindowAttribute(intptr hwnd, uint32 attr, _In_ uint32_t *value, uint32 size)');
+const DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_BORDER_COLOR = 34;
+const DWMWCP_DONOTROUND = 1, DWMWCP_ROUND = 2;
+const DWMWA_COLOR_NONE = 0xFFFFFFFE;
+// The 1 px outline: darker and subtler than Windows' default grey. COLORREF is 0x00BBGGRR (#28282C).
+const BORDER_COLOR = 0x002C2828;
+
+/**
+ * Rounded corners and the system's thin window outline, like other Windows 11 apps (a
+ * transparent Electron window gets neither by itself); square with no outline when maximised or
+ * fullscreen, as Windows does for those. Ignored on Windows 10.
+ */
+const frameLook = (hwnd, square) => {
+  try {
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, [square ? DWMWCP_DONOTROUND : DWMWCP_ROUND], 4);
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, [square ? DWMWA_COLOR_NONE : BORDER_COLOR], 4);
+  } catch {
+    /* older Windows */
+  }
+};
+
+// --- Real (Windows) maximise ---
+// Dragging the window to the top edge maximises it in Windows itself, unlike the maximise button
+// (Electron resizes a transparent window instead). Windows won't move or resize a maximised
+// window, so fullscreen has to restore it first and put it back afterwards (main.js).
+const IsZoomed = user32.func('bool __stdcall IsZoomed(intptr hwnd)');
+const ShowWindow = user32.func('bool __stdcall ShowWindow(intptr hwnd, int cmd)');
+const GetWindowPlacement = user32.func('bool __stdcall GetWindowPlacement(intptr hwnd, _Inout_ uint8_t *placement)');
+const SetWindowPlacement = user32.func('bool __stdcall SetWindowPlacement(intptr hwnd, uint8_t *placement)');
+const SW_RESTORE = 9, SW_SHOWMAXIMIZED = 3;
+const PLACEMENT_SIZE = 44;  // WINDOWPLACEMENT: length, flags, showCmd, 2 POINTs, RECT
+
+const isZoomed = (hwnd) => Boolean(IsZoomed(hwnd));
+const restore = (hwnd) => ShowWindow(hwnd, SW_RESTORE);
+
+/** Windows' placement (incl. the size it restores to), to maximise again exactly as it was. */
+const placementGet = (hwnd) => {
+  const buf = Buffer.alloc(PLACEMENT_SIZE);
+  buf.writeUInt32LE(PLACEMENT_SIZE, 0);
+  return GetWindowPlacement(hwnd, buf) ? buf : null;
+};
+
+/**
+ * Turns Windows' maximise into a normal window covering `area` (physical pixels, workspace
+ * coordinates), in one step without an animation. Returns the rectangle Windows would have
+ * restored to ({ x, y, width, height }, physical pixels), or null.
+ */
+const unzoomTo = (hwnd, area) => {
+  const placement = placementGet(hwnd);
+  if (!placement) return null;
+  const left = placement.readInt32LE(28), top = placement.readInt32LE(32);
+  const normal = { x: left, y: top, width: placement.readInt32LE(36) - left, height: placement.readInt32LE(40) - top };
+  placement.writeUInt32LE(1 /* SW_SHOWNORMAL */, 8);
+  placement.writeInt32LE(area.x, 28);
+  placement.writeInt32LE(area.y, 32);
+  placement.writeInt32LE(area.x + area.width, 36);
+  placement.writeInt32LE(area.y + area.height, 40);
+  SetWindowPlacement(hwnd, placement);
+  return normal;
+};
+
+module.exports = { videoChildSettle, snapStyleApply, displayHdr, frameLook, isZoomed, restore, unzoomTo };

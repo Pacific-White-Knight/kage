@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { appScrollTop } from '../lib/app-scroll';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { appScrollEl, appScrollTop } from '../lib/app-scroll';
 import { useAuth } from '../store/auth';
 import { useMusic } from '../store/music';
 import { AudioSessionButton } from './AudioSessionButton';
@@ -10,6 +10,47 @@ import { MusicPlayer } from './MusicPlayer';
 import { ScanStatus } from './ScanStatus';
 import { UserMenu } from './UserMenu';
 import { WindowControls } from './WindowControls';
+
+/** Scroll position of each history entry (location.key), for Back / Forward. */
+const scrollPositions = new Map<string, number>();
+let scrollRestoring = false;
+
+/**
+ * Scrolls the app back to `target` once the page is tall enough: library pages load their
+ * lists after the route renders, so this keeps trying for a few seconds (and a few frames
+ * more once there, while the grid measures its rows). Any wheel, key or click hands control
+ * back to the user. Returns a cancel function.
+ */
+const scrollRestore = (target: number) => {
+  const el = appScrollEl();
+  if (!el) return undefined;
+  let frame = 0;
+  let settled = 0;
+  let raf = 0;
+  const stop = () => {
+    scrollRestoring = false;
+    window.cancelAnimationFrame(raf);
+    el.removeEventListener('wheel', stop);
+    el.removeEventListener('pointerdown', stop);
+    window.removeEventListener('keydown', stop);
+  };
+  el.addEventListener('wheel', stop, { passive: true });
+  el.addEventListener('pointerdown', stop);
+  window.addEventListener('keydown', stop);
+  scrollRestoring = true;
+  const tick = () => {
+    el.scrollTop = target;
+    settled = Math.abs(el.scrollTop - target) < 2 ? settled + 1 : 0;
+    frame += 1;
+    if (settled >= 20 || frame >= 240) {
+      stop();
+      return;
+    }
+    raf = window.requestAnimationFrame(tick);
+  };
+  tick();
+  return stop;
+};
 
 const navClass = ({ isActive }: { isActive: boolean }) => [
   'whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium',
@@ -28,13 +69,45 @@ export const Layout = () => {
     || /^\/music\/albums\/[^/]+$/.test(location.pathname);
   const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const ownsSlash = location.pathname === '/search';
+  const navType = useNavigationType();
   const [hist, setHist] = useState({ keys: [location.key], index: 0 });
   const canBack = hist.index > 0;
   const canForward = hist.index < hist.keys.length - 1;
 
+  // Back / Forward (including mouse buttons) skip the player: it isn't a page to return to.
+  // Landing on it by history keeps going the same way, or turns round at the end of history.
+  const histAt = hist.keys.indexOf(location.key);
+  const skipStep = playing && navType === 'POP' && histAt >= 0 && histAt !== hist.index
+    ? (histAt < hist.index ? (histAt > 0 ? -1 : 1) : (histAt < hist.keys.length - 1 ? 1 : -1))
+    : 0;
+  useEffect(() => {
+    if (skipStep) navigate(skipStep);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remember each history entry's scroll position (layout effect: the listener must be gone
+  // before the next page's content clamps the scroll), and restore it on Back / Forward.
   useLayoutEffect(() => {
-    appScrollTop();
-  }, [location.pathname]);
+    const el = appScrollEl();
+    if (!el) return undefined;
+    const key = location.key;
+    const onScroll = () => {
+      if (!scrollRestoring) scrollPositions.set(key, el.scrollTop);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [location.key, playing]);
+
+  const lastPath = useRef(location.pathname);
+  useLayoutEffect(() => {
+    const pathChanged = lastPath.current !== location.pathname;
+    lastPath.current = location.pathname;
+    const target = navType === 'POP' ? scrollPositions.get(location.key) : undefined;
+    if (!target) {
+      if (pathChanged) appScrollTop();
+      return undefined;
+    }
+    return scrollRestore(target);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (playing) useMusic.getState().setPlaying(false);
@@ -150,8 +223,10 @@ export const Layout = () => {
 
   return (
     <>
-      {playing ? <WindowControls floating /> : null}
-      {playing ? <Outlet /> : chrome}
+      {playing ? (skipStep ? null : <Outlet />) : chrome}
+      {/* After the player: its title bar is a drag region, and for clicks to reach these
+          buttons their no-drag area has to come later in the page. */}
+      {playing && !skipStep ? <WindowControls floating /> : null}
       <ClipboardGrabber />
     </>
   );

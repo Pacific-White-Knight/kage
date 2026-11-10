@@ -9,7 +9,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, T
 const fs = require('fs');
 const path = require('path');
 const { Mpv } = require('./mpv');
-const { displayHdr, snapStyleApply, videoChildSettle } = require('./win32');
+const { displayHdr, frameLook, isZoomed, restore, snapStyleApply, unzoomTo, videoChildSettle } = require('./win32');
 
 const root = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
 // Packed with the app (inside app.asar when installed), not next to the exe.
@@ -64,14 +64,73 @@ const playbackApply = () => {
   void mpv.set('sub-scale', playback.subtitleScale);
 };
 
+/**
+ * Maximise and fullscreen, tracked here. Electron fakes both for a transparent window by
+ * resizing it: maximise = the screen's work area, fullscreen = the whole screen. Its own state
+ * checks don't hold up: isMaximized() compares exact bounds and was off by a pixel at 150%
+ * scaling (so the button never restored), and fullscreen never tells Windows, so the taskbar
+ * stayed on top (from a maximised window that looked like nothing happened at all).
+ */
+let fullscreenOn = false;
+let restoreBounds = null;
+let hwnd = 0;
+
+/**
+ * Dragging the window to the top edge maximises it in Windows itself. Electron's fullscreen
+ * can't resize such a window (the button did nothing), and switching Windows' state around
+ * Electron's fullscreen crashed Electron. So a Windows maximise is turned straight into ours:
+ * a normal window covering the work area (looks the same), keeping the size to restore to.
+ */
+const unzoom = () => {
+  if (!win || win.isDestroyed() || fullscreenOn || !isZoomed(hwnd)) return;
+  const area = screen.dipToScreenRect(win, screen.getDisplayMatching(win.getBounds()).workArea);
+  const normal = unzoomTo(hwnd, area);
+  if (normal) restoreBounds = screen.screenToDipRect(win, normal);
+};
+
+const isMaximized = () => {
+  if (!win || fullscreenOn || win.isMinimized()) return false;
+  if (hwnd && isZoomed(hwnd)) return true;
+  const b = win.getBounds();
+  const a = screen.getDisplayMatching(b).workArea;
+  return Math.abs(b.x - a.x) <= 2 && Math.abs(b.y - a.y) <= 2 && Math.abs(b.width - a.width) <= 2 && Math.abs(b.height - a.height) <= 2;
+};
+
+const maximizeToggle = () => {
+  if (!win || fullscreenOn) return;
+  if (hwnd && isZoomed(hwnd)) {
+    restore(hwnd);
+    return;
+  }
+  if (isMaximized()) {
+    win.setBounds(restoreBounds || { width: 1440, height: 900, ...centerOf(1440, 900) });
+    restoreBounds = null;
+  } else {
+    restoreBounds = win.getBounds();
+    win.setBounds(screen.getDisplayMatching(win.getBounds()).workArea);
+  }
+};
+
+const centerOf = (width, height) => {
+  const a = screen.getDisplayMatching(win.getBounds()).workArea;
+  return { x: Math.round(a.x + (a.width - width) / 2), y: Math.round(a.y + (a.height - height) / 2) };
+};
+
+// Fullscreen keeps the window above the taskbar, but only while it's the active window, so
+// switching to another app still shows that app.
+const fullscreenTopmost = () => {
+  if (!win || win.isDestroyed()) return;
+  win.setAlwaysOnTop(fullscreenOn && win.isFocused(), 'screen-saver');
+};
+
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 const boundsLoad = () => {
   try { return JSON.parse(fs.readFileSync(boundsFile(), 'utf8')); } catch { return {}; }
 };
 const boundsSave = () => {
   if (!win) return;
-  const data = { maximized: win.isMaximized() };
-  if (!win.isMaximized() && !win.isFullScreen() && !win.isMinimized()) data.bounds = win.getBounds();
+  const data = { maximized: isMaximized() || (fullscreenOn && Boolean(restoreBounds)) };
+  if (!isMaximized() && !fullscreenOn && !win.isMinimized()) data.bounds = win.getBounds();
   else data.bounds = boundsLoad().bounds;
   try { fs.writeFileSync(boundsFile(), JSON.stringify(data)); } catch { /* ignore */ }
 };
@@ -94,13 +153,29 @@ const create = () => {
     icon: iconPath,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
-  if (saved.maximized) win.maximize();
+  if (saved.maximized) {
+    restoreBounds = visible ? saved.bounds : null;
+    win.setBounds(screen.getDisplayMatching(win.getBounds()).workArea);
+  }
+  hwnd = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
   win.once('ready-to-show', () => win.show());
   win.on('close', boundsSave);
   // The window (taskbar, Alt+Tab) is always "Kage", whatever the page's own <title> says.
   win.on('page-title-updated', (event) => event.preventDefault());
-  win.on('enter-full-screen', () => win.webContents.send('fullscreen', true));
-  win.on('leave-full-screen', () => win.webContents.send('fullscreen', false));
+  // Page (HTML) fullscreen from the player and setFullscreen below both go through Electron's
+  // setFullScreen, which resizes the window to the screen and back.
+  win.on('enter-full-screen', () => {
+    fullscreenOn = true;
+    fullscreenTopmost();
+    win.webContents.send('fullscreen', true);
+  });
+  win.on('leave-full-screen', () => {
+    fullscreenOn = false;
+    fullscreenTopmost();
+    win.webContents.send('fullscreen', false);
+  });
+  win.on('focus', fullscreenTopmost);
+  win.on('blur', fullscreenTopmost);
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 2 || message.startsWith('[native]')) log('[web]', message);
   });
@@ -115,10 +190,24 @@ const create = () => {
   // Snapping needs the sizing frame style, which Electron leaves off transparent windows and may
   // drop again (e.g. leaving fullscreen); fullscreen itself goes without it.
   snapStyleApply(wid);
+  // Rounded corners and outline; square when maximised or fullscreen (checked as it resizes).
+  let square = null;
+  const look = () => {
+    const next = fullscreenOn || isMaximized();
+    if (next === square) return;
+    square = next;
+    frameLook(wid, next);
+  };
+  look();
+  win.on('resize', look);
+  win.on('maximize', () => setTimeout(unzoom, 0));
+  win.on('enter-full-screen', look);
+  win.on('leave-full-screen', look);
   const settle = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(settle); return; }
     videoChildSettle(wid);
-    if (!win.isFullScreen()) snapStyleApply(wid);
+    if (!fullscreenOn) snapStyleApply(wid);
+    unzoom();
   }, 250);
 
   const url = serverUrl();
@@ -168,10 +257,10 @@ ipcMain.handle('playback-set', (_e, changes) => {
 });
 
 ipcMain.handle('window-minimize', () => win.minimize());
-ipcMain.handle('window-maximize', () => (win.isMaximized() ? win.unmaximize() : win.maximize()));
+ipcMain.handle('window-maximize', () => maximizeToggle());
 ipcMain.handle('window-close', () => win.close());
 ipcMain.handle('window-fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
-ipcMain.handle('window-is-fullscreen', () => win.isFullScreen());
+ipcMain.handle('window-is-fullscreen', () => fullscreenOn);
 ipcMain.handle('pick-folder', async () => {
   const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
   return result.canceled ? null : result.filePaths[0] || null;
