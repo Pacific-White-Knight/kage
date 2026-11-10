@@ -32,7 +32,24 @@ The desktop app, **Kage**, is `desktop-electron/`: the web UI in Electron, with 
 
 Kept for reference only, with no root scripts: `desktop/` (the first Electron shell, playing through the browser's `<video>` with direct stream or transcode) and `desktop-qt-legacy/` (Qt + libmpv; dropped because QtWebEngine shows black squares on NVIDIA, see its PLAN.md).
 
-## Production (Windows)
+## Production on this PC
+
+The backend runs by itself from `%LOCALAPPDATA%\MediaNinja\current` (started when you log in by the
+"Media Ninja Server" task, restarted if it crashes), separate from the repo. Same data folder
+(`%APPDATA%\media-ninja`) and port as the dev server, so only one runs at a time.
+
+```powershell
+npm run server:stop        # before developing; then npm run dev (or the VS Code dev task)
+npm run server:deploy      # after testing: build, copy, restart (goes back if it won't start)
+npm run server:rollback    # back to the previous version
+npm run server:start       # start again without deploying
+npm run server:status      # what's running, which version
+```
+
+The same steps are VS Code tasks ("Backend Dev · …", "Backend Production · …"). Details:
+`scripts/backend-prod.ps1`.
+
+## Production (Windows, another PC)
 
 `npm run pack` builds a deployable tree (no git repo, no TypeScript):
 

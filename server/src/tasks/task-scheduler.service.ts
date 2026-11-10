@@ -1,23 +1,52 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { PlaybackState, ScheduledTask, SchedulerSettings, TranscodeSession } from '../entities';
+import { PlaybackState, ScheduledTask, SchedulerSettings, TaskRun, TranscodeSession } from '../entities';
 import { SegmentKind } from '../entities/media-segment.entity';
+import { TaskRunStatus, TaskRunTrigger } from '../entities/task-run.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { LibraryJobService } from '../scan/library-job.service';
-import { SegmentDetectService } from './segment-detect.service';
+import { isJobCancelled, LibraryJobService } from '../scan/library-job.service';
+import { IDetectCounts, IDetectRunResult, SegmentDetectService } from './segment-detect.service';
 import { SEGMENT_TASK_IDS, TASK_CATALOG, TaskCadence, taskDefinition } from './task-catalog';
 
 const WATCH_IDLE_SQL = "datetime('now', '-10 minutes')";
+/** Runs kept per task (Settings shows the last 10 as ticks). */
+const RUN_HISTORY_KEEP = 60;
+/** Ticks shown per task. */
+const RUN_HISTORY_SHOWN = 10;
+/** Counts of a run in progress are written this often (so a crash still leaves them). */
+const RUN_SAVE_MS = 5_000;
+
+const kindTask = (kind: SegmentKind) => (kind === 'intro' ? 'intros' : 'credits');
+const taskKind = (id: string): SegmentKind | null => (id === 'intros' ? 'intro' : id === 'credits' ? 'credits' : null);
+
+const runView = (run: TaskRun) => ({
+  id: run.id,
+  status: run.status,
+  trigger: run.trigger,
+  startedAt: new Date(run.startedAt).toISOString(),
+  endedAt: run.endedAt ? new Date(run.endedAt).toISOString() : null,
+  total: run.total,
+  processed: run.processed,
+  failed: run.failed,
+  message: run.message,
+});
 
 @Injectable()
 export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TaskSchedulerService.name);
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Runs in progress, by task id (their counts update live). */
+  private readonly live = new Map<string, TaskRun>();
+  /** Writes of live counts, one after another. */
+  private saving: Promise<unknown> = Promise.resolve();
+  /** Tonight's batches stopped because someone started watching; carry on once they stop. */
+  private resumeAfterWatching = false;
 
   constructor(
     @InjectRepository(ScheduledTask) private readonly tasks: Repository<ScheduledTask>,
     @InjectRepository(SchedulerSettings) private readonly settings: Repository<SchedulerSettings>,
+    @InjectRepository(TaskRun) private readonly runs: Repository<TaskRun>,
     @InjectRepository(PlaybackState) private readonly playback: Repository<PlaybackState>,
     @InjectRepository(TranscodeSession) private readonly transcodes: Repository<TranscodeSession>,
     private readonly jobs: LibraryJobService,
@@ -27,6 +56,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     await this.seed();
+    // Runs still "running" belong to a server that stopped (crash, restart, deploy) mid-run.
+    await this.runs.update({ status: 'running' }, { status: 'interrupted', message: 'The server stopped during the run' });
     await this.capabilitiesStore();
     this.timer = setInterval(() => { void this.tick(); }, 60_000);
     setTimeout(() => { void this.tick(); }, 5_000);
@@ -52,6 +83,36 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     }
     const rows = await this.tasks.find();
     const byId = new Map(rows.map((row) => [row.id, row]));
+    let library: Awaited<ReturnType<SegmentDetectService['libraryCounts']>> | null = null;
+    try {
+      library = await this.detect.libraryCounts();
+    } catch (err) {
+      this.logger.warn(`Could not count analyzed episodes: ${err instanceof Error ? err.message : err}`);
+    }
+    const tasks: Array<Record<string, unknown>> = [];
+    for (const def of TASK_CATALOG) {
+      const row = byId.get(def.id);
+      const recent = await this.runs.find({ where: { taskId: def.id }, order: { startedAt: 'DESC', id: 'DESC' }, take: RUN_HISTORY_SHOWN });
+      const latest = recent.find((run) => run.status !== 'running');
+      const live = this.live.get(def.id);
+      const kind = taskKind(def.id);
+      tasks.push({
+        id: def.id,
+        name: def.name,
+        desc: def.desc,
+        enabled: row?.enabled ?? def.defaultEnabled,
+        cadence: row?.cadence ?? def.defaultCadence,
+        implemented: def.implemented,
+        lastRunAt: latest ? new Date(latest.startedAt).toISOString() : row?.lastRunAt ?? null,
+        lastDurationMs: latest?.endedAt
+          ? new Date(latest.endedAt).getTime() - new Date(latest.startedAt).getTime()
+          : row?.lastDurationMs ?? null,
+        lastMessage: latest?.message ?? row?.lastMessage ?? null,
+        runs: recent.filter((run) => run.id !== live?.id).reverse().map(runView),
+        current: live ? runView(live) : null,
+        library: kind && def.implemented && library ? library[kind] : null,
+      });
+    }
     return {
       windowStart: settings.windowStart,
       windowEnd: settings.windowEnd,
@@ -60,20 +121,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       blackframe: settings.blackframe,
       running: this.jobs.isRunning(),
       progress: this.jobs.progressGet(),
-      tasks: TASK_CATALOG.map((def) => {
-        const row = byId.get(def.id);
-        return {
-          id: def.id,
-          name: def.name,
-          desc: def.desc,
-          enabled: row?.enabled ?? def.defaultEnabled,
-          cadence: row?.cadence ?? def.defaultCadence,
-          implemented: def.implemented,
-          lastRunAt: row?.lastRunAt ?? null,
-          lastDurationMs: row?.lastDurationMs ?? null,
-          lastMessage: row?.lastMessage ?? null,
-        };
-      }),
+      tasks,
     };
   }
 
@@ -110,10 +158,10 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     const kinds = await this.enabledSegmentKinds();
     if (!kinds.length) {
       const clicked = id === 'credits' ? 'credits' : 'intro';
-      void this.startDetect([clicked], false);
+      void this.startDetect([clicked], 'manual');
       return 'started';
     }
-    void this.startDetect(kinds, false);
+    void this.startDetect(kinds, 'manual');
     return 'started';
   }
 
@@ -129,49 +177,145 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   private async tick() {
     if (this.jobs.isRunning()) return;
     const settings = await this.settingsGet();
-    if (!this.inWindow(new Date(), settings.windowStart, settings.windowEnd)) return;
+    if (!this.inWindow(new Date(), settings.windowStart, settings.windowEnd)) {
+      this.resumeAfterWatching = false;
+      return;
+    }
     if (settings.pauseOnStream && await this.someoneWatching()) return;
     const due = await this.dueSegmentKinds();
-    if (!due.length) return;
+    if (!due.length && !this.resumeAfterWatching) return;
+    this.resumeAfterWatching = false;
     const kinds = await this.enabledSegmentKinds();
-    await this.startDetect(kinds.length ? kinds : due, true);
+    if (!kinds.length && !due.length) return;
+    await this.startDetect(kinds.length ? kinds : due, 'scheduled');
   }
 
-  private async startDetect(kinds: SegmentKind[], honorWindow: boolean) {
-    const started = Date.now();
-    this.logger.log(`Starting segment detection (${kinds.join(', ')}${honorWindow ? ', scheduled' : ', run now'})`);
+  /**
+   * One run is one batch (up to DETECT_BATCH_FILES). Scheduled runs start the next batch while the
+   * window is open and nobody is watching, so a big backlog still moves a whole night's worth.
+   */
+  private async startDetect(kinds: SegmentKind[], trigger: TaskRunTrigger) {
+    const scheduled = trigger === 'scheduled';
+    this.logger.log(`Starting segment detection (${kinds.join(', ')}${scheduled ? ', scheduled' : ', run now'})`);
     const ok = await this.jobs.run(async () => {
-      this.jobs.emit('task', 0, 0, honorWindow ? 'Scheduled intros and credits' : 'Detecting intros and credits');
-      const message = await this.detect.run({
+      this.jobs.emit('task', 0, 0, scheduled ? 'Scheduled intros and credits' : 'Detecting intros and credits');
+      for (;;) {
+        const result = await this.detectBatch(kinds, trigger);
+        if (!scheduled || result.stopped || !result.more) {
+          this.jobs.emit('done', 0, 0, result.message);
+          return;
+        }
+        const settings = await this.settingsGet();
+        if (!this.inWindow(new Date(), settings.windowStart, settings.windowEnd)) {
+          this.jobs.emit('done', 0, 0, 'The rest continues in the next maintenance window');
+          return;
+        }
+        if (settings.pauseOnStream && await this.someoneWatching()) {
+          this.resumeAfterWatching = true;
+          this.jobs.emit('done', 0, 0, 'Waiting until nobody is watching');
+          return;
+        }
+      }
+    });
+    if (!ok) this.logger.warn('Segment detection skipped; another library job is running');
+  }
+
+  /** One recorded run per task (intros and credits share the pass but count their own files). */
+  private async detectBatch(kinds: SegmentKind[], trigger: TaskRunTrigger): Promise<IDetectRunResult> {
+    const started = new Date();
+    const runs = new Map<SegmentKind, TaskRun>();
+    for (const kind of kinds) {
+      const run = await this.runs.save(this.runs.create({
+        taskId: kindTask(kind),
+        trigger,
+        status: 'running',
+        startedAt: started,
+        endedAt: null,
+        total: 0,
+        processed: 0,
+        failed: 0,
+        message: null,
+      }));
+      runs.set(kind, run);
+      this.live.set(run.taskId, run);
+    }
+    let lastSave = 0;
+    const countsCopy = (counts: Map<SegmentKind, IDetectCounts>) => {
+      for (const [kind, run] of runs) {
+        const count = counts.get(kind);
+        if (!count) continue;
+        run.total = count.total;
+        run.processed = count.processed;
+        run.failed = count.failed;
+      }
+    };
+    const onProgress = (counts: Map<SegmentKind, IDetectCounts>) => {
+      countsCopy(counts);
+      if (Date.now() - lastSave < RUN_SAVE_MS) return;
+      lastSave = Date.now();
+      for (const run of runs.values()) {
+        const patch = { total: run.total, processed: run.processed, failed: run.failed };
+        this.saving = this.saving.then(() => this.runs.update(run.id, patch)).catch(() => undefined);
+      }
+    };
+    const finish = async (status: TaskRunStatus, message: string, counts?: Map<SegmentKind, IDetectCounts>) => {
+      if (counts) countsCopy(counts);
+      const ended = new Date();
+      for (const run of runs.values()) {
+        run.status = status;
+        run.endedAt = ended;
+        run.message = message;
+      }
+      await this.saving;
+      await this.runs.save([...runs.values()]);
+      for (const run of runs.values()) this.live.delete(run.taskId);
+      await this.stamp([...runs.values()], ended.getTime() - started.getTime(), message);
+      await this.prune([...runs.values()].map((run) => run.taskId));
+      const summary = [...runs.values()].map((run) => `${run.taskId} ${run.processed + run.failed}/${run.total}${run.failed ? ` (${run.failed} failed)` : ''}`).join(', ');
+      this.logger.log(`Segment detection ${status} in ${((ended.getTime() - started.getTime()) / 1000).toFixed(1)}s: ${summary}`);
+    };
+    try {
+      const result = await this.detect.run({
         kinds,
-        shouldPause: honorWindow
+        onProgress,
+        shouldPause: trigger === 'scheduled'
           ? async () => {
             const row = await this.settingsGet();
             return !this.inWindow(new Date(), row.windowStart, row.windowEnd);
           }
           : undefined,
       });
-      this.jobs.emit('done', 0, 0, message);
-      await this.stamp(kinds, Date.now() - started, message);
-      this.logger.log(`Segment detection finished in ${((Date.now() - started) / 1000).toFixed(1)}s: ${message}`);
-    });
-    if (!ok) this.logger.warn('Segment detection skipped; another library job is running');
+      await finish(result.stopped ? 'stopped' : 'finished', result.message, result.counts);
+      return result;
+    } catch (err) {
+      const cancelled = this.jobs.isCancelled() || isJobCancelled(err);
+      await finish(
+        cancelled ? 'cancelled' : 'failed',
+        cancelled ? 'Stopped from Settings' : (err instanceof Error ? err.message : String(err)),
+      ).catch((saveErr) => this.logger.warn(`Could not record the run: ${saveErr instanceof Error ? saveErr.message : saveErr}`));
+      throw err;
+    }
   }
 
-  private async stamp(kinds: SegmentKind[], durationMs: number, message: string) {
-    const paused = message.toLowerCase().includes('paused');
-    if (paused) return;
-    const ids = kinds.includes('intro') && kinds.includes('credits')
-      ? [...SEGMENT_TASK_IDS]
-      : kinds.map((kind) => (kind === 'intro' ? 'intros' : 'credits'));
-    const now = new Date();
-    for (const id of ids) {
-      const row = await this.tasks.findOne({ where: { id } });
+  /** Last run on the task row too (older builds and the Server page read it). */
+  private async stamp(runs: TaskRun[], durationMs: number, message: string) {
+    for (const run of runs) {
+      const row = await this.tasks.findOne({ where: { id: run.taskId } });
       if (!row) continue;
-      row.lastRunAt = now;
+      row.lastRunAt = run.startedAt;
       row.lastDurationMs = durationMs;
       row.lastMessage = message;
       await this.tasks.save(row);
+    }
+  }
+
+  private async prune(taskIds: string[]) {
+    for (const taskId of taskIds) {
+      await this.runs.query(
+        `DELETE FROM task_runs WHERE taskId = ? AND id NOT IN (
+          SELECT id FROM task_runs WHERE taskId = ? ORDER BY startedAt DESC, id DESC LIMIT ${RUN_HISTORY_KEEP})`,
+        [taskId, taskId],
+      );
     }
   }
 
@@ -181,8 +325,10 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       const row = await this.tasks.findOne({ where: { id } });
       const def = taskDefinition(id);
       if (!row || !def?.implemented || !row.enabled) continue;
-      if (!this.isDue(row.lastRunAt, row.cadence as TaskCadence)) continue;
-      kinds.push(id === 'intros' ? 'intro' : 'credits');
+      // Measured from scheduled runs: a "Run now" in the evening doesn't skip the night.
+      const last = await this.runs.findOne({ where: { taskId: id, trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
+      if (!this.isDue(last ? last.startedAt : row.lastRunAt, row.cadence as TaskCadence)) continue;
+      kinds.push(taskKind(id) as SegmentKind);
     }
     return kinds;
   }
@@ -191,15 +337,19 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     const kinds: SegmentKind[] = [];
     for (const id of SEGMENT_TASK_IDS) {
       const row = await this.tasks.findOne({ where: { id } });
-      if (row?.enabled) kinds.push(id === 'intros' ? 'intro' : 'credits');
+      if (row?.enabled) kinds.push(taskKind(id) as SegmentKind);
     }
     return kinds;
   }
 
+  /**
+   * Nightly: 12 h since the last scheduled run started, so the next night's window always
+   * qualifies (a night's batches all start inside one window) but the same window doesn't twice.
+   */
   private isDue(lastRunAt: Date | null, cadence: TaskCadence) {
     if (!lastRunAt) return true;
     const elapsed = Date.now() - new Date(lastRunAt).getTime();
-    if (cadence === 'nightly') return elapsed >= 20 * 3600 * 1000;
+    if (cadence === 'nightly') return elapsed >= 12 * 3600 * 1000;
     if (cadence === 'weekly') return elapsed >= 6 * 24 * 3600 * 1000;
     return elapsed >= 25 * 24 * 3600 * 1000;
   }

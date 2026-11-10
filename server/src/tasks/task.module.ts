@@ -3,7 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import {
   Episode, MediaFile, MediaSegment, PlaybackState, ScheduledTask, SchedulerSettings,
-  Season, SegmentAnalysis, TranscodeSession,
+  Season, SegmentAnalysis, TaskRun, TranscodeSession,
 } from '../entities';
 import { ScanModule } from '../scan/scan.module';
 import { SegmentDetectService } from './segment-detect.service';
@@ -14,7 +14,7 @@ import { TaskSchedulerService } from './task-scheduler.service';
   imports: [
     TypeOrmModule.forFeature([
       ScheduledTask, SchedulerSettings, MediaSegment, SegmentAnalysis,
-      Season, Episode, MediaFile, PlaybackState, TranscodeSession,
+      Season, Episode, MediaFile, PlaybackState, TaskRun, TranscodeSession,
     ]),
     AuthModule,
     ScanModule,

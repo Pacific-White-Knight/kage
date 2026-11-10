@@ -15,7 +15,7 @@ export interface ITaskDefinition {
 export const TASK_CATALOG: ITaskDefinition[] = [
   { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
   { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
-  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
+  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro, and Skip recap / Skip preview, on TV episodes', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
   { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
   { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', defaultCadence: 'weekly', defaultEnabled: false, implemented: false },
   { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', defaultCadence: 'weekly', defaultEnabled: true, implemented: false },

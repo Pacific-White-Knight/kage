@@ -7,7 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { dataDirEnsure } from './config/data-dir';
 import {
   Album, Artist, ArtistExternal, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
-  MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series,
+  MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
   Session, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User,
 } from './entities';
 import { DownloadModule } from './download/download.module';
@@ -29,7 +29,7 @@ import { TaskModule } from './tasks/task.module';
           entities: [
             User, Session, LibraryRoot, Movie, Series, Season, Episode,
             Artist, Album, Track, MediaFile, PlaybackState, TranscodeSession,
-            MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings,
+            MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings, TaskRun,
             TrackLike, TrackRating, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
           ],

@@ -67,6 +67,46 @@ interface ISeasonFile {
 // until it changes, instead of being re-read every night.
 const MAX_ANALYSIS_FAILURES = 3;
 
+/** Files one run takes on at most (whole seasons, so a little less); the rest waits for the next run. */
+export const DETECT_BATCH_FILES = 1000;
+
+export interface IDetectCounts {
+  /** Files of this run that need the kind. */
+  total: number;
+  processed: number;
+  failed: number;
+}
+
+export interface ILibraryCounts {
+  processed: number;
+  failed: number;
+  pending: number;
+}
+
+export interface IDetectRunOptions {
+  kinds: SegmentKind[];
+  shouldPause?: () => boolean | Promise<boolean>;
+  limit?: number;
+  /** Once the batch is picked, then after every file. */
+  onProgress?: (counts: Map<SegmentKind, IDetectCounts>) => void;
+}
+
+export interface IDetectRunResult {
+  /** The maintenance window ended before the batch was through. */
+  stopped: boolean;
+  /** Files are left for another run. */
+  more: boolean;
+  counts: Map<SegmentKind, IDetectCounts>;
+  message: string;
+}
+
+interface IPlannedSeason {
+  season: Season;
+  files: ISeasonFile[];
+  pending: ISeasonFile[];
+  label: string;
+}
+
 // Bump when fingerprint settings change: fingerprints are recomputed from the local audio copy.
 const FINGERPRINT_VERSION = 2;
 // Bump when the audio copy format changes: forces one more read of the library files.
@@ -117,6 +157,14 @@ const windowCovers = (saved: IAudioWindow | undefined, wanted: IAudioWindow) => 
 export class SegmentDetectService {
   private readonly logger = new Logger(SegmentDetectService.name);
   private cachesMigrated = false;
+  /** The run in progress: files still to report (and what each needs), counts so far. */
+  private batch: {
+    needs: Map<string, SegmentKind[]>;
+    counts: Map<SegmentKind, IDetectCounts>;
+    done: number;
+    total: number;
+    onProgress?: (counts: Map<SegmentKind, IDetectCounts>) => void;
+  } | null = null;
 
   constructor(
     @InjectRepository(Season) private readonly seasons: Repository<Season>,
@@ -127,9 +175,11 @@ export class SegmentDetectService {
     private readonly jobs: LibraryJobService,
   ) {}
 
-  async run(opts: { kinds: SegmentKind[]; shouldPause?: () => boolean | Promise<boolean> }): Promise<string> {
+  async run(opts: IDetectRunOptions): Promise<IDetectRunResult> {
     const kinds = opts.kinds;
-    if (!kinds.length) return 'Nothing to detect';
+    const limit = opts.limit ?? DETECT_BATCH_FILES;
+    const counts = new Map<SegmentKind, IDetectCounts>(kinds.map((kind) => [kind, { total: 0, processed: 0, failed: 0 }]));
+    if (!kinds.length) return { stopped: false, more: false, counts, message: 'Nothing to detect' };
     // Only the fields detection uses: a full join repeats each show's TMDB JSON (and each file's
     // ffprobe JSON) on every episode row, which reached ~3 GB on a 9k-file library and ran the
     // server out of memory.
@@ -153,17 +203,55 @@ export class SegmentDetectService {
       return a.seasonNumber - b.seasonNumber;
     });
     const settings = await this.settingsGet();
-    // One lane per library drive, run side by side: each drive gets its own read slots
-    // (common/drive-limit), so X:, Y: and Z: are all busy instead of one at a time. Seasons
-    // already analyzed are skipped with a quick DB check, so a paused run picks up where it was.
-    const lanes = new Map<string, Season[]>();
+
+    // This run's batch: whole seasons (episodes are compared with each other), in title order,
+    // up to `limit` files that still need a kind. Seasons that don't fit wait for the next run.
+    const analyses = new Map((await this.analyses.find()).map((row) => [row.fileId, row]));
+    const needsOf = (file: MediaFile): SegmentKind[] => {
+      const row = analyses.get(file.id);
+      if (!row || row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) return kinds;
+      if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES) return [];
+      // "Detect intros" also decides the recap / preview before the intro (openingStatus).
+      return kinds.filter((kind) => (kind === 'intro'
+        ? row.introStatus == null || row.openingStatus == null
+        : row.creditsStatus == null));
+    };
+    const plan: IPlannedSeason[] = [];
+    const needs = new Map<string, SegmentKind[]>();
+    let more = false;
     for (const season of rows) {
-      const first = this.seasonFiles(season)[0];
-      if (!first) continue;
-      const key = driveKeyOf(first.file.path);
-      const lane = lanes.get(key) || [];
-      lane.push(season);
-      lanes.set(key, lane);
+      const files = this.seasonFiles(season);
+      const pending: Array<{ row: ISeasonFile; needs: SegmentKind[] }> = [];
+      let offline = 0;
+      for (const row of files) {
+        const fileNeeds = needsOf(row.file);
+        if (!fileNeeds.length) continue;
+        // Drive unplugged or file moved: try again next run (never record "no intro" for it).
+        if (!fs.existsSync(row.file.path)) offline += 1;
+        else pending.push({ row, needs: fileNeeds });
+      }
+      const label = `${season.series?.title || 'Series'} S${String(season.seasonNumber).padStart(2, '0')}`;
+      if (offline) this.logger.warn(`${label}: ${offline} file${offline === 1 ? '' : 's'} not reachable, skipped`);
+      if (!pending.length) continue;
+      if (needs.size && needs.size + pending.length > limit) {
+        more = true;
+        continue;
+      }
+      for (const item of pending) {
+        needs.set(item.row.file.id, item.needs);
+        for (const kind of item.needs) counts.get(kind)!.total += 1;
+      }
+      plan.push({ season, files, pending: pending.map((item) => item.row), label });
+    }
+    this.batch = { needs, counts, done: 0, total: needs.size, onProgress: opts.onProgress };
+    opts.onProgress?.(counts);
+
+    // One lane per library drive, run side by side: each drive gets its own read slots
+    // (common/drive-limit), so X:, Y: and Z: are all busy instead of one at a time.
+    const lanes = new Map<string, IPlannedSeason[]>();
+    for (const item of plan) {
+      const key = driveKeyOf(item.pending[0].file.path);
+      lanes.set(key, [...(lanes.get(key) || []), item]);
     }
     // Each season's previous season (same show, regular seasons): a premiere's recap shows it.
     const previousSeason = new Map<string, ISeasonFile[]>();
@@ -178,52 +266,95 @@ export class SegmentDetectService {
       for (let i = 1; i < list.length; i += 1) previousSeason.set(list[i].id, this.seasonFiles(list[i - 1]));
     }
     const laneText = [...lanes.entries()].map(([key, list]) => `${key} ${list.length}`).join(', ');
-    this.logger.log(`Detect ${kinds.join('+')} across ${rows.length} season${rows.length === 1 ? '' : 's'} (${laneText}; ${readsPerDrive()} reads per drive, ${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
-    let analyzed = 0;
-    let seen = 0;
+    this.logger.log(`Detect ${kinds.join('+')}: ${needs.size} file${needs.size === 1 ? '' : 's'} in ${plan.length} season${plan.length === 1 ? '' : 's'}${more ? ', more next run' : ''} (${laneText || 'nothing to do'}; ${readsPerDrive()} reads per drive, ${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
     let paused = false;
-    const laneRun = async (list: Season[]) => {
-      for (const season of list) {
-        this.jobs.throwIfCancelled();
-        if (paused) return;
-        seen += 1;
-        const files = this.seasonFiles(season);
-        const pending: ISeasonFile[] = [];
-        let offline = 0;
-        for (const row of files) {
-          if (await this.fileIsCurrent(row.file, kinds)) continue;
-          // Drive unplugged or file moved: try again next run (never record "no intro" for it).
-          if (!fs.existsSync(row.file.path)) offline += 1;
-          else pending.push(row);
+    try {
+      const laneRun = async (list: IPlannedSeason[]) => {
+        for (const item of list) {
+          this.jobs.throwIfCancelled();
+          if (paused) return;
+          if (await opts.shouldPause?.()) {
+            paused = true;
+            this.logger.log(`Paused before ${item.label}`);
+            return;
+          }
+          this.emitTask(`Intros and credits · ${item.label}`);
+          this.logger.log(`${item.label}: analyzing ${item.pending.length}/${item.files.length} files`);
+          try {
+            await this.seasonAnalyze(item.season, item.files, item.pending, kinds, { label: item.label }, previousSeason.get(item.season.id) || []);
+          } catch (err) {
+            if (this.jobs.isCancelled()) throw err;
+            this.logger.error(`Failed ${item.label}: ${err instanceof Error ? err.stack || err.message : err}`);
+          }
+          // Whatever the season left unreported (it failed part-way) counts as failed.
+          if (!this.jobs.isCancelled()) for (const row of item.pending) this.fileReport(row.file.id, []);
         }
-        const label = `${season.series?.title || 'Series'} S${String(season.seasonNumber).padStart(2, '0')}`;
-        if (offline) this.logger.warn(`${label}: ${offline} file${offline === 1 ? '' : 's'} not reachable, skipped`);
-        this.jobs.emit('task', seen, rows.length, pending.length ? `Intros and credits · ${label}` : `Up to date · ${label}`);
-        if (!pending.length) continue;
-        if (await opts.shouldPause?.()) {
-          paused = true;
-          this.logger.log(`Paused before ${label}`);
-          return;
-        }
-        this.logger.log(`${label}: analyzing ${pending.length}/${files.length} files`);
-        try {
-          await this.seasonAnalyze(season, files, pending, kinds, { label, seasonIndex: seen, seasonTotal: rows.length }, previousSeason.get(season.id) || []);
-          analyzed += pending.length;
-        } catch (err) {
-          this.logger.error(`Failed ${label}: ${err instanceof Error ? err.stack || err.message : err}`);
-        }
-      }
-    };
-    await Promise.all([...lanes.values()].map(laneRun));
+      };
+      await Promise.all([...lanes.values()].map(laneRun));
+    } finally {
+      this.batch = null;
+    }
+    const done = [...counts.values()].reduce((max, c) => Math.max(max, c.processed + c.failed), 0);
     if (paused) {
-      this.logger.log(`Detect paused: analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'} this run`);
-      return 'Paused until the next maintenance window';
+      this.logger.log(`Detect paused: analyzed ${done} episode file${done === 1 ? '' : 's'} this run`);
+      return { stopped: true, more: true, counts, message: 'Paused until the next maintenance window' };
     }
     settings.resumeSeasonId = null;
     await this.settings.save(settings);
-    this.cachesPrune(new Set(rows.flatMap((season) => this.seasonFiles(season).map((row) => cacheKey(row.file)))));
-    this.logger.log(`Detect finished: analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'}`);
-    return analyzed ? `Analyzed ${analyzed} episode file${analyzed === 1 ? '' : 's'}` : 'All seasons are up to date';
+    if (!more) this.cachesPrune(new Set(rows.flatMap((season) => this.seasonFiles(season).map((row) => cacheKey(row.file)))));
+    this.logger.log(`Detect finished: analyzed ${done} episode file${done === 1 ? '' : 's'}${more ? ', more next run' : ''}`);
+    const message = done ? `Analyzed ${done} episode file${done === 1 ? '' : 's'}` : 'All seasons are up to date';
+    return { stopped: false, more, counts, message };
+  }
+
+  /**
+   * Episode files per kind: processed (decided for their current content), failed (the last try
+   * couldn't read them) and pending (not tried yet, changed since, or on a drive that's offline).
+   */
+  async libraryCounts(): Promise<Record<SegmentKind, ILibraryCounts>> {
+    const fresh = `a.fileId IS NOT NULL AND a.size = f.size AND a.mtime = f.mtime AND a.version >= ${SEGMENT_ANALYSIS_VERSION}`;
+    const intro = `(${fresh} AND a.introStatus IS NOT NULL AND a.openingStatus IS NOT NULL)`;
+    const credits = `(${fresh} AND a.creditsStatus IS NOT NULL)`;
+    const rows: Array<Record<string, unknown>> = await this.analyses.query(`
+      SELECT
+        SUM(CASE WHEN ${intro} THEN 1 ELSE 0 END) AS introDone,
+        SUM(CASE WHEN NOT ${intro} AND ${fresh} AND a.failures > 0 THEN 1 ELSE 0 END) AS introFailed,
+        SUM(CASE WHEN ${credits} THEN 1 ELSE 0 END) AS creditsDone,
+        SUM(CASE WHEN NOT ${credits} AND ${fresh} AND a.failures > 0 THEN 1 ELSE 0 END) AS creditsFailed,
+        COUNT(*) AS files
+      FROM media_files f
+      JOIN episodes e ON e.id = f.episodeId
+      JOIN seasons s ON s.id = e.seasonId
+      LEFT JOIN segment_analyses a ON a.fileId = f.id`);
+    const row = rows[0] || {};
+    const files = Number(row.files || 0);
+    const kind = (done: unknown, failed: unknown): ILibraryCounts => {
+      const processed = Number(done || 0);
+      const failedCount = Number(failed || 0);
+      return { processed, failed: failedCount, pending: Math.max(0, files - processed - failedCount) };
+    };
+    return { intro: kind(row.introDone, row.introFailed), credits: kind(row.creditsDone, row.creditsFailed) };
+  }
+
+  /** Progress for the task bar: files of this run done / in it. */
+  private emitTask(message: string) {
+    this.jobs.emit('task', this.batch?.done ?? 0, this.batch?.total ?? 0, message);
+  }
+
+  /** A file of the batch is through: `ok` are the kinds it now has an answer for. */
+  private fileReport(fileId: string, ok: SegmentKind[]) {
+    const batch = this.batch;
+    const fileNeeds = batch?.needs.get(fileId);
+    if (!batch || !fileNeeds) return;
+    batch.needs.delete(fileId);
+    for (const kind of fileNeeds) {
+      const count = batch.counts.get(kind);
+      if (!count) continue;
+      if (ok.includes(kind)) count.processed += 1;
+      else count.failed += 1;
+    }
+    batch.done += 1;
+    batch.onProgress?.(batch.counts);
   }
 
   private seasonFiles(season: Season): ISeasonFile[] {
@@ -237,21 +368,12 @@ export class SegmentDetectService {
     return rows;
   }
 
-  private async fileIsCurrent(file: MediaFile, kinds: SegmentKind[]) {
-    const row = await this.analyses.findOne({ where: { fileId: file.id } });
-    if (!row || row.size !== file.size || row.mtime !== file.mtime) return false;
-    if ((row.version || 0) < SEGMENT_ANALYSIS_VERSION) return false;
-    if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES) return true;
-    // "Detect intros" also decides the recap / preview before the intro (openingStatus).
-    return kinds.every((kind) => (kind === 'intro' ? row.introStatus != null && row.openingStatus != null : row.creditsStatus != null));
-  }
-
   private async seasonAnalyze(
     _season: Season,
     files: ISeasonFile[],
     pending: ISeasonFile[],
     kinds: SegmentKind[],
-    progress: { label: string; seasonIndex: number; seasonTotal: number },
+    progress: { label: string },
     previousSeason: ISeasonFile[],
   ) {
     const wantIntro = kinds.includes('intro');
@@ -269,6 +391,7 @@ export class SegmentDetectService {
       this.logger.log(`${progress.label}: fingerprinting ${files.length} files`);
       let printed = 0;
       await mapPool(files, slots, async (row, i) => {
+        if (this.jobs.isCancelled()) return;
         const ep = episodeLabel(row.episode);
         const loaded = await this.fingerprintLoad(row.file, `${progress.label} ${ep}`);
         heads[i] = loaded.head;
@@ -276,15 +399,16 @@ export class SegmentDetectService {
         headFailed[i] = loaded.headFailed;
         tailFailed[i] = loaded.tailFailed;
         printed += 1;
-        this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${progress.label} ${ep} · fingerprint ${printed}/${files.length}`);
+        this.emitTask(`${progress.label} ${ep} · fingerprint ${printed}/${files.length}`);
       });
+      this.jobs.throwIfCancelled();
       this.logger.log(`${progress.label}: fingerprints ready, comparing episodes`);
     }
     let headMatches: FingerprintMatches = new Map();
     let tailMatches: FingerprintMatches = new Map();
     if (needPrint) {
       const started = Date.now();
-      this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${progress.label} · comparing fingerprints`);
+      this.emitTask(`${progress.label} · comparing fingerprints`);
       if (wantIntro) headMatches = await seasonMatches(heads);
       if (wantCredits) tailMatches = await seasonMatches(tails);
       this.logger.log(`${progress.label}: compared fingerprints in ${((Date.now() - started) / 1000).toFixed(1)}s`);
@@ -292,10 +416,12 @@ export class SegmentDetectService {
 
     let analyzed = 0;
     await mapPool(pending, slots, async (row) => {
+      // Stopped from Settings: files not started yet wait for the next run.
+      if (this.jobs.isCancelled()) return;
       const ep = episodeLabel(row.episode);
       const fileLabel = `${progress.label} ${ep}`;
       try {
-        this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · analyze`);
+        this.emitTask(`${fileLabel} · analyze`);
         const missing: SegmentKind[] = [];
         if (wantIntro) missing.push('intro');
         if (wantCredits) missing.push('credits');
@@ -352,7 +478,7 @@ export class SegmentDetectService {
 
         if (wantCredits && !found.has('credits') && caps.blackframe && (row.file.duration || 0) > 0) {
           const duration = row.file.duration as number;
-          this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · dark credits`);
+          this.emitTask(`${fileLabel} · dark credits`);
           try {
             const runStart = await this.darkCreditsStart(row.file, fileLabel);
             if (runStart !== null) found.set('credits', { start: runStart, end: duration, source: 'blackframe' });
@@ -374,7 +500,7 @@ export class SegmentDetectService {
         let openingDecided = false;
         if (wantIntro && decided.includes('intro')) {
           try {
-            opening = await this.openingDetect(row, found.get('intro'), files, previousSeason, fileLabel, progress);
+            opening = await this.openingDetect(row, found.get('intro'), files, previousSeason, fileLabel);
             openingDecided = true;
           } catch (err) {
             this.logger.warn(`${fileLabel}: recap check failed: ${err instanceof Error ? err.message : err}`);
@@ -382,6 +508,8 @@ export class SegmentDetectService {
         }
 
         const failed = decided.length < missing.length || (wantIntro && !openingDecided);
+        // Stopped from Settings: reads were cut off, not unreadable. The file waits for next run.
+        if (failed && this.jobs.isCancelled()) return;
         if (failed) this.logger.warn(`${fileLabel}: could not read ${[...missing.filter(unknown), ...(wantIntro && !openingDecided ? ['recap'] : [])].join(' + ')}, will retry next run`);
 
         for (const kind of decided) {
@@ -413,14 +541,19 @@ export class SegmentDetectService {
           }
         }
         await this.analysisWrite(row.file, decided, found, failed, openingDecided ? (opening ? 'found' : 'none') : undefined);
+        this.fileReport(row.file.id, decided.filter((kind) => kind !== 'intro' || openingDecided));
         analyzed += 1;
-        this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${fileLabel} · analyzed ${analyzed}/${pending.length}`);
+        this.emitTask(`${fileLabel} · analyzed ${analyzed}/${pending.length}`);
         const openingText = !openingDecided ? 'unknown' : opening
           ? `${opening.kind} ${spanText(opening.start, opening.end)} (${Math.round(opening.coverage * 100)}% of ${opening.scored} frames)`
           : 'none';
         this.logger.log(`${fileLabel}: intro=${hitText(found.get('intro'))} credits=${hitText(found.get('credits'))} opening=${openingText}`);
       } catch (err) {
+        if (this.jobs.isCancelled()) return;
         this.logger.error(`${fileLabel} failed: ${err instanceof Error ? err.stack || err.message : err}`);
+        this.fileReport(row.file.id, []);
+        // Counts towards giving up on the file, like a read that fails.
+        await this.analysisWrite(row.file, [], new Map(), true).catch(() => undefined);
       }
     });
   }
@@ -476,10 +609,9 @@ export class SegmentDetectService {
     files: ISeasonFile[],
     previousSeason: ISeasonFile[],
     label: string,
-    progress: { seasonIndex: number; seasonTotal: number },
   ): Promise<IOpeningMatch | null> {
     if (!intro || intro.start < OPENING_MIN_SECONDS) return null;
-    this.jobs.emit('task', progress.seasonIndex, progress.seasonTotal, `${label} · recap check`);
+    this.emitTask(`${label} · recap check`);
     const openingRaw = await this.ffmpeg.frameThumbs(row.file.path, 0, Math.min(intro.start, OPENING_MAX_SECONDS), OPENING_FPS);
     const opening = frameHashes(openingRaw, 0, OPENING_FPS);
     const sources: IMatchSource[] = [{ hashes: await this.bodyFrames(row.file, label), from: intro.end, to: Infinity, kind: 'self' }];

@@ -15,6 +15,7 @@ export { MediaSegment } from './media-segment.entity';
 export { SegmentAnalysis } from './segment-analysis.entity';
 export { ScheduledTask } from './scheduled-task.entity';
 export { SchedulerSettings } from './scheduler-settings.entity';
+export { TaskRun } from './task-run.entity';
 export { ArtistExternal, ArtistSimilar, MusicPlay, Playlist, PlaylistTrack, TrackLike, TrackLyrics, TrackRating } from './music-user.entity';
 export { DownloadPackage } from './download-package.entity';
 export { DownloadPart } from './download-part.entity';

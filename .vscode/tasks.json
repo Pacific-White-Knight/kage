@@ -32,12 +32,61 @@
         "panel": "dedicated"
       }
     },
+    // ---------------------------------------------------------------------------------------
+    // Backend. Production runs by itself (starts when you log in) from %LOCALAPPDATA%\MediaNinja;
+    // see scripts/backend-prod.ps1. To work on it:
+    //   1. "Backend Dev · Start developing (stops production)"   dev server in watch mode
+    //   2. test your change
+    //   3. Ctrl+C the dev server, then "Backend Production · Deploy what I tested"
+    //   "Backend Production · Roll back to previous version" if the new version misbehaves.
+    // ---------------------------------------------------------------------------------------
     {
-      "label": "Start Backend",
+      "label": "Backend Dev · Start developing (stops production)",
+      "dependsOn": ["Backend Production · Stop", "Build Web", "Backend Dev · server in watch mode"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Backend Production · Deploy what I tested (build, update, restart)",
+      "type": "npm",
+      "script": "server:deploy",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Backend Production · Roll back to previous version",
+      "type": "npm",
+      "script": "server:rollback",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Backend Production · Start (after developing, without deploying)",
+      "type": "npm",
+      "script": "server:start",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Backend Production · Stop",
+      "type": "npm",
+      "script": "server:stop",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Backend Production · Status (running? which version?)",
+      "type": "npm",
+      "script": "server:status",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      // Used by "Backend Dev · Start developing"; on its own it doesn't stop production first.
+      "label": "Backend Dev · server in watch mode",
       "type": "npm",
       "script": "start:dev",
       "path": "server/",
-      "dependsOn": ["Build Web"],
       "isBackground": true,
       "problemMatcher": {
         "owner": "nestjs",
@@ -75,8 +124,8 @@
       }
     },
     {
-      "label": "Start Backend and Kage",
-      "dependsOn": ["Start Backend", "Start Kage"],
+      "label": "Backend Dev and Kage · Start developing (stops production)",
+      "dependsOn": ["Backend Dev · Start developing (stops production)", "Start Kage"],
       "dependsOrder": "parallel",
       "problemMatcher": [],
       "group": {

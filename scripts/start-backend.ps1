@@ -72,7 +72,26 @@ if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 5
 
 $env:NODE_ENV = 'production'
 Set-Location $server
-Write-Log "starting $NodeExe $main"
-& $NodeExe $main *>> $log
-Write-Log "server exited with code $LASTEXITCODE"
-exit $LASTEXITCODE
+# Restarted after a crash, unless it was stopped on purpose (backend-prod.ps1 stop / deploy writes
+# the stop flag) or keeps crashing (5 times within 10 minutes).
+$stopFlag = Join-Path $env:LOCALAPPDATA 'MediaNinja\stop.flag'
+$crashes = @()
+while ($true) {
+  Write-Log "starting $NodeExe $main"
+  & $NodeExe $main *>> $log
+  $code = $LASTEXITCODE
+  Write-Log "server exited with code $code"
+  if ($code -eq 0 -or (Test-Path -LiteralPath $stopFlag)) { exit $code }
+  $now = Get-Date
+  $crashes = @($crashes | Where-Object { ($now - $_).TotalMinutes -lt 10 }) + $now
+  if ($crashes.Count -ge 5) {
+    Write-Log 'crashed 5 times in 10 minutes; not restarting again'
+    exit $code
+  }
+  Start-Sleep -Seconds 5
+  if (Test-Path -LiteralPath $stopFlag) { exit $code }
+  if (Test-PortOpen $port) {
+    Write-Log "port $port taken while restarting; leaving it"
+    exit $code
+  }
+}

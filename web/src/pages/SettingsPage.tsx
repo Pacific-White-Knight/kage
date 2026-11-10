@@ -5,6 +5,7 @@ import { ActivityLogSection } from '../components/ActivityLogSection';
 import { DownloaderSettings } from '../components/DownloaderSettings';
 import { Menu } from '../components/Menu';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
+import { hourLabel, LibraryBar, libraryBarShown, RunTicks, taskStatusLine } from '../components/TaskRuns';
 import { Toggle } from '../components/Toggle';
 import { DamagedSection } from '../components/DamagedSection';
 import { UnmatchedSection } from '../components/UnmatchedSection';
@@ -160,38 +161,6 @@ const scannedLabel = (iso?: string | null) => {
   return `Scanned ${days} day${days === 1 ? '' : 's'} ago`;
 };
 
-const hourLabel = (hour: number) => `${hour % 12 || 12}:00 ${hour < 12 ? 'AM' : 'PM'}`;
-
-const durationLabel = (ms?: number | null) => {
-  if (!ms || ms < 0) return null;
-  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours}h ${rest}m` : `${hours}h`;
-};
-
-const lastRanLabel = (iso?: string | null) => {
-  if (!iso) return 'Never run';
-  const date = new Date(iso);
-  const hour = date.getHours();
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  const clock = `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) return `Last ran ${clock}`;
-  return `Last ran ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${clock}`;
-};
-
-const taskStatusLine = (task: IScheduledTask, on: boolean, liveMessage?: string | null) => {
-  if (!on) return 'Disabled';
-  if (liveMessage) return liveMessage;
-  const when = lastRanLabel(task.lastRunAt);
-  const dur = durationLabel(task.lastDurationMs);
-  if (!task.lastRunAt) return task.lastMessage || 'Never run';
-  return dur ? `${when} · ${dur}` : when;
-};
-
 const scanProgressLabel = (progress: IScanProgress) => {
   if (progress.total > 0) {
     const verb = progress.stage === 'matching' ? 'Matching' : 'Scanning';
@@ -294,6 +263,15 @@ export const SettingsPage = () => {
     else if (progress?.stage === 'done' || progress?.stage === 'error') setStoppedByRoot({});
     load();
   }, [progress?.running]);
+
+  const taskPolling = tab === 'tasks' && Boolean(progress?.running && progress.stage === 'task');
+  useEffect(() => {
+    if (!taskPolling) return undefined;
+    const timer = window.setInterval(() => {
+      void getJson<ITasksConfig>('/api/tasks').then((data) => setTaskRows(data.tasks)).catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [taskPolling]);
 
   const go = (id: SettingsTab, opts?: { kind?: 'all' | 'movie' | 'tv' | 'music' }) => {
     const search = id === 'unmatched' && opts?.kind && opts.kind !== 'all' ? `?kind=${opts.kind}` : '';
@@ -795,18 +773,25 @@ export const SettingsPage = () => {
               <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
                 {taskRows.map((task, index) => {
                   const on = taskOn[task.id] ?? task.enabled;
-                  const live = Boolean(progress?.running && (task.id === 'intros' || task.id === 'credits') && (progress.stage === 'task' || /intro|credit/i.test(progress.message || '')));
+                  const detect = task.id === 'intros' || task.id === 'credits';
+                  // Until the first poll says which tasks this run covers: both detect tasks.
+                  const live = Boolean(task.current) || Boolean(
+                    taskRunning && on && detect && !taskRows.some((row) => row.current),
+                  );
                   const canRun = task.implemented && !progress?.running;
+                  const liveCounts = live && !task.current && progress ? { done: progress.current, total: progress.total } : null;
                   return (
-                    <div key={task.id} className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-4 px-5 py-4" style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}>
+                    <div key={task.id} className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-5 px-5 py-4 md:grid-cols-[44px_minmax(0,1fr)_auto_auto]" style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}>
                       <Toggle on={on} onToggle={() => { void saveSchedule({ taskOn: { ...taskOn, [task.id]: !on } }); }} title={on ? 'Disable task' : 'Enable task'} />
                       <div className="min-w-0" style={{ opacity: on ? 1 : 0.5 }}>
                         <div className="flex flex-wrap items-baseline gap-2.5">
                           <span className="text-[15px] font-medium leading-[normal]">{task.name}</span>
                           <span className="text-[13px] leading-[normal] text-text-3">{task.desc}</span>
                         </div>
-                        <div className="mt-1.5 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, live ? progress?.message : null)}</div>
+                        {libraryBarShown(task.library, live) ? <LibraryBar library={task.library} /> : null}
+                        <div className="mt-2 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, winEnd, liveCounts)}</div>
                       </div>
+                      <div className="hidden md:block"><RunTicks runs={task.runs} dim={!on} /></div>
                       <div className="flex items-center gap-2">
                         <select className="h-9 cursor-pointer rounded-lg border border-line bg-bg px-2.5 text-[13px]" value={taskFreq[task.id] ?? task.cadence} onChange={(event) => { void saveSchedule({ taskFreq: { ...taskFreq, [task.id]: event.target.value } }); }}>
                           <option value="nightly">Nightly</option>

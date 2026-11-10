@@ -492,6 +492,38 @@ export interface IScheduledTask {
   lastRunAt: string | null;
   lastDurationMs: number | null;
   lastMessage: string | null;
+  /** Latest finished runs, oldest first (up to 10). */
+  runs?: ITaskRun[];
+  /** The run in progress, counts live. */
+  current?: ITaskRun | null;
+  /** Library-wide progress for tasks that work through files; null for the others. */
+  library?: ITaskLibrary | null;
+}
+
+/**
+ * finished: went through its files. stopped: the maintenance window ended first.
+ * cancelled: stopped from Settings. failed: an error ended it. interrupted: the server stopped.
+ */
+export type TaskRunStatus = 'running' | 'finished' | 'stopped' | 'cancelled' | 'failed' | 'interrupted';
+
+export interface ITaskRun {
+  id: number;
+  status: TaskRunStatus;
+  trigger: 'scheduled' | 'manual';
+  startedAt: string;
+  endedAt: string | null;
+  /** Files the run set out to process (0 for tasks without files). */
+  total: number;
+  processed: number;
+  failed: number;
+  message: string | null;
+}
+
+export interface ITaskLibrary {
+  processed: number;
+  failed: number;
+  /** Not processed yet. */
+  pending: number;
 }
 
 export type IActivityLevel = 'debug' | 'info' | 'warn' | 'error';
