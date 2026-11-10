@@ -46,7 +46,7 @@ const KIND_META: Record<LibraryKind, { label: string; short: string; tint: strin
 const TASKS = [
   { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', freq: 'nightly' },
   { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', freq: 'nightly' },
-  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', freq: 'nightly' },
+  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro, and Skip recap / Skip preview, on TV episodes', freq: 'nightly' },
   { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', freq: 'nightly' },
   { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', freq: 'weekly' },
   { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', freq: 'weekly' },

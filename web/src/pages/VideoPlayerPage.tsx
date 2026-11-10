@@ -424,6 +424,9 @@ export const VideoPlayerPage = () => {
   const readyLeft = duration ? (startRef.current / duration) * 100 : 0;
   const intro = info?.segments?.find((segment) => segment.kind === 'intro');
   const credits = info?.segments?.find((segment) => segment.kind === 'credits');
+  // "Previously on…" recap or "tonight on…" preview before the intro (nightly "Detect intros").
+  const opening = info?.segments?.find((segment) => segment.kind === 'recap' || segment.kind === 'preview');
+  const inOpening = Boolean(opening && shown >= opening.startSeconds && shown < opening.endSeconds - SKIP_HIDE_BEFORE_END);
   // Hidden for the intro's last half second: a skip lands on the frame at the end, whose
   // timestamp can sit a few hundredths before it, and paused there the button came back.
   const inIntro = Boolean(intro && shown >= intro.startSeconds && shown < intro.endSeconds - SKIP_HIDE_BEFORE_END);
@@ -466,7 +469,7 @@ export const VideoPlayerPage = () => {
   const volPct = `${(muted ? 0 : volume) * 100}%`;
   const hoverPct = hover ?? (duration ? shown / duration : 0);
   const hoverLeft = `clamp(100px, ${(hoverPct * 100).toFixed(2)}%, calc(100% - 100px))`;
-  const chapterMarks = [intro?.startSeconds, intro?.endSeconds, credits?.startSeconds]
+  const chapterMarks = [opening?.endSeconds, intro?.startSeconds, intro?.endSeconds, credits?.startSeconds]
     .filter((value): value is number => typeof value === 'number' && duration > 0)
     .map((value) => (value / duration) * 100);
   const currentSeason = currentLoc?.season
@@ -931,6 +934,17 @@ export const VideoPlayerPage = () => {
             ) : null}
           </div>
         </div>
+
+        {inOpening && opening ? (
+          <button
+            type="button"
+            className={`absolute bottom-[150px] right-8 flex h-12 items-center gap-2.5 rounded-lg bg-[#F2F0EB] px-[22px] text-[15px] font-semibold text-[#0B0B0D] shadow-[0_12px_32px_#00000080] hover:bg-white ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
+            onClick={() => seekTo(opening.endSeconds + SKIP_PAST_END)}
+          >
+            {opening.kind === 'recap' ? 'Skip recap' : 'Skip preview'}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 5l9 7-9 7zM16 5h3v14h-3z" /></svg>
+          </button>
+        ) : null}
 
         {inIntro && intro ? (
           <button

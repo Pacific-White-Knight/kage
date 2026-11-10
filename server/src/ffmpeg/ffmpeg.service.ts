@@ -425,6 +425,31 @@ export class FfmpegService {
     return intervals;
   }
 
+  /**
+   * 9x8 grey thumbnails (72 bytes each, raw) at `fps` through a stretch of video (the whole file
+   * when `durationSeconds` is null), for recap / preview matching (tasks/frame-match). Frame i is
+   * at startSeconds + i / fps. GPU decode where available; a whole episode is ~1 minute.
+   */
+  async frameThumbs(filePath: string, startSeconds: number, durationSeconds: number | null, fps: number): Promise<Buffer> {
+    await this.resolve();
+    const args = [
+      '-hide_banner', '-nostats', '-loglevel', 'error',
+      '-threads', '1',
+      '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
+    ];
+    if (startSeconds > 0) args.push('-ss', String(startSeconds));
+    if (durationSeconds) args.push('-t', String(Math.max(1, durationSeconds)));
+    args.push(
+      '-i', filePath,
+      '-an', '-dn', '-sn',
+      '-vf', `fps=${fps},scale=9:8:flags=area,format=gray`,
+      '-f', 'rawvideo',
+      'pipe:1',
+    );
+    const detail = durationSeconds ? `${durationSeconds.toFixed(0)}s` : 'whole';
+    return driveRead(filePath, () => this.spawnStdout('ffmpeg', args, this.jobName('frames', filePath, detail)));
+  }
+
   private async execTool(tool: 'ffmpeg' | 'ffprobe', args: string[], maxBuffer = 2 * 1024 * 1024) {
     const invocation = await this.invocation(tool, args);
     return execFileAsync(invocation.bin, invocation.args, { windowsHide: true, maxBuffer });

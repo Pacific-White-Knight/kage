@@ -14,6 +14,8 @@ export class SegmentAnalysis {
   @Column('datetime', { default: () => "datetime('now')" }) analyzedAt: Date;
   @Column('text', { nullable: true }) introStatus: SegmentAnalysisStatus | null;
   @Column('text', { nullable: true }) creditsStatus: SegmentAnalysisStatus | null;
+  /** Recap / preview before the intro (decided with the intro); null = not checked yet. */
+  @Column('text', { nullable: true }) openingStatus: SegmentAnalysisStatus | null;
   /** Runs in a row that could not read the file (ffmpeg errors); detection gives up at a few. */
   @Column('integer', { default: 0 }) failures: number;
 }

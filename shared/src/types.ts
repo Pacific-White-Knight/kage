@@ -476,7 +476,8 @@ export interface IScanProgress {
 }
 
 export interface IMediaSegment {
-  kind: 'intro' | 'credits';
+  /** recap: clips of earlier episodes before the intro; preview: clips of this episode. */
+  kind: 'intro' | 'credits' | 'recap' | 'preview';
   startSeconds: number;
   endSeconds: number;
 }
