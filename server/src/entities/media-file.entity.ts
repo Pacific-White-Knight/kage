@@ -5,6 +5,7 @@ import { LibraryRoot } from './library-root.entity';
 import { Movie } from './movie.entity';
 import { Episode } from './episode.entity';
 import { Track } from './track.entity';
+import { AudioPart } from './audio-part.entity';
 
 @Entity('media_files')
 // Covers the movie-browse size lookup without reading each row's large ffprobeJson.
@@ -13,6 +14,7 @@ import { Track } from './track.entity';
 // these, SQLite builds a temporary index over every file row (~43 MB of ffprobeJson) per query.
 @Index('IDX_media_files_episode', ['episodeId'])
 @Index('IDX_media_files_track', ['trackId'])
+@Index('IDX_media_files_audio_part', ['audioPartId'])
 export class MediaFile {
   @PrimaryColumn('text') id: string;
   @Index({ unique: true })
@@ -30,6 +32,7 @@ export class MediaFile {
   @Column('text', { nullable: true }) movieId: string | null;
   @Column('text', { nullable: true }) episodeId: string | null;
   @Column('text', { nullable: true }) trackId: string | null;
+  @Column('text', { nullable: true }) audioPartId: string | null;
   @Column('text', { nullable: true }) damageKind: string | null;
   @Column('text', { nullable: true }) damageError: string | null;
   @Column('datetime', { nullable: true }) damagedAt: Date | null;
@@ -51,6 +54,10 @@ export class MediaFile {
   @ManyToOne(() => Track, (track) => track.files, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'trackId' })
   track: Track | null;
+
+  @ManyToOne(() => AudioPart, (part) => part.files, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'audioPartId' })
+  audioPart: AudioPart | null;
 
   @BeforeInsert()
   assignId() {

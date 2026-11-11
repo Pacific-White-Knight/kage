@@ -218,6 +218,32 @@ export class TranscodeService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * An MP3 wrapped in WAV (RIFF) behind an ID3 tag, as some old radio rips are, rewritten as a
+   * plain MP3 without re-encoding (browsers don't all play the wrapped form).
+   */
+  async mp3UnwrapCacheBuild(filePath: string, dest: string): Promise<void> {
+    if (fs.existsSync(dest)) return;
+    await this.ffmpeg.resolve();
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const tmp = `${dest}.tmp`;
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(this.ffmpeg.ffmpegGet(), [
+        '-f', 'mp3', '-i', filePath, '-map', '0:a:0', '-c:a', 'copy', '-f', 'mp3', '-y', tmp,
+      ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      child.on('exit', (code) => {
+        if (code === 0) {
+          fs.renameSync(tmp, dest);
+          resolve();
+        } else {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+          reject(new Error(`ffmpeg mp3 unwrap exited ${code}`));
+        }
+      });
+      child.on('error', reject);
+    });
+  }
+
   /** AAC (Data saver in the app): cached as .m4a so it can be seeked; MP4 muxer named explicitly. */
   cachedAacPath(trackId: string, bitrate: number): string {
     return path.join(dataDirEnsure(), 'audio-cache', `${trackId}-aac${bitrate}.m4a`);

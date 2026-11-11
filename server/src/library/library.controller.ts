@@ -64,8 +64,14 @@ export class LibraryController {
 
   @Post('library/roots')
   @UseGuards(AdminGuard)
-  addRoot(@Body() body: { path: string; kind: LibraryKind }) {
-    return this.library.rootAdd(body.path, body.kind);
+  addRoot(@Body() body: { path: string; kind: LibraryKind; lookupCovers?: boolean }) {
+    return this.library.rootAdd(body.path, body.kind, Boolean(body.lookupCovers));
+  }
+
+  @Put('library/roots/:id')
+  @UseGuards(AdminGuard)
+  updateRoot(@Param('id') id: string, @Body() body: { lookupCovers?: boolean }) {
+    return this.library.rootUpdate(id, body || {});
   }
 
   @Delete('library/roots/:id')

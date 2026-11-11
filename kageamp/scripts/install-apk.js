@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Installs the newest APK from mobile/dist/ on the phone connected over USB (adb install -r,
+ * Installs the newest APK from kageamp/dist/ on the phone connected over USB (adb install -r,
  * keeps the app's data). Usage: npm run install:phone [-- <adb serial>]
  * Approve the Play Protect prompt on the phone if it appears.
  */
@@ -16,7 +16,7 @@ const apks = fs.existsSync(dist)
     .sort((a, b) => b.t - a.t)
   : [];
 if (!apks.length) {
-  console.error('No kageamp-*.apk in mobile/dist. Build one first (npm run build:apk or npm run release).');
+  console.error('No kageamp-*.apk in kageamp/dist. Build one first (npm run build:apk or npm run release).');
   process.exit(1);
 }
 const apk = path.join(dist, apks[0].f);

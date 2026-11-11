@@ -29,8 +29,8 @@ const statusText = (d: IDownload) => {
   }
 };
 
-const Cover = ({ d, size }: { d: IDownload; size: number }) => (d.kind === 'album'
-  ? <Art url={d.coverUrl} size={size} radius={6} title={d.title} seed={d.refId} />
+const Cover = ({ d, size }: { d: IDownload; size: number }) => (d.kind === 'album' || d.kind === 'audio'
+  ? <Art url={d.coverUrl} size={size} radius={6} title={d.title} seed={d.refId} fit={d.kind === 'audio' ? 'contain' : 'cover'} />
   : (
     <ToneBox
       hue={d.refId === 'liked' ? 80 : hueFor(d.refId)}
@@ -52,7 +52,7 @@ export default function DownloadsScreen() {
   const running = pending.filter((d) => d.state === 'downloading' || d.state === 'queued' || d.state === 'waitingWifi' || d.state === 'waitingNetwork');
   const canResumeAll = !running.length && pending.some((d) => d.state === 'paused' || d.state === 'failed');
   const waitingWifi = pending.some((d) => d.state === 'waitingWifi');
-  const open = (d: IDownload) => (d.kind === 'album' ? nav.openAlbum(d.refId) : nav.openPlaylist(d.refId));
+  const open = (d: IDownload) => (d.kind === 'album' ? nav.openAlbum(d.refId) : d.kind === 'audio' ? nav.openAudio(d.refId) : nav.openPlaylist(d.refId));
   const used = storage?.usedBytes ?? 0;
   const total = storage ? storage.usedBytes + storage.freeBytes : 0;
 
@@ -133,7 +133,7 @@ export default function DownloadsScreen() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                     <Icon name="downloaded" size={12} />
                     <Text style={styles.sub}>
-                      {d.kind === 'album' ? 'Album' : 'Playlist'} · {plural(d.trackCount, 'track')} · {mb(d.bytesDone)} MB
+                      {d.kind === 'album' ? 'Album' : d.kind === 'audio' ? 'Audio' : 'Playlist'} · {plural(d.trackCount, d.kind === 'audio' ? 'part' : 'track')} · {mb(d.bytesDone)} MB
                     </Text>
                   </View>
                 </Pressable>

@@ -20,3 +20,5 @@ export { ArtistExternal, ArtistSimilar, MusicPlay, Playlist, PlaylistTrack, Trac
 export { DownloadPackage } from './download-package.entity';
 export { DownloadPart } from './download-part.entity';
 export { DownloadIntake } from './download-intake.entity';
+export { AudioCollection } from './audio-collection.entity';
+export { AudioPart } from './audio-part.entity';

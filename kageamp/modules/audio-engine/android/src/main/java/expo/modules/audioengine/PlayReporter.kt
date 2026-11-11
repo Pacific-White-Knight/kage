@@ -57,7 +57,8 @@ internal class PlayReporter(private val context: Context) : Player.Listener {
   }
 
   private fun begin(item: MediaItem?) {
-    trackId = item?.let { EngineTrack.fromMediaItem(it).id }
+    // Audio library parts (audiobooks, radio) aren't music listens; AudioProgress saves those.
+    trackId = item?.let { EngineTrack.fromMediaItem(it) }?.takeIf { !it.isAudio }?.id
     startedAt = null
     playedMs = 0L
     playingSince = 0L

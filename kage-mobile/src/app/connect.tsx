@@ -1,0 +1,148 @@
+import { Image } from 'expo-image';
+import { useState } from 'react';
+import {
+  ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useSession } from '@/lib/session';
+import { colors, fonts } from '@/theme';
+
+const LOGO = require('../../assets/images/splash-icon.png');
+
+/** Server address + account. The address is remembered after a sign-out. */
+export default function ConnectScreen() {
+  const { state, signIn } = useSession();
+  const [server, setServer] = useState(state.status === 'signedOut' ? state.lastServerUrl || '' : '');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const missing = !server.trim() ? 'Enter the server address.'
+    : !username.trim() ? 'Enter your username.'
+      : !password ? 'Enter your password.'
+        : null;
+
+  const submit = async () => {
+    if (busy) return;
+    if (missing) {
+      setError(missing);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await signIn(server, username, password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign in');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <KeyboardAvoidingView behavior="padding" style={styles.screen}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <Image source={LOGO} style={styles.logo} contentFit="contain" />
+          <Text style={styles.title}>Kage</Text>
+          <Text style={styles.subtitle}>Connect to your server to watch your movies and shows.</Text>
+
+          <View style={styles.form}>
+            <Text style={styles.label}>Server address</Text>
+            <TextInput
+              style={styles.input}
+              value={server}
+              onChangeText={setServer}
+              // A label, not a sample address: a sample looks like a prefilled value.
+              placeholder="IP address and port"
+              placeholderTextColor={colors.text3}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              inputMode="url"
+              returnKeyType="next"
+            />
+            <Text style={styles.hint}>
+              The PC running Media Ninja, on the same Wi-Fi (or its Tailscale address). For example
+              192.168.1.20:18470.
+            </Text>
+
+            <Text style={styles.label}>Username</Text>
+            <TextInput
+              style={styles.input}
+              value={username}
+              onChangeText={setUsername}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="username"
+              textContentType="username"
+              returnKeyType="next"
+            />
+
+            <Text style={styles.label}>Password</Text>
+            <TextInput
+              style={styles.input}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoComplete="password"
+              textContentType="password"
+              returnKeyType="go"
+              onSubmitEditing={submit}
+            />
+
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+
+            <Pressable
+              // Never silently disabled: a press with a field missing explains what is missing.
+              style={({ pressed }) => [
+                styles.button,
+                missing ? styles.buttonIncomplete : (pressed || busy) && styles.buttonPressed,
+              ]}
+              onPress={submit}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!missing, busy }}
+            >
+              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.buttonText}>Connect</Text>}
+            </Pressable>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  content: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 8 },
+  logo: { width: 88, height: 88, alignSelf: 'center', marginBottom: 12 },
+  title: { color: colors.text1, fontSize: 32, fontFamily: fonts.display, textAlign: 'center', letterSpacing: -0.6 },
+  subtitle: { color: colors.text2, fontSize: 15, fontFamily: fonts.ui, textAlign: 'center', marginBottom: 20 },
+  form: { gap: 6 },
+  label: { color: colors.text2, fontSize: 13, fontWeight: '600', marginTop: 10 },
+  input: {
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface1,
+    color: colors.text1,
+    paddingHorizontal: 14,
+    fontSize: 16,
+  },
+  hint: { color: colors.text3, fontSize: 12 },
+  error: { color: colors.danger, fontSize: 14, marginTop: 10 },
+  button: {
+    height: 50,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 20,
+  },
+  buttonPressed: { opacity: 0.8 },
+  buttonIncomplete: { opacity: 0.45 },
+  buttonText: { color: colors.onAccent, fontSize: 16, fontWeight: '700' },
+});

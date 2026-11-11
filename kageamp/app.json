@@ -2,7 +2,7 @@
   "expo": {
     "name": "KageAmp",
     "slug": "kageamp",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "kageamp",
@@ -10,7 +10,7 @@
     "backgroundColor": "#0B0B0D",
     "android": {
       "package": "com.kage.medianinja.music",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#0B0B0D",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

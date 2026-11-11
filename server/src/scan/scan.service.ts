@@ -7,6 +7,7 @@ import { AUDIO_EXTENSIONS, HdrKind, LibraryKind, VIDEO_EXTENSIONS } from '../com
 import { mapPool } from '../common/limit';
 import { LibraryRoot, MediaFile, MediaSegment, SegmentAnalysis } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { AudioIndexService } from '../audio/audio-index.service';
 import { IScanProgress, isJobCancelled, LibraryJobService } from './library-job.service';
 import { MatchKind, MatchService } from './match.service';
 import { TitleSweepService } from './title-sweep.service';
@@ -35,6 +36,7 @@ export class ScanService {
     private readonly jobs: LibraryJobService,
     private readonly match: MatchService,
     private readonly sweep: TitleSweepService,
+    private readonly audioIndex: AudioIndexService,
   ) {}
 
   progressGet(): IScanProgress {
@@ -59,10 +61,15 @@ export class ScanService {
         index += 1;
         this.jobs.emit('scanning', index, list.length, `Scanning ${root.path}`, root.id);
         removed += await this.rootScan(root);
+        if (root.kind === LibraryKind.AUDIO) {
+          // Audio folders aren't matched against anything: collections come from folder and file names.
+          await this.audioIndex.rootIndex(root, (done, total, label) => this.jobs.emit('matching', done, total, label, root.id));
+        }
       }
       this.jobs.throwIfCancelled();
-      if (opts.matchAfter !== false) {
-        const scope = this.matchScope(list);
+      const matchable = list.filter((root) => root.kind !== LibraryKind.AUDIO);
+      if (opts.matchAfter !== false && matchable.length) {
+        const scope = this.matchScope(matchable);
         await this.match.matchUnmatched(scope);
         // Episode files whose name title names another episode than they're linked to (numbering
         // from another source): re-linked by title.
@@ -158,6 +165,7 @@ export class ScanService {
         else if (kind === LibraryKind.MOVIE && isVideo) results.push(full);
         else if (kind === LibraryKind.TV && isVideo) results.push(full);
         else if (kind === LibraryKind.MIXED && (isVideo || isAudio)) results.push(full);
+        else if (kind === LibraryKind.AUDIO && isAudio) results.push(full);
       }
     };
     visit(rootPath);
@@ -167,7 +175,9 @@ export class ScanService {
   private async fileIngest(root: LibraryRoot, filePath: string) {
     const stat = fs.statSync(filePath);
     const existing = await this.files.findOne({ where: { path: filePath } });
-    if (existing && existing.size === stat.size && existing.mtime === Math.floor(stat.mtimeMs)) {
+    // Unchanged files are skipped, except ones ffprobe couldn't read (probing improves: e.g. MP3s
+    // in a WAV wrapper are read since 2026-11).
+    if (existing && existing.size === stat.size && existing.mtime === Math.floor(stat.mtimeMs) && existing.damageKind !== 'probe') {
       return;
     }
 

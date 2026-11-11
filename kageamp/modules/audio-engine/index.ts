@@ -9,6 +9,12 @@ export type EngineStatus = 'idle' | 'buffering' | 'ready' | 'ended';
 export type EngineRepeat = 'off' | 'all' | 'one';
 /** Streaming quality: the original file, or an MP3 transcode at that bitrate. */
 export type EngineQuality = 'original' | '320' | '128' | 'aac128';
+/**
+ * 'track' = music. 'audio' = a part of an Audio library collection (audiobook chapter, radio
+ * episode): its own stream, resume position saved, audiobook speed, no music play reports. For
+ * these, albumId / album are the collection's id / title.
+ */
+export type EngineItemKind = 'track' | 'audio';
 
 export interface IEngineQueueItem {
   /** Track id; the engine builds the stream URL (server address + quality) itself. */
@@ -26,6 +32,7 @@ export interface IEngineQueueItem {
   /** Loudness (LUFS) and true peak (dBTP) for leveling. */
   loudness?: number | null;
   peak?: number | null;
+  kind?: EngineItemKind;
 }
 
 export interface IEngineTrack {
@@ -37,6 +44,7 @@ export interface IEngineTrack {
   artistId: string | null;
   coverPath: string | null;
   durationMs: number | null;
+  kind?: EngineItemKind;
 }
 
 export interface IEngineProgress {
@@ -56,15 +64,32 @@ export interface IEngineState extends IEngineProgress {
   /** JSON set with the queue (what it's "playing from"). */
   source: string | null;
   track: IEngineTrack | null;
+  /** Sleep timer: when it pauses (epoch ms), or null. */
+  sleepAt?: number | null;
+  /** Sleep timer set to the end of the current part. */
+  sleepEndOfPart?: boolean;
+  /** Current playback speed (audiobook speed while an Audio library part plays). */
+  speed?: number;
+}
+
+/** A part's position saved on the phone (merged over the server's when newer). */
+export interface IAudioLocalProgress {
+  positionSeconds: number;
+  durationSeconds: number;
+  watched: boolean;
+  /** When it was saved (epoch ms). */
+  at: number;
+  /** Not yet accepted by the server. */
+  pending: boolean;
 }
 
 /** A downloaded album or playlist, with live progress. */
 export type DownloadState = 'queued' | 'downloading' | 'paused' | 'failed' | 'done' | 'waitingWifi' | 'waitingNetwork';
 
 export interface IDownload {
-  /** 'album:<id>' | 'playlist:<id>' */
+  /** 'album:<id>' | 'playlist:<id>' | 'audio:<collectionId>' */
   key: string;
-  kind: 'album' | 'playlist';
+  kind: 'album' | 'playlist' | 'audio';
   refId: string;
   title: string;
   coverUrl: string | null;
@@ -180,6 +205,11 @@ declare class AudioEngineModule extends NativeModule<AudioEngineEvents> {
 
   // Downloads
   dlEnqueue(kind: 'album' | 'playlist', refId: string, title: string, coverUrl: string | null): Promise<void>;
+  /** Download an Audio library collection: its parts (ids, sizes in bytes) and its JSON for offline browsing. */
+  dlEnqueueAudio(collectionId: string, title: string, coverUrl: string | null, partIds: string[], sizes: number[], json: string): Promise<void>;
+  /** A downloaded collection's JSON (IAudioCollectionDetail as saved), or null. */
+  dlAudioCollection(id: string): Promise<string | null>;
+  dlAudioCollections(): Promise<string[]>;
   dlPause(key: string): Promise<void>;
   dlResume(key: string): Promise<void>;
   dlRetry(key: string): Promise<void>;
@@ -195,6 +225,14 @@ declare class AudioEngineModule extends NativeModule<AudioEngineEvents> {
   /** "Keep playing similar music" when the queue runs out (default on). */
   setAutoplay(on: boolean): Promise<void>;
   setLeveling(on: boolean): Promise<void>;
+  getAudioSpeed(): Promise<number>;
+  /** Audiobook / radio speed (music stays at 1×). */
+  setAudioSpeed(speed: number): Promise<void>;
+  /** minutes > 0: pause after that long; -1: at the end of this part; 0: off. */
+  setSleepTimer(minutes: number): Promise<void>;
+  audioProgress(ids: string[]): Promise<Record<string, IAudioLocalProgress>>;
+  /** Send progress saved while offline. */
+  audioFlush(): Promise<void>;
   setEq(on: boolean, gains: number[], preset: string): Promise<void>;
   setSpectrum(on: boolean): Promise<void>;
   getOfflineSettings(): Promise<{ offlineMode: boolean; wifiOnly: boolean }>;

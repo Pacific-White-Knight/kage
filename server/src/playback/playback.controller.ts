@@ -313,6 +313,32 @@ export class PlaybackController {
     });
   }
 
+  /**
+   * A part of an Audio library collection (audiobook chapter, radio episode). MP3 / M4A / M4B and
+   * the other formats browsers play are sent as they are, with ranges (seeking, resume); anything
+   * else is converted to MP3 once and cached.
+   */
+  @Get('audio-library/parts/:partId/stream')
+  async audioPart(@Param('partId') partId: string, @Req() req: Request, @Res() res: Response) {
+    const file = await this.files.findOne({ where: { audioPartId: partId } });
+    if (!file || !fs.existsSync(file.path)) throw new NotFoundException('Part not found');
+    const ext = path.extname(file.path).toLowerCase();
+    if (ext === '.mp3' && mp3IsRiffWrapped(file.path)) {
+      const unwrapped = this.transcode.cachedMp3Path(`audio-${partId}`, 0);
+      await this.transcode.mp3UnwrapCacheBuild(file.path, unwrapped);
+      sendRangedFile(unwrapped, req, res);
+      return;
+    }
+    if (DIRECT_AUDIO_EXT.has(ext) || ext === '.m4b') {
+      sendRangedFile(file.path, req, res);
+      return;
+    }
+    const cached = this.transcode.cachedMp3Path(`audio-${partId}`, 128);
+    await this.ffmpeg.resolve();
+    await this.transcode.mp3CacheBuild(file.path, cached, 128);
+    sendRangedFile(cached, req, res);
+  }
+
   private async audioTracksFor(file: MediaFile): Promise<IAudioTrack[]> {
     let tracks = this.ffmpeg.audioTracksFromFile(file);
     if (!this.ffmpeg.audioTracksNeedRefresh(tracks) || !fs.existsSync(file.path)) return tracks;
@@ -339,12 +365,36 @@ const mimeFor = (filePath: string): string => {
     '.mp3': 'audio/mpeg',
     '.flac': 'audio/flac',
     '.m4a': 'audio/mp4',
+    '.m4b': 'audio/mp4',
     '.aac': 'audio/aac',
     '.ogg': 'audio/ogg',
     '.opus': 'audio/ogg',
     '.wav': 'audio/wav',
   };
   return map[ext] || 'application/octet-stream';
+};
+
+/** An MP3 in a WAV (RIFF) wrapper, possibly behind an ID3 tag (old radio rips). */
+const mp3IsRiffWrapped = (filePath: string): boolean => {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const head = Buffer.alloc(10);
+    fs.readSync(fd, head, 0, 10, 0);
+    let offset = 0;
+    if (head.toString('latin1', 0, 3) === 'ID3') {
+      // Synchsafe tag size, plus the 10-byte header (and a 10-byte footer when flagged).
+      offset = 10 + ((head[6] & 0x7f) << 21 | (head[7] & 0x7f) << 14 | (head[8] & 0x7f) << 7 | (head[9] & 0x7f));
+      if (head[5] & 0x10) offset += 10;
+    }
+    const magic = Buffer.alloc(4);
+    fs.readSync(fd, magic, 0, 4, offset);
+    return magic.toString('latin1') === 'RIFF';
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
 };
 
 const sendRangedFile = (filePath: string, req: Request, res: Response) => {

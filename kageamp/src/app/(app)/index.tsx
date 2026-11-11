@@ -5,9 +5,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { OfflineIcon } from '@/components/chrome';
 import { Icon } from '@/components/Icon';
+import { AudioTile } from '@/components/audioRows';
 import { AlbumTile } from '@/components/rows';
 import { Shelf } from '@/components/Shelf';
 import { Art, Chip, Eq, IconButton, ToneBox } from '@/components/ui';
+import { useAudioLibrary } from '@/lib/audio';
 import { useDownloadedAlbums, useLibrary } from '@/lib/data';
 import { MOODS, useRadio } from '@/lib/radio';
 import { keys } from '@/lib/library';
@@ -38,6 +40,10 @@ export default function HomeScreen() {
   const radio = useRadio();
   const home = useQuery({ queryKey: keys.home, queryFn: () => api.musicHome(), enabled: !offline });
   const downloaded = useDownloadedAlbums(offline);
+  const audio = useAudioLibrary();
+  const listening = (audio.data?.continueIds ?? [])
+    .map((id) => audio.data?.collections.find((row) => row.id === id))
+    .filter((row): row is NonNullable<typeof row> => !!row);
 
   const playStation = async (station: IMusicStation) => {
     if (!station.available) {
@@ -113,6 +119,12 @@ export default function HomeScreen() {
               );
             })}
           </View>
+        ) : null}
+
+        {listening.length ? (
+          <Shelf title="Continue listening">
+            {listening.map((row) => <AudioTile key={row.id} collection={row} width={128} onPress={() => nav.openAudio(row.id)} />)}
+          </Shelf>
         ) : null}
 
         {data && !offline ? (

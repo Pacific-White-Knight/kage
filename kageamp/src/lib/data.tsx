@@ -326,10 +326,10 @@ export const downloadedTracks = async (): Promise<IMusicTrack[]> =>
 
 // ---------- downloads ----------
 
-export const downloadKey = (kind: 'album' | 'playlist', id: string) => `${kind}:${id}`;
+export const downloadKey = (kind: 'album' | 'playlist' | 'audio', id: string) => `${kind}:${id}`;
 
 /** One album's / playlist's download (or undefined), for its page's download button. */
-export const useDownload = (kind: 'album' | 'playlist', id: string | undefined) => {
+export const useDownload = (kind: 'album' | 'playlist' | 'audio', id: string | undefined) => {
   const { downloads } = useLibrary();
   return id ? downloads.find((d) => d.key === downloadKey(kind, id)) : undefined;
 };

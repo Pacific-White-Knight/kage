@@ -3,10 +3,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import path from 'path';
 import { ActivityModule } from './activity/activity.module';
 import { AppController } from './app.controller';
+import { AudioModule } from './audio/audio.module';
 import { AuthModule } from './auth/auth.module';
 import { dataDirEnsure } from './config/data-dir';
 import {
-  Album, Artist, ArtistExternal, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
+  Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
   Session, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User,
 } from './entities';
@@ -32,6 +33,7 @@ import { TaskModule } from './tasks/task.module';
             MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings, TaskRun,
             TrackLike, TrackRating, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
+            AudioCollection, AudioPart,
           ],
           synchronize: true,
           enableWAL: true,
@@ -47,6 +49,7 @@ import { TaskModule } from './tasks/task.module';
     PlaybackModule,
     TaskModule,
     DownloadModule,
+    AudioModule,
   ],
   controllers: [AppController],
 })

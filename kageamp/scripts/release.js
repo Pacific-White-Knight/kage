@@ -2,7 +2,7 @@
 /**
  * Versioned release: bumps app.json (version + android.versionCode, which must grow for every
  * install over an older build and every Play upload), then builds a clean, release-signed APK
- * and Play bundle into mobile/dist/.
+ * and Play bundle into kageamp/dist/.
  *
  *   npm run release              # patch: 1.0.0 → 1.0.1
  *   npm run release -- minor     # 1.0.1 → 1.1.0
@@ -26,7 +26,7 @@ const level = args.find((a) => !a.startsWith('--')) || 'patch';
 
 const signing = process.env.KAGEAMP_SIGNING || path.join(os.homedir(), '.kageamp', 'signing.properties');
 if (!fs.existsSync(signing)) {
-  console.error(`No release key settings at ${signing}. See mobile/README.md, "Releases".`);
+  console.error(`No release key settings at ${signing}. See kageamp/README.md, "Releases".`);
   process.exit(1);
 }
 

@@ -2,7 +2,7 @@
   "name": "@media-ninja/shared",
   "version": "0.1.0",
   "private": true,
-  "description": "API types and a token-based client shared by web/ and mobile/ (TypeScript source, no build step).",
+  "description": "API types and a token-based client shared by web/, kageamp/ and kage-mobile/ (TypeScript source, no build step).",
   "main": "src/index.ts",
   "types": "src/index.ts",
   "sideEffects": false

@@ -151,7 +151,7 @@
       "label": "KageAmp Test 1 · Build",
       "type": "npm",
       "script": "build:apk",
-      "path": "mobile/",
+      "path": "kageamp/",
       "problemMatcher": [],
       "group": "build",
       "presentation": {
@@ -161,11 +161,11 @@
       }
     },
     {
-      // Newest mobile/dist APK onto the USB-connected phone (keeps its data); also after a release.
+      // Newest kageamp/dist APK onto the USB-connected phone (keeps its data); also after a release.
       "label": "KageAmp Test 2 · Install on phone",
       "type": "npm",
       "script": "install:phone",
-      "path": "mobile/",
+      "path": "kageamp/",
       "problemMatcher": [],
       "presentation": {
         "reveal": "always",
@@ -174,12 +174,12 @@
       }
     },
     {
-      // Bumps app.json, clean build, signed APK + Play bundle in mobile/dist (see mobile/README.md).
+      // Bumps app.json, clean build, signed APK + Play bundle in kageamp/dist (see kageamp/README.md).
       "label": "KageAmp Release · New version",
       "type": "process",
       "command": "node",
       "args": ["scripts/release.js", "${input:kageampBump}"],
-      "options": { "cwd": "${workspaceFolder}/mobile" },
+      "options": { "cwd": "${workspaceFolder}/kageamp" },
       "problemMatcher": [],
       "group": "build",
       "presentation": {
@@ -191,6 +191,39 @@
     {
       "label": "KageAmp Release · New version + install on phone",
       "dependsOn": ["KageAmp Release · New version", "KageAmp Test 2 · Install on phone"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      // Movies & shows app, release key: kage-mobile/dist/kage-<version>.apk.
+      "label": "Kage Mobile · Build",
+      "type": "npm",
+      "script": "build:apk",
+      "path": "kage-mobile/",
+      "problemMatcher": [],
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      // Newest kage-mobile/dist APK onto the USB-connected phone (keeps its data).
+      "label": "Kage Mobile · Install on phone",
+      "type": "npm",
+      "script": "install:phone",
+      "path": "kage-mobile/",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Kage Mobile · Build + install on phone",
+      "dependsOn": ["Kage Mobile · Build", "Kage Mobile · Install on phone"],
       "dependsOrder": "sequence",
       "problemMatcher": []
     }

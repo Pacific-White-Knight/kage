@@ -1,7 +1,8 @@
 import type {
-  IAlbumCard, IAlbumDetail, IAppLoginResponse, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
+  IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
+  IMovieCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -138,6 +139,31 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     radio: (type: MusicRadioType, id: string) => request<IMusicRadio>(`/api/music/radio${queryString({ type, id })}`),
     lyrics: (trackId: string) => request<IMusicLyrics>(`/api/music/tracks/${encodeURIComponent(trackId)}/lyrics`),
     albumSimilar: (albumId: string) => request<IAlbumCard[]>(`/api/music/albums/${encodeURIComponent(albumId)}/similar`),
+    // Audio libraries (audiobooks, radio, comedy)
+    audioLibrary: () => request<IAudioLibrary>('/api/audio-library/collections'),
+    audioCollection: (id: string) => request<IAudioCollectionDetail>(`/api/audio-library/collections/${encodeURIComponent(id)}`),
+    /** Every part of a collection played (true) or not (false). */
+    audioPlayedSet: (id: string, played: boolean) => request<{ ok: boolean }>(
+      `/api/audio-library/collections/${encodeURIComponent(id)}/played`, { method: 'PUT', body: { played } },
+    ),
+    /** One part played / unplayed. */
+    audioPartPlayedSet: (partId: string, watched: boolean) => request<unknown>('/api/watched', {
+      method: 'PUT', body: { itemKind: 'audio', itemId: partId, watched },
+    }),
+    // Video (kage-mobile)
+    home: () => request<IVideoHome>('/api/home'),
+    movie: (id: string) => request<IMovieCard>(`/api/movies/${encodeURIComponent(id)}`),
+    /** A show with its seasons, episodes and their files. */
+    show: (id: string) => request<ISeriesCard>(`/api/series/${encodeURIComponent(id)}`),
+    /** Native players get the original file (direct play), never a transcode. */
+    videoPlayback: (fileId: string, startSeconds = 0) => request<IVideoPlayback>(
+      `/api/playback/${encodeURIComponent(fileId)}${queryString({ profile: 'native', start: Math.floor(startSeconds) || undefined })}`,
+    ),
+    /** Resume point; the server marks it watched near the end. */
+    progressSave: (body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number }) =>
+      request<unknown>('/api/progress', { method: 'PUT', body }),
+    watchedSet: (itemKind: ItemKind, itemId: string, watched: boolean) =>
+      request<unknown>('/api/watched', { method: 'PUT', body: { itemKind, itemId, watched } }),
   };
 };
 

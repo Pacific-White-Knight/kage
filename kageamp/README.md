@@ -4,7 +4,7 @@ Plexamp-style music player for the Media Ninja server. React Native + Expo for t
 native Kotlin audio engine on AndroidX Media3 (`modules/audio-engine`). See [PLAN.md](PLAN.md)
 for the roadmap.
 
-`mobile/` is **not** one of the root npm workspaces: Expo needs React 19 while `web/` is on React 18.
+`kageamp/` is **not** one of the root npm workspaces: Expo needs React 19 while `web/` is on React 18.
 It has its own `package-lock.json` and uses `../shared` (API types + client) via `file:../shared`.
 
 ## Build an APK (sideload)
@@ -16,12 +16,12 @@ One-time setup on Windows:
   paths over 260 characters, which `react-native-worklets` hits.
 
 ```sh
-cd mobile
+cd kageamp
 npm install
 npm run build:apk          # add -- --clean after changing app.json or native modules
 ```
 
-The APK lands in `mobile/dist/kageamp-<version>.apk`. Copy it to the phone and open it
+The APK lands in `kageamp/dist/kageamp-<version>.apk`. Copy it to the phone and open it
 (allow installing from that source when Android asks), or `adb install -r` it over USB.
 
 ## Releases

@@ -46,15 +46,21 @@ export const useNav = () => {
     router.push({ pathname: '/playlist/[id]', params: { id } });
   }, [router, leaveOverlays]);
 
+  const openAudio = useCallback((id: string) => {
+    leaveOverlays();
+    router.push({ pathname: '/audio/[id]', params: { id } });
+  }, [router, leaveOverlays]);
+
   const openSource = useCallback((nav: SourceNav) => {
-    if (nav.type === 'album') openAlbum(nav.id);
+    if (nav.type === 'audio') openAudio(nav.id);
+    else if (nav.type === 'album') openAlbum(nav.id);
     else if (nav.type === 'artist') openArtist(nav.id);
     else if (nav.type === 'playlist') openPlaylist(nav.id);
     else goTab('downloads');
-  }, [openAlbum, openArtist, openPlaylist, goTab]);
+  }, [openAlbum, openArtist, openPlaylist, openAudio, goTab]);
 
   return useMemo(
-    () => ({ goTab, openAlbum, openArtist, openPlaylist, openSource, back: () => router.back() }),
-    [goTab, openAlbum, openArtist, openPlaylist, openSource, router],
+    () => ({ goTab, openAlbum, openArtist, openPlaylist, openAudio, openSource, back: () => router.back() }),
+    [goTab, openAlbum, openArtist, openPlaylist, openAudio, openSource, router],
   );
 };

@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import { useMusic } from '../store/music';
+import { useSpoken } from '../store/spoken';
 
 export const PageShell = ({
   children,
@@ -10,7 +11,9 @@ export const PageShell = ({
   className?: string;
   flush?: boolean;
 }) => {
-  const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
+  const musicBarOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
+  const spokenBarOn = useSpoken((s) => Boolean(s.collection));
+  const barOn = musicBarOn || spokenBarOn;
   return (
     <main className={`px-10 ${flush ? 'pt-0' : 'pt-10'} ${barOn ? 'pb-36' : 'pb-10'} ${className}`}>{children}</main>
   );

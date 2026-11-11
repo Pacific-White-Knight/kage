@@ -46,7 +46,7 @@ import java.util.concurrent.Executors
 
 /**
  * The one long-lived player + media session (see "Background playback and lock-screen
- * continuity" in mobile/PLAN.md):
+ * continuity" in kageamp/PLAN.md):
  *
  * - The whole queue is ExoPlayer's playlist, so track changes happen here, already buffered and
  *   gapless. JS is never asked to load the next track.
@@ -61,6 +61,7 @@ class PlaybackService : MediaLibraryService() {
   private lateinit var player: ExoPlayer
   private lateinit var store: QueueStore
   private lateinit var reporter: PlayReporter
+  private lateinit var audioReporter: AudioProgressReporter
   private lateinit var auto: AutoLibrary
   private val io: ListeningExecutorService = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(3))
   private val handler = Handler(Looper.getMainLooper())
@@ -86,6 +87,22 @@ class PlaybackService : MediaLibraryService() {
   /** First track similar music added; reaching it tells the UI ("Playing similar music"). */
   private var autoStartId: String? = null
 
+  /** Sleep timer: when to pause (epoch ms), or 0. */
+  @Volatile
+  var sleepAt = 0L
+    private set
+
+  /** Sleep timer set to "end of this part": the player pauses when the current item ends. */
+  @Volatile
+  var sleepEndOfItem = false
+    private set
+
+  private val sleepRunnable = Runnable {
+    sleepAt = 0L
+    player.pause()
+    sleepListener?.invoke()
+  }
+
   private val saveRunnable = Runnable { persist() }
   private val periodicSave = object : Runnable {
     override fun run() {
@@ -98,6 +115,7 @@ class PlaybackService : MediaLibraryService() {
     super.onCreate()
     store = QueueStore(this)
     reporter = PlayReporter(this)
+    audioReporter = AudioProgressReporter(this)
     auto = AutoLibrary(this, store)
     val dataSourceFactory = dataSourceFactory()
     val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -121,8 +139,12 @@ class PlaybackService : MediaLibraryService() {
       )
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_NETWORK)
+      // Audiobooks / radio: the notification's and headphones' skip buttons go back 15 s, ahead 30 s.
+      .setSeekBackIncrementMs(SEEK_BACK_MS)
+      .setSeekForwardIncrementMs(SEEK_FORWARD_MS)
       .build()
     player.addListener(reporter)
+    player.addListener(audioReporter)
     player.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) {
         skipAfterError()
@@ -130,6 +152,7 @@ class PlaybackService : MediaLibraryService() {
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         applyLeveling()
+        applySpeed()
         val id = mediaItem?.mediaId
         if (id != null && id == autoStartId) {
           autoStartId = null
@@ -160,6 +183,15 @@ class PlaybackService : MediaLibraryService() {
         }
       }
 
+      // Sleep timer "end of this part" did its job: back to normal.
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleepEndOfItem) {
+          sleepEndOfItem = false
+          player.pauseAtEndOfMediaItems = false
+          sleepListener?.invoke()
+        }
+      }
+
       // A shuffle button from Android Auto or Bluetooth: apply our own shuffle instead.
       override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         if (!shuffleModeEnabled) return
@@ -169,7 +201,9 @@ class PlaybackService : MediaLibraryService() {
     })
     restore()
     applyLeveling()
+    applySpeed()
     reporter.start(player)
+    audioReporter.start(player)
     // Keep the phone's library copy fresh for Android Auto (the app syncs it too).
     io.execute { LibrarySync.syncIfStale(this, LIBRARY_MAX_AGE_MS) }
 
@@ -209,6 +243,7 @@ class PlaybackService : MediaLibraryService() {
     current = null
     persist()
     reporter.close()
+    audioReporter.close()
     handler.removeCallbacksAndMessages(null)
     session?.run {
       player.release()
@@ -279,6 +314,8 @@ class PlaybackService : MediaLibraryService() {
     if (player.repeatMode != Player.REPEAT_MODE_OFF || player.mediaItemCount == 0) return
     if (player.currentMediaItemIndex < player.mediaItemCount - 1) return
     val seed = currentTrack() ?: return
+    // An audiobook / radio episode ending isn't a cue for similar music.
+    if (seed.isAudio) return
     if (seed.id == extendedFrom) return
     extendedFrom = seed.id
     val have = queue().map { it.id }.toSet()
@@ -398,7 +435,8 @@ class PlaybackService : MediaLibraryService() {
   internal fun applyLeveling() {
     if (!::player.isInitialized) return
     val track = currentTrack()
-    if (!EnginePrefs.leveling(this) || track == null) {
+    // Spoken audio has no loudness measurement: played as it is.
+    if (!EnginePrefs.leveling(this) || track == null || track.isAudio) {
       player.volume = 1f
       return
     }
@@ -408,6 +446,33 @@ class PlaybackService : MediaLibraryService() {
     track.peak?.let { peak -> if (peak + gainDb > -1.0) gainDb = -1.0 - peak }
     gainDb = gainDb.coerceIn(-20.0, 0.0)
     player.volume = Math.pow(10.0, gainDb / 20).toFloat()
+  }
+
+  // ---------- audiobooks: speed + sleep timer ----------
+
+  /** Audio library parts play at the chosen audiobook speed; music always at 1×. */
+  internal fun applySpeed() {
+    if (!::player.isInitialized) return
+    val speed = if (currentTrack()?.isAudio == true) EnginePrefs.audioSpeed(this) else 1f
+    if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+  }
+
+  /** minutes > 0: pause after that long; -1: at the end of this part / track; 0: off. */
+  internal fun setSleep(minutes: Int) {
+    handler.removeCallbacks(sleepRunnable)
+    sleepAt = 0L
+    sleepEndOfItem = false
+    player.pauseAtEndOfMediaItems = false
+    when {
+      minutes > 0 -> {
+        sleepAt = System.currentTimeMillis() + minutes * 60_000L
+        handler.postDelayed(sleepRunnable, minutes * 60_000L)
+      }
+      minutes == -1 -> {
+        sleepEndOfItem = true
+        player.pauseAtEndOfMediaItems = true
+      }
+    }
   }
 
   // ---------- likes + car / notification buttons ----------
@@ -463,8 +528,24 @@ class PlaybackService : MediaLibraryService() {
     )
   }
 
-  /** Like, shuffle and repeat, shown by Android Auto and the media notification. */
+  /**
+   * Like, shuffle and repeat, shown by Android Auto and the media notification. For an Audio
+   * library part: back 15 s and ahead 30 s instead.
+   */
   private fun buttons(): List<CommandButton> {
+    if (::player.isInitialized && currentTrack()?.isAudio == true) {
+      val back = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
+        .setDisplayName("Back 15 seconds")
+        .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+        .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+        .build()
+      val forward = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
+        .setDisplayName("Ahead 30 seconds")
+        .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+        .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+        .build()
+      return listOf(back, forward)
+    }
     val isLiked = currentTrack()?.id?.let { liked.contains(it) } ?: false
     val like = CommandButton.Builder(if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
       .setDisplayName(if (isLiked) "Remove from Liked" else "Like")
@@ -551,7 +632,18 @@ class PlaybackService : MediaLibraryService() {
     return ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
       val server = EnginePrefs.serverUrl(this)
       val token = EnginePrefs.token(this)
-      val resolved = if (spec.uri.scheme == EngineTrack.SCHEME && spec.uri.host == "track") {
+      val resolved = if (spec.uri.scheme == EngineTrack.SCHEME && spec.uri.host == EngineTrack.KIND_AUDIO) {
+        // A part of an Audio library collection: its download, else the server's stream (the
+        // server sends the original file, so there's no quality setting here).
+        val id = spec.uri.lastPathSegment ?: ""
+        val file = downloads.fileFor(id)
+        when {
+          file != null -> spec.withUri(Uri.fromFile(file))
+          EnginePrefs.offlineMode(this) -> throw java.io.IOException("Not downloaded (offline mode)")
+          server == null -> throw java.io.IOException("Not signed in")
+          else -> spec.withUri(Uri.parse("$server/api/audio-library/parts/${Uri.encode(id)}/stream"))
+        }
+      } else if (spec.uri.scheme == EngineTrack.SCHEME && spec.uri.host == "track") {
         val id = spec.uri.lastPathSegment ?: ""
         val file = downloads.fileFor(id)
         when {
@@ -749,6 +841,8 @@ class PlaybackService : MediaLibraryService() {
     private const val LEVEL_TARGET_LUFS = -16.0
     private const val ASSUMED_LUFS = -12.0
     private const val USER_AGENT = "KageAmp-Android"
+    private const val SEEK_BACK_MS = 15_000L
+    private const val SEEK_FORWARD_MS = 30_000L
     private val COMMAND_LIKE = SessionCommand("kageamp.LIKE", Bundle.EMPTY)
     private val COMMAND_SHUFFLE = SessionCommand("kageamp.SHUFFLE", Bundle.EMPTY)
     private val COMMAND_REPEAT = SessionCommand("kageamp.REPEAT", Bundle.EMPTY)
@@ -760,6 +854,10 @@ class PlaybackService : MediaLibraryService() {
     /** Set by the React module: a like changed from the car or notification. Main thread. */
     @Volatile
     internal var likeListener: ((String, Boolean) -> Unit)? = null
+
+    /** Set by the React module: the sleep timer paused playback or was used up. Main thread. */
+    @Volatile
+    internal var sleepListener: (() -> Unit)? = null
 
     /** Set by the React module: playback moved on into similar music. Main thread. */
     @Volatile

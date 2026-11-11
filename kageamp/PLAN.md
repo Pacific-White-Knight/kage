@@ -1,4 +1,4 @@
-# mobile — Android music app, Plexamp style (plan)
+# kageamp — Android music app, Plexamp style (plan)
 
 A music-only Android app in the monorepo, talking to the same Media Ninja server.
 No video. The target feel is Plexamp: fast library browsing, a beautiful now-playing
@@ -17,7 +17,7 @@ downloads, and it works well in the background, on Bluetooth, on the lock screen
   authed streaming and artwork, retry-then-skip, and playback that keeps going when the app is swiped away.
 
 Decisions taken while building:
-- `mobile/` stays **out of the root workspaces** (option 2 below), with its own lockfile and
+- `kageamp/` stays **out of the root workspaces** (option 2 below), with its own lockfile and
   `file:../shared`. `web/` stays on React 18.
 - **Plain StyleSheet + `src/theme.ts`** instead of NativeWind for now. Expo documents Tailwind
   for web only; on native it is a third-party layer (NativeWind/Uniwind) that can be added
@@ -158,7 +158,7 @@ We do the same:
 ## Monorepo layout
 
 ```
-mobile/                       # Expo app (npm workspace)
+kageamp/                       # Expo app (npm workspace)
   app/                        # Expo Router screens
     (auth)/connect.tsx        # server URL(s) + login
     (tabs)/home.tsx           # recently played/added, mixes
@@ -182,7 +182,7 @@ shared/                       # new workspace: API types + typed client, used by
 **Monorepo risk:** `web/` is on React 18; current Expo uses React 19. With npm workspaces,
 two React versions get hoisted badly. Options, in order of preference:
 1. Upgrade `web/` to React 19 first (small app, mostly mechanical), then share one React.
-2. Keep `mobile/` out of the root workspaces (own `package-lock.json`) and consume
+2. Keep `kageamp/` out of the root workspaces (own `package-lock.json`) and consume
    `shared/` as a `file:` dependency.
 
 ## Server work

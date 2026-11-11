@@ -1,7 +1,7 @@
-/** API types shared by web/ and mobile/. Keep this file free of DOM and React Native specifics. */
+/** API types shared by web/, kageamp/ and kage-mobile/. Keep this file free of DOM and React Native specifics. */
 export type UserRole = 'admin' | 'member';
-export type ItemKind = 'movie' | 'episode' | 'track';
-export type LibraryKind = 'movie' | 'tv' | 'music' | 'mixed';
+export type ItemKind = 'movie' | 'episode' | 'track' | 'audio';
+export type LibraryKind = 'movie' | 'tv' | 'music' | 'mixed' | 'audio';
 
 export interface IUser {
   id: string;
@@ -457,6 +457,8 @@ export interface ILibraryRoot {
   id: string;
   path: string;
   kind: LibraryKind;
+  /** Audio libraries: look up book covers on Open Library. */
+  lookupCovers?: boolean;
   itemCount?: number;
   fileCount?: number;
   unmatchedCount?: number;
@@ -702,4 +704,87 @@ export interface IDownloadSnapshot {
   packages: IDownloadPackage[];
   progress: IDownloadProgress;
   intake: IDownloadIntake[];
+}
+
+/** Audio libraries (audiobooks, old-time radio, comedy): one profile's progress in a collection. */
+export interface IAudioProgress {
+  playedCount: number;
+  /** Seconds left in unplayed parts. */
+  remaining: number;
+  lastPlayedAt: string | null;
+  /** Where Continue picks up; null when every part is played. */
+  resume: { partId: string; position: number } | null;
+  started: boolean;
+  finished: boolean;
+}
+
+/** A folder of spoken audio: a book, a radio show or serial, a comedy album. */
+export interface IAudioCollection {
+  id: string;
+  libraryRootId: string;
+  title: string;
+  author: string | null;
+  year: number | null;
+  /** Folders between the library and this one ("George Carlin - Discography"). */
+  groupTitle: string | null;
+  coverUrl: string | null;
+  coverColor: string | null;
+  partCount: number;
+  /** Seconds. */
+  duration: number;
+  createdAt: string;
+  progress: IAudioProgress;
+}
+
+export interface IAudioPart {
+  id: string;
+  title: string;
+  index: number;
+  /** YYYY-MM-DD broadcast date (radio). */
+  airDate: string | null;
+  episodeNumber: number | null;
+  duration: number | null;
+  /** File size in bytes (download progress). */
+  size?: number | null;
+  playback: { positionSeconds: number; watched: boolean; updatedAt: string } | null;
+}
+
+export interface IAudioCollectionDetail extends IAudioCollection {
+  /** folder | embedded | openlibrary | upload */
+  coverSource: string | null;
+  lookupCovers: boolean;
+  folder: string;
+  parts: IAudioPart[];
+}
+
+export interface IAudioLibrary {
+  collections: IAudioCollection[];
+  /** Started, unfinished collections, last played first. */
+  continueIds: string[];
+}
+
+// ---- Video (movies, shows): kage-mobile ----
+
+/** GET /api/home: Continue watching and recently added (the web and phone home pages). */
+export interface IVideoHome {
+  continueWatching: IHistoryItem[];
+  recentlyAdded: { movies: IMovieCard[]; series: ISeriesCard[]; albums: IAlbumCard[] };
+}
+
+/** GET /api/playback/:fileId?profile=native: always the original file (`mode: 'direct'`). */
+export interface IVideoPlayback {
+  mode: 'direct' | 'hls';
+  /** Server-relative: /api/stream/<fileId> (HTTP range requests). */
+  url: string;
+  duration: number | null;
+  startSeconds: number;
+  file: IMediaFile;
+  title: string | null;
+  subtitle: string | null;
+  seriesId: string | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  nextFileId: string | null;
+  nextTitle: string | null;
+  audioTracks: IAudioTrack[];
 }

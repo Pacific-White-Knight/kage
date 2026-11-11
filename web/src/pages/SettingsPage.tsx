@@ -30,8 +30,8 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'accounts', label: 'Accounts' },
 ];
 
-/** Library folders by type (Movies, TV, Music, then mixed), then by path, whenever they were added. */
-const KIND_ORDER: LibraryKind[] = ['movie', 'tv', 'music', 'mixed'];
+/** Library folders by type (Movies, TV, Music, Audio, then mixed), then by path, whenever they were added. */
+const KIND_ORDER: LibraryKind[] = ['movie', 'tv', 'music', 'audio', 'mixed'];
 const rootsSorted = (rows: ILibraryRoot[]) => rows.slice().sort((a, b) => (
   (KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind))
   || a.path.localeCompare(b.path, undefined, { sensitivity: 'base', numeric: true })
@@ -42,6 +42,7 @@ const KIND_META: Record<LibraryKind, { label: string; short: string; tint: strin
   tv: { label: 'TV', short: 'TV', tint: '#6E9BD626', ink: '#8FB3E3', unit: 'shows', ph: 'Z:\\series' },
   music: { label: 'Music', short: 'MUS', tint: '#3DD68C22', ink: '#3DD68C', unit: 'albums', ph: 'Z:\\music' },
   mixed: { label: 'Mixed', short: 'MIX', tint: '#A8A6A026', ink: '#A8A6A0', unit: 'files', ph: 'Z:\\media' },
+  audio: { label: 'Audio', short: 'AUD', tint: '#C08CF026', ink: '#C9A2F2', unit: 'collections', ph: 'Z:\\audio books' },
 };
 
 const TASKS = [
@@ -185,6 +186,11 @@ export const SettingsPage = () => {
   const [users, setUsers] = useState<IUser[]>([]);
   const [path, setPath] = useState('');
   const [kind, setKind] = useState<LibraryKind>('movie');
+  const [lookupCovers, setLookupCovers] = useState(false);
+  // Audio: a books folder ("Z:\audio\audio books") starts with Open Library covers on, others off.
+  useEffect(() => {
+    if (kind === 'audio') setLookupCovers(/book/i.test(path));
+  }, [kind, path]);
   const [tmdb, setTmdb] = useState('');
   const [omdb, setOmdb] = useState('');
   const [progress, setProgress] = useState<IScanProgress | null>(null);
@@ -305,7 +311,7 @@ export const SettingsPage = () => {
     if (!folder || picking) return;
     setFolderMessage('');
     try {
-      const created = await postJson<{ id: string }>('/api/library/roots', { path: folder, kind });
+      const created = await postJson<{ id: string }>('/api/library/roots', { path: folder, kind, lookupCovers: kind === 'audio' && lookupCovers });
       setPath('');
       load();
       await startJob('/api/library/scan', { rootId: created.id });
@@ -488,7 +494,7 @@ export const SettingsPage = () => {
               <div className="mb-5 flex flex-wrap items-end gap-4">
                 <div className="mr-auto">
                   <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Libraries</h2>
-                  <p className="text-[14px] text-text-2">Folders MediaNinja watches for movies, shows and music.</p>
+                  <p className="text-[14px] text-text-2">Folders MediaNinja watches for movies, shows, music and audio.</p>
                 </div>
                 <button
                   type="button"
@@ -623,12 +629,33 @@ export const SettingsPage = () => {
                           </button>
                           {menuId === root.id ? (
                             <div className="absolute right-0 top-11 z-[9] w-60 rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/match', { rootId: root.id }); }}>
-                                Match unmatched files
-                              </button>
-                              <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}>
-                                Refresh all metadata
-                              </button>
+                              {root.kind === 'audio' ? (
+                                <button
+                                  type="button"
+                                  className="flex min-h-[38px] w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm hover:bg-surface-3"
+                                  onClick={() => {
+                                    setMenuId(null);
+                                    const on = !root.lookupCovers;
+                                    void putJson(`/api/library/roots/${root.id}`, { lookupCovers: on }).then(() => {
+                                      load();
+                                      // Turned on: look up covers now (a scan of this folder fetches the missing ones).
+                                      if (on && !running) void startJob('/api/library/scan', { rootId: root.id });
+                                    });
+                                  }}
+                                >
+                                  <span className="min-w-0 flex-1">Open Library covers</span>
+                                  <span className="font-mono text-[11px]" style={{ color: root.lookupCovers ? '#3DD68C' : '#85837D' }}>{root.lookupCovers ? 'ON' : 'OFF'}</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/match', { rootId: root.id }); }}>
+                                    Match unmatched files
+                                  </button>
+                                  <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { void startJob('/api/library/scan', { rootId: root.id }); }}>
+                                    Refresh all metadata
+                                  </button>
+                                </>
+                              )}
                               <div className="mx-1 my-1.5 h-px bg-line" />
                               <button
                                 type="button"
@@ -649,7 +676,7 @@ export const SettingsPage = () => {
                   <div className="text-[14px] font-semibold">Add a folder</div>
                   <div className="flex flex-wrap gap-2.5">
                     <div className="flex gap-0.5 rounded-lg border border-line bg-bg p-[3px]">
-                      {(['movie', 'tv', 'music'] as LibraryKind[]).map((value) => (
+                      {(['movie', 'tv', 'music', 'audio'] as LibraryKind[]).map((value) => (
                         <button
                           key={value}
                           type="button"
@@ -681,7 +708,22 @@ export const SettingsPage = () => {
                       Add & scan
                     </button>
                   </div>
-                  <div className="text-[12px] text-text-3">Browse opens a folder picker on the server. New folders are scanned right away.</div>
+                  {kind === 'audio' ? (
+                    <div className="flex items-center gap-4 rounded-lg border border-line bg-bg px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14px] font-medium leading-[normal]">Look up book covers on Open Library</div>
+                        <div className="mt-[3px] text-[12px] leading-[normal] text-text-3">
+                          For audiobooks. Folders without a picture get the book&apos;s cover from openlibrary.org (sends the folder&apos;s title). Leave off for radio.
+                        </div>
+                      </div>
+                      <Toggle on={lookupCovers} onToggle={() => setLookupCovers((value) => !value)} />
+                    </div>
+                  ) : null}
+                  <div className="text-[12px] text-text-3">
+                    {kind === 'audio'
+                      ? 'Audio is for audiobooks, radio shows and comedy: each folder of audio files becomes one collection, its files the parts in order. Browse opens a folder picker on the server.'
+                      : 'Browse opens a folder picker on the server. New folders are scanned right away.'}
+                  </div>
                   {folderMessage ? <p className="text-sm text-danger">{folderMessage}</p> : null}
                 </form>
               </div>

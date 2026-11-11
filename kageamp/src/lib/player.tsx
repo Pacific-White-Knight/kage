@@ -14,7 +14,7 @@ import {
  * the background, between tracks or from Android Auto.
  */
 
-export type SourceNav = { type: 'album' | 'artist' | 'playlist'; id: string } | { type: 'downloads' };
+export type SourceNav = { type: 'album' | 'artist' | 'playlist' | 'audio'; id: string } | { type: 'downloads' };
 
 /** "Playing from …" (stored with the queue in the engine, so it survives restarts). */
 export interface IPlaySource {
@@ -37,12 +37,20 @@ interface IPlayerState {
   error: string | null;
   /** The mini player was swiped away (playback stopped, Undo pending). */
   dismissed: boolean;
+  /** Sleep timer: when it pauses (epoch ms), or null. */
+  sleepAt: number | null;
+  /** Sleep timer set to the end of the current part. */
+  sleepEndOfPart: boolean;
+  /** Playback speed now (the audiobook speed while an Audio library part plays). */
+  speed: number;
 }
 
 interface IPlayOptions {
   shuffle?: boolean;
   /** Start paused (e.g. switching to downloads when the server goes away). */
   paused?: boolean;
+  /** Where to start in the first item (resuming an audiobook part). */
+  positionMs?: number;
 }
 
 interface IPlayerActions {
@@ -63,6 +71,10 @@ interface IPlayerActions {
   setShuffle: (on: boolean) => void;
   cycleRepeat: () => void;
   setDismissed: (on: boolean) => void;
+  /** minutes > 0: pause after that long; -1: at the end of this part; 0: off. */
+  setSleep: (minutes: number) => void;
+  /** Audiobook / radio speed (music always plays at 1×). */
+  setAudioSpeed: (speed: number) => void;
 }
 
 const EMPTY: IPlayerState = {
@@ -77,6 +89,9 @@ const EMPTY: IPlayerState = {
   source: null,
   error: null,
   dismissed: false,
+  sleepAt: null,
+  sleepEndOfPart: false,
+  speed: 1,
 };
 
 const PlayerStateContext = createContext<(IPlayerState & IPlayerActions) | null>(null);
@@ -105,6 +120,9 @@ const fromEngine = (state: IEngineState, error: string | null, dismissed: boolea
   error,
   // Playing again (from anywhere) or an empty queue ends a dismissal.
   dismissed: dismissed && !state.isPlaying && !!state.track,
+  sleepAt: state.sleepAt ?? null,
+  sleepEndOfPart: !!state.sleepEndOfPart,
+  speed: state.speed ?? 1,
 });
 
 const quiet = (promise: Promise<unknown>) => { void promise.catch(() => {}); };
@@ -145,7 +163,9 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
     }
     if (!queue.length) return false;
     setState((prev) => ({ ...prev, error: null, source, dismissed: false }));
-    await AudioEngine.setQueue(queue, start, 0, !options?.paused, options?.shuffle ?? false, source ? JSON.stringify(source) : null);
+    // The resume position belongs to the item asked for (offline filtering can move its index).
+    const position = start >= 0 && queue[start] === items[startIndex] ? Math.max(0, options?.positionMs ?? 0) : 0;
+    await AudioEngine.setQueue(queue, start, position, !options?.paused, options?.shuffle ?? false, source ? JSON.stringify(source) : null);
     return true;
   }, [offline]);
 
@@ -177,12 +197,20 @@ export const PlayerProvider = ({ children }: { children: ReactNode }) => {
   }, [state.repeat]);
 
   const setDismissed = useCallback((on: boolean) => setState((prev) => ({ ...prev, dismissed: on })), []);
+  const setSleep = useCallback((minutes: number) => {
+    setState((prev) => ({ ...prev, sleepAt: minutes > 0 ? Date.now() + minutes * 60_000 : null, sleepEndOfPart: minutes === -1 }));
+    quiet(AudioEngine.setSleepTimer(minutes));
+  }, []);
+  const setAudioSpeed = useCallback((speed: number) => {
+    setState((prev) => (prev.track?.kind === 'audio' ? { ...prev, speed } : prev));
+    quiet(AudioEngine.setAudioSpeed(speed));
+  }, []);
 
   const value = useMemo(
     () => ({
-      ...state, setDismissed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat,
+      ...state, setDismissed, setSleep, setAudioSpeed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat,
     }),
-    [state, setDismissed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat],
+    [state, setDismissed, setSleep, setAudioSpeed, playTracks, insertNext, addToQueue, toggle, next, previous, seekTo, skipToIndex, removeAt, clearUpcoming, setShuffle, cycleRepeat],
   );
 
   return (

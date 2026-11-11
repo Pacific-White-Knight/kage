@@ -40,6 +40,17 @@ internal class LibraryDb private constructor(context: Context) :
     db.execSQL("CREATE TABLE download_items (downloadKey TEXT, trackId TEXT, pos INTEGER)")
     db.execSQL("CREATE INDEX download_items_key ON download_items(downloadKey)")
     db.execSQL("CREATE TABLE download_files (trackId TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER, doneAt INTEGER)")
+    audioTablesCreate(db)
+  }
+
+  /**
+   * Downloaded Audio library collections (audiobooks, radio): the collection as the server sent
+   * it (for browsing offline) and each part's file size (download progress). Their files are in
+   * download_files like tracks, keyed by part id.
+   */
+  private fun audioTablesCreate(db: SQLiteDatabase) {
+    db.execSQL("CREATE TABLE IF NOT EXISTS audio_collections (id TEXT PRIMARY KEY, json TEXT NOT NULL, savedAt INTEGER)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS audio_part_sizes (partId TEXT PRIMARY KEY, size INTEGER)")
   }
 
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -49,6 +60,7 @@ internal class LibraryDb private constructor(context: Context) :
       db.execSQL("ALTER TABLE tracks ADD COLUMN peak REAL")
     }
     if (oldVersion < 3) db.execSQL("ALTER TABLE artists ADD COLUMN imageUrl TEXT")
+    if (oldVersion < 4) audioTablesCreate(db)
     db.execSQL("DELETE FROM meta")
   }
 
@@ -347,6 +359,38 @@ internal class LibraryDb private constructor(context: Context) :
     emptyList(),
   ) { c -> mapOf("name" to c.str("genre"), "trackCount" to c.int("n")) }
 
+  // ---------- downloaded Audio library collections ----------
+
+  /** Keeps a collection's details and part sizes, for browsing it offline and download progress. */
+  fun audioCollectionPut(id: String, json: String, sizes: Map<String, Long>) {
+    val w = writableDatabase
+    w.beginTransaction()
+    try {
+      w.insertWithOnConflict("audio_collections", null, ContentValues().apply {
+        put("id", id); put("json", json); put("savedAt", System.currentTimeMillis())
+      }, SQLiteDatabase.CONFLICT_REPLACE)
+      for ((partId, size) in sizes) {
+        w.insertWithOnConflict("audio_part_sizes", null, ContentValues().apply { put("partId", partId); put("size", size) }, SQLiteDatabase.CONFLICT_REPLACE)
+      }
+      w.setTransactionSuccessful()
+    } finally {
+      w.endTransaction()
+    }
+  }
+
+  fun audioCollection(id: String): String? =
+    readableDatabase.rawQuery("SELECT json FROM audio_collections WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null }
+
+  /** Every saved collection (downloaded ones), as the server's JSON. */
+  fun audioCollections(): List<String> =
+    readableDatabase.rawQuery("SELECT json FROM audio_collections ORDER BY savedAt DESC", null).use { c ->
+      generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList()
+    }
+
+  fun audioCollectionDelete(id: String) {
+    writableDatabase.delete("audio_collections", "id = ?", arrayOf(id))
+  }
+
   /** Tracks for a download (album / playlist / liked), in order. */
   fun trackIdsFor(kind: String, refId: String): List<String> {
     val sql = when (kind) {
@@ -395,7 +439,7 @@ internal class LibraryDb private constructor(context: Context) :
   private fun like(q: String) = "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
   companion object {
-    private const val VERSION = 3
+    private const val VERSION = 4
 
     @Volatile private var instance: LibraryDb? = null
 

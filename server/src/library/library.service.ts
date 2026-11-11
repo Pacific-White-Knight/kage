@@ -19,6 +19,7 @@ import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cac
 import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../metadata/filename-parser';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
+import { AudioIndexService } from '../audio/audio-index.service';
 import { autostartStatus, productionMode } from './autostart-status';
 import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
@@ -84,6 +85,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     private readonly ffmpeg: FfmpegService,
     private readonly music: MusicService,
     private readonly sweep: TitleSweepService,
+    private readonly audioIndex: AudioIndexService,
   ) {}
 
   async serverInfo() {
@@ -150,13 +152,17 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     await this.emptyTitlesSweep();
     const rows = await this.roots.find({ order: { createdAt: 'ASC' } });
     const files = await this.files.find({
-      select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'damageError', 'updatedAt'],
+      select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'audioPartId', 'damageError', 'updatedAt'],
     });
+    const audioCollections: Array<{ libraryRootId: string; n: number }> = await this.files.query(
+      'SELECT libraryRootId, COUNT(*) AS n FROM audio_collections GROUP BY libraryRootId',
+    );
+    const collectionCounts = new Map(audioCollections.map((row) => [row.libraryRootId, Number(row.n)]));
     return rows.map((root) => {
       const mine = files.filter((file) => file.libraryRootId === root.id);
-      const unmatchedCount = mine.filter((file) => !file.movieId && !file.episodeId && !file.trackId && !file.damageError).length;
+      const unmatchedCount = mine.filter((file) => !file.movieId && !file.episodeId && !file.trackId && !file.audioPartId && !file.damageError).length;
       const damagedCount = mine.filter((file) => file.damageError).length;
-      const matched = new Set(mine.map((file) => file.movieId || file.episodeId || file.trackId).filter(Boolean));
+      const matched = new Set(mine.map((file) => file.movieId || file.episodeId || file.trackId || file.audioPartId).filter(Boolean));
       const last = mine.reduce((acc, file) => {
         const stamp = new Date(file.updatedAt).getTime();
         return Number.isFinite(stamp) ? Math.max(acc, stamp) : acc;
@@ -165,7 +171,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         id: root.id,
         path: root.path,
         kind: root.kind,
-        itemCount: matched.size || mine.length,
+        lookupCovers: Boolean(root.lookupCovers),
+        // Audio: collections (books / shows), not parts.
+        itemCount: root.kind === LibraryKind.AUDIO ? collectionCounts.get(root.id) || 0 : matched.size || mine.length,
         fileCount: mine.length,
         unmatchedCount,
         damagedCount,
@@ -189,13 +197,22 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async rootAdd(folderPath: string, kind: LibraryKind) {
+  async rootAdd(folderPath: string, kind: LibraryKind, lookupCovers = false) {
     if (!folderPath) throw new BadRequestException('Path is required');
     if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
       throw new BadRequestException('That folder does not exist on the server');
     }
-    const root = this.roots.create({ path: folderPath, kind });
+    const root = this.roots.create({ path: folderPath, kind, lookupCovers: kind === LibraryKind.AUDIO && lookupCovers });
     return this.roots.save(root);
+  }
+
+  /** Audio libraries: switch Open Library cover lookups on or off (applies on the next scan). */
+  async rootUpdate(id: string, body: { lookupCovers?: boolean }) {
+    const root = await this.roots.findOne({ where: { id } });
+    if (!root) throw new NotFoundException('Library folder not found');
+    if (typeof body.lookupCovers === 'boolean') root.lookupCovers = root.kind === LibraryKind.AUDIO && body.lookupCovers;
+    await this.roots.save(root);
+    return { ok: true };
   }
 
   async rootRemove(id: string) {
@@ -204,6 +221,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     await this.files.delete({ libraryRootId: id });
     await this.roots.delete({ id });
     await this.emptyTitlesSweep();
+    await this.audioIndex.orphansRemove();
     return { ok: true };
   }
 
@@ -770,10 +788,15 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     let row = await this.states.findOne({ where: { userId, itemKind: body.itemKind, itemId: body.itemId } });
     const duration = body.durationSeconds || 0;
     const position = body.positionSeconds || 0;
-    const watched = body.watched ?? (duration > 0 && (position / duration >= 0.9 || duration - position < 12));
+    const audio = body.itemKind === ItemKind.AUDIO;
+    // Spoken audio: played at 95% or the last 30 s (radio shows end with a sign-off and silence).
+    const watched = body.watched ?? (duration > 0 && (audio
+      ? position / duration >= 0.95 || duration - position < 30
+      : position / duration >= 0.9 || duration - position < 12));
     // A peek at something new (under MIN_PROGRESS_SECONDS, not finished) isn't kept: it would land
-    // in Continue watching. Progress that already exists keeps updating.
-    if (!row && !watched && body.itemKind !== ItemKind.TRACK && position < MIN_PROGRESS_SECONDS) return null;
+    // in Continue watching. Progress that already exists keeps updating. Audio: where you stopped
+    // always counts (Continue listening is per collection).
+    if (!row && !watched && body.itemKind !== ItemKind.TRACK && !audio && position < MIN_PROGRESS_SECONDS) return null;
     if (!row) {
       row = this.states.create({
         userId,
@@ -805,11 +828,13 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   async unmatched(kind?: MatchKind) {
     const files = await this.files.find({
-      where: { movieId: IsNull(), episodeId: IsNull(), trackId: IsNull(), damageError: IsNull() },
+      where: { movieId: IsNull(), episodeId: IsNull(), trackId: IsNull(), audioPartId: IsNull(), damageError: IsNull() },
       relations: ['libraryRoot'],
       order: { path: 'ASC' },
     });
     return files
+      // Audio library files are indexed from their folders, not matched.
+      .filter((file) => file.libraryRoot?.kind !== LibraryKind.AUDIO)
       .filter((file) => !kind || this.fileMatchKind(file) === kind)
       .map((file) => ({
         ...this.filePublic(file, true),
@@ -1253,7 +1278,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   private async continueWatching(userId: string) {
     const rows = await this.states.find({
-      where: { userId, watched: false, itemKind: Not(ItemKind.TRACK) },
+      where: { userId, watched: false, itemKind: Not(In([ItemKind.TRACK, ItemKind.AUDIO])) },
       order: { updatedAt: 'DESC' },
       take: 24,
     });
@@ -1319,6 +1344,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         episodeTitle: episode.title,
       };
     }
+    if (row.itemKind !== ItemKind.TRACK) return null;
     const track = await this.tracks.findOne({ where: { id: row.itemId }, relations: ['album', 'artist', 'files'] });
     if (!track) return null;
     return {

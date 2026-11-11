@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
+  Album, Artist, AudioCollection, AudioPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
 } from '../entities';
+import { AudioIndexService } from '../audio/audio-index.service';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { MetadataModule } from '../metadata/metadata.module';
 import { LibraryJobService } from './library-job.service';
@@ -16,6 +17,7 @@ import { TitleSweepService } from './title-sweep.service';
   imports: [
     TypeOrmModule.forFeature([
       LibraryRoot, MediaFile, Movie, Series, Season, Episode, Artist, Album, Track, MediaSegment, SegmentAnalysis, PlaybackState,
+      AudioCollection, AudioPart,
     ]),
     MetadataModule,
   ],
@@ -27,7 +29,8 @@ import { TitleSweepService } from './title-sweep.service';
     TvMatcher,
     FfmpegService,
     TitleSweepService,
+    AudioIndexService,
   ],
-  exports: [ScanService, MatchService, FfmpegService, LibraryJobService, MovieMatcher, TvMatcher, TitleSweepService],
+  exports: [ScanService, MatchService, FfmpegService, LibraryJobService, MovieMatcher, TvMatcher, TitleSweepService, AudioIndexService],
 })
 export class ScanModule {}

@@ -123,6 +123,48 @@ const Visualizer = ({ playing }: { playing: boolean }) => {
   );
 };
 
+// ---------- audiobooks: speed + sleep timer ----------
+
+const SPEEDS = [0.75, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const SLEEP_STEPS = [0, 15, 30, 60, -1];
+
+const speedText = (speed: number) => `${Math.round(speed * 100) / 100}×`;
+
+/** Moon button: taps step through off → 15 → 30 → 60 min → end of part; shows what's left. */
+const SleepButton = () => {
+  const player = usePlayer();
+  const { flash } = useUi();
+  // A clock for the countdown, ticking only while a timed sleep is set.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!player.sleepAt) return undefined;
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [player.sleepAt]);
+  const left = player.sleepAt ? Math.max(0, player.sleepAt - now) : 0;
+  const on = !!player.sleepAt || player.sleepEndOfPart;
+  const step = () => {
+    // The step we're on: end of part, the timed step that fits what's left, or off.
+    const minutesLeft = left / 60_000;
+    const current = player.sleepEndOfPart ? -1 : player.sleepAt ? SLEEP_STEPS.find((m) => m > 0 && m >= minutesLeft - 0.5) ?? 60 : 0;
+    const next = SLEEP_STEPS[(SLEEP_STEPS.indexOf(current) + 1) % SLEEP_STEPS.length];
+    player.setSleep(next);
+    flash(next === 0 ? 'Sleep timer off' : next === -1 ? 'Stopping at the end of this part' : `Stopping in ${next} min`);
+  };
+  return (
+    <Pressable onPress={step} style={[styles.modeBtn, styles.wideBtn, on && { backgroundColor: colors.accentTintSoft }]} accessibilityLabel="Sleep timer">
+      <Icon name="moon" size={20} color={on ? colors.accent : colors.text2} />
+      {player.sleepEndOfPart ? <Text style={styles.sleepText}>part</Text> : null}
+      {player.sleepAt ? <Text style={styles.sleepText}>{clockText(left)}</Text> : null}
+    </Pressable>
+  );
+};
+
 // ---------- seek bar ----------
 
 const SeekBar = ({ onQuality, qualityLabel }: { onQuality: () => void; qualityLabel: string }) => {
@@ -185,7 +227,9 @@ export const NowPlaying = () => {
   const { setNowPlaying, openSheet, mode, setMode, flash } = useUi();
   const [quality, setQuality] = useState<EngineQuality>('original');
   const track = player.track;
-  const albumId = track?.albumId ?? null;
+  // Audio library parts (audiobooks, radio): albumId is the collection, not a music album.
+  const isAudio = track?.kind === 'audio';
+  const albumId = isAudio ? null : track?.albumId ?? null;
 
   const album = useAlbumDetail(albumId);
 
@@ -198,6 +242,14 @@ export const NowPlaying = () => {
   const artStyle = useAnimatedStyle(() => ({ transform: [{ scale: artScale.value }] }));
 
   if (!track) return null;
+
+  // −15 / +30 s: read the position from the engine (this screen doesn't re-render every second).
+  const skipBy = (deltaMs: number) => {
+    void AudioEngine.getState().then((state) => {
+      const end = state.durationMs ? state.durationMs - 1000 : Number.MAX_SAFE_INTEGER;
+      player.seekTo(Math.max(0, Math.min(end, state.positionMs + deltaMs)));
+    }).catch(() => {});
+  };
 
   const albumTrack = album.data?.tracks.find((t) => t.id === track.id);
   // The song's own art tint when it has one, else the album's.
@@ -241,7 +293,7 @@ export const NowPlaying = () => {
           <Text style={styles.fromName} numberOfLines={1}>{source?.name || track.album || 'Your queue'}</Text>
         </Pressable>
         <Pressable
-          onPress={() => openSheet({ kind: 'actions', target: { kind: 'track', track: musicTrack, fromNowPlaying: true } })}
+          onPress={() => (isAudio ? openSheet({ kind: 'queue' }) : openSheet({ kind: 'actions', target: { kind: 'track', track: musicTrack, fromNowPlaying: true } }))}
           style={styles.roundBtn}
           accessibilityLabel="More"
           hitSlop={4}
@@ -255,7 +307,7 @@ export const NowPlaying = () => {
           <View style={{ width: '100%', aspectRatio: 1 }}>
             <ArtGlow color={tint} playing={player.isPlaying} />
             <Animated.View style={[{ width: '100%', height: '100%' }, artStyle]}>
-              <Art url={track.coverPath} title={track.album || track.title || ''} seed={track.albumId || undefined} radius={12} caption captionSize={28} />
+              <Art url={track.coverPath} title={track.album || track.title || ''} seed={track.albumId || undefined} radius={12} caption captionSize={28} fit={isAudio ? 'contain' : 'cover'} />
             </Animated.View>
           </View>
         ) : null}
@@ -266,17 +318,55 @@ export const NowPlaying = () => {
       <View style={styles.infoRow}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={styles.npTitle} numberOfLines={1}>{track.title}</Text>
-          <Pressable onPress={() => track.artistId && nav.openArtist(track.artistId)} hitSlop={4}>
-            <Text style={styles.npArtist} numberOfLines={1}>{track.artist}</Text>
+          <Pressable
+            onPress={() => (isAudio ? track.albumId && nav.openAudio(track.albumId) : track.artistId && nav.openArtist(track.artistId))}
+            hitSlop={4}
+          >
+            <Text style={styles.npArtist} numberOfLines={1}>{isAudio ? `${track.album} · ${player.index + 1} of ${player.queueLength}` : track.artist}</Text>
           </Pressable>
         </View>
-        <Pressable onPress={() => toggle(musicTrack)} style={styles.roundBtn} accessibilityLabel={isLiked ? 'Remove from Liked' : 'Like'}>
-          <Icon name="heart" size={24} color={isLiked ? colors.accent : colors.text1} filled={isLiked} />
-        </Pressable>
+        {isAudio ? null : (
+          <Pressable onPress={() => toggle(musicTrack)} style={styles.roundBtn} accessibilityLabel={isLiked ? 'Remove from Liked' : 'Like'}>
+            <Icon name="heart" size={24} color={isLiked ? colors.accent : colors.text1} filled={isLiked} />
+          </Pressable>
+        )}
       </View>
 
-      <SeekBar qualityLabel={qualityLabel} onQuality={() => openSheet({ kind: 'settings' })} />
+      {isAudio ? (
+        <SeekBar
+          qualityLabel={`SPEED ${speedText(player.speed)}`}
+          onQuality={() => {
+            const at = SPEEDS.findIndex((s) => Math.abs(s - player.speed) < 0.01);
+            const next = SPEEDS[(at + 1) % SPEEDS.length];
+            player.setAudioSpeed(next);
+            flash(next === 1 ? 'Normal speed' : `Speed ${speedText(next)}`);
+          }}
+        />
+      ) : (
+        <SeekBar qualityLabel={qualityLabel} onQuality={() => openSheet({ kind: 'settings' })} />
+      )}
 
+      {isAudio ? (
+        <View style={styles.controls}>
+          <Pressable onPress={player.previous} style={styles.sideBtn} accessibilityLabel="Previous part">
+            <Icon name="prev" size={22} color={colors.text2} />
+          </Pressable>
+          <Pressable onPress={() => skipBy(-15_000)} style={({ pressed }) => [styles.skipBtn, pressed && { backgroundColor: '#ffffff14' }]} accessibilityLabel="Back 15 seconds">
+            <Icon name="back15" size={32} />
+          </Pressable>
+          <Pressable onPress={player.toggle} style={({ pressed }) => [styles.playBtn, pressed && { transform: [{ scale: 0.96 }] }]} accessibilityLabel={player.playWhenReady ? 'Pause' : 'Play'}>
+            <View style={player.playWhenReady ? null : { marginLeft: 3 }}>
+              <Icon name={player.playWhenReady ? 'pause' : 'play'} size={32} color={colors.bg} />
+            </View>
+          </Pressable>
+          <Pressable onPress={() => skipBy(30_000)} style={({ pressed }) => [styles.skipBtn, pressed && { backgroundColor: '#ffffff14' }]} accessibilityLabel="Ahead 30 seconds">
+            <Icon name="fwd30" size={32} />
+          </Pressable>
+          <Pressable onPress={player.next} style={styles.sideBtn} accessibilityLabel="Next part">
+            <Icon name="next" size={22} color={colors.text2} />
+          </Pressable>
+        </View>
+      ) : (
       <View style={styles.controls}>
         <Pressable onPress={() => { player.setShuffle(!player.shuffle); flash(player.shuffle ? 'Shuffle off' : 'Shuffle on'); }} style={styles.sideBtn} accessibilityLabel="Shuffle">
           <Icon name="shuffle" size={22} color={player.shuffle ? colors.accent : colors.text2} />
@@ -297,7 +387,17 @@ export const NowPlaying = () => {
           {player.repeat === 'one' ? <Text style={styles.repeatOne}>1</Text> : null}
         </Pressable>
       </View>
+      )}
 
+      {isAudio ? (
+        <View style={styles.bottomRow}>
+          <SleepButton />
+          <Pressable onPress={() => openSheet({ kind: 'queue' })} style={[styles.modeBtn, styles.wideBtn]} accessibilityLabel="Parts">
+            <Icon name="queue" size={22} color={colors.text2} />
+            <Text style={styles.sleepText}>Parts</Text>
+          </Pressable>
+        </View>
+      ) : (
       <View style={styles.bottomRow}>
         <Pressable
           onPress={() => setMode(mode === 'lyrics' ? 'art' : 'lyrics')}
@@ -320,6 +420,7 @@ export const NowPlaying = () => {
           <Icon name="queue" size={22} color={colors.text2} />
         </Pressable>
       </View>
+      )}
     </Animated.View>
   );
 };
@@ -371,4 +472,6 @@ const styles = StyleSheet.create({
   },
   bottomRow: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 14, paddingHorizontal: 24 },
   modeBtn: { width: 48, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  wideBtn: { width: 'auto', minWidth: 48, paddingHorizontal: 12, flexDirection: 'row', gap: 6 },
+  sleepText: { fontFamily: fonts.mono, fontSize: 12, color: colors.text2 },
 });

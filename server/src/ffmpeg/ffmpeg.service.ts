@@ -158,13 +158,23 @@ export class FfmpegService {
   async probe(filePath: string): Promise<IProbeResult> {
     await this.resolve();
     const ffprobe = this.ffprobeGet();
-    const { stdout } = await execFileAsync(ffprobe, [
+    const run = (forced: string[]) => execFileAsync(ffprobe, [
       '-v', 'quiet',
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
+      ...forced,
       filePath,
     ], { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+    let stdout: string;
+    try {
+      ({ stdout } = await run([]));
+    } catch (err) {
+      // Old radio rips: an MP3 inside a WAV (RIFF) wrapper behind an ID3 tag. ffprobe takes it
+      // for a broken WAV; read as MP3 it's fine.
+      if (path.extname(filePath).toLowerCase() !== '.mp3') throw err;
+      ({ stdout } = await run(['-f', 'mp3']));
+    }
     const raw = JSON.parse(stdout) as {
       format?: { duration?: string };
       streams?: Array<{

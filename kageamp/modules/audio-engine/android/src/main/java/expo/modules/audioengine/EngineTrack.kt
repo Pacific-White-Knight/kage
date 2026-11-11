@@ -30,9 +30,18 @@ internal data class EngineTrack(
   /** Integrated loudness (LUFS) and true peak (dBTP), for loudness leveling. */
   val loudness: Double? = null,
   val peak: Double? = null,
+  /**
+   * [KIND_TRACK] (music) or [KIND_AUDIO]: a part of an Audio library collection (audiobook
+   * chapter, radio episode). Audio parts stream from their own URL, resume where you stopped,
+   * play at the audiobook speed and never count as music plays. For them albumId is the
+   * collection's id and album its title.
+   */
+  val kind: String = KIND_TRACK,
 ) {
+  val isAudio: Boolean get() = kind == KIND_AUDIO
+
   fun toMediaItem(context: Context): MediaItem {
-    val uri = streamUri(id)
+    val uri = streamUri(id, kind)
     val metadata = MediaMetadata.Builder()
       .setTitle(title)
       .setArtist(artist)
@@ -42,9 +51,10 @@ internal data class EngineTrack(
       .setDurationMs(durationMs)
       .setIsBrowsable(false)
       .setIsPlayable(true)
-      .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+      .setMediaType(if (isAudio) MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER else MediaMetadata.MEDIA_TYPE_MUSIC)
       .setExtras(Bundle().apply {
         putString(X_TRACK_ID, id)
+        putString(X_KIND, kind)
         putString(X_ALBUM_ID, albumId)
         putString(X_ARTIST_ID, artistId)
         putString(X_COVER_PATH, coverPath)
@@ -76,6 +86,7 @@ internal data class EngineTrack(
     .put("pos", pos)
     .put("loudness", loudness)
     .put("peak", peak)
+    .put("kind", kind)
 
   fun toMap(): Map<String, Any?> = mapOf(
     "id" to id,
@@ -86,6 +97,7 @@ internal data class EngineTrack(
     "artistId" to artistId,
     "coverPath" to coverPath,
     "durationMs" to durationMs?.toDouble(),
+    "kind" to kind,
   )
 
   companion object {
@@ -97,8 +109,13 @@ internal data class EngineTrack(
     private const val X_POS = "kgPos"
     private const val X_LOUDNESS = "kgLoudness"
     private const val X_PEAK = "kgPeak"
+    private const val X_KIND = "kgKind"
+    const val KIND_TRACK = "track"
+    const val KIND_AUDIO = "audio"
 
-    fun streamUri(trackId: String): Uri = Uri.Builder().scheme(SCHEME).authority("track").appendPath(trackId).build()
+    /** `kageamp://track/<id>` (music) or `kageamp://audio/<partId>` (Audio library part). */
+    fun streamUri(id: String, kind: String = KIND_TRACK): Uri =
+      Uri.Builder().scheme(SCHEME).authority(if (kind == KIND_AUDIO) KIND_AUDIO else KIND_TRACK).appendPath(id).build()
 
     fun fromMediaItem(item: MediaItem): EngineTrack {
       val meta = item.mediaMetadata
@@ -115,6 +132,7 @@ internal data class EngineTrack(
         pos = extras?.getDouble(X_POS, 0.0) ?: 0.0,
         loudness = extras?.takeIf { it.containsKey(X_LOUDNESS) }?.getDouble(X_LOUDNESS),
         peak = extras?.takeIf { it.containsKey(X_PEAK) }?.getDouble(X_PEAK),
+        kind = extras?.getString(X_KIND) ?: KIND_TRACK,
       )
     }
 
@@ -130,6 +148,7 @@ internal data class EngineTrack(
       pos = json.optDouble("pos", 0.0),
       loudness = json.optDoubleOrNull("loudness"),
       peak = json.optDoubleOrNull("peak"),
+      kind = json.optStringOrNull("kind") ?: KIND_TRACK,
     )
 
     /** A track row from the server's music API (IMusicTrack / album detail track). */

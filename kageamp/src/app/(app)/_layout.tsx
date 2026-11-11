@@ -7,6 +7,7 @@ import { MiniPlayer, TabBar, Toast } from '@/components/chrome';
 import { NowPlaying } from '@/components/NowPlaying';
 import { Sheets } from '@/components/sheets';
 import { downloadedTracks, useLibrary } from '@/lib/data';
+import { useAudioRefresh } from '@/lib/audio';
 import { useHomeRefresh, useLikeSync } from '@/lib/library';
 import { AudioEngine } from '@modules/audio-engine';
 import { useNav } from '@/lib/nav';
@@ -86,6 +87,24 @@ export default function AppLayout() {
     if (trackId) refreshHome();
   }, [trackId, refreshHome]);
 
+  // Audiobooks / radio: pages show progress, so refresh them when a part changes or pauses
+  // (after a moment, so the engine has saved it).
+  const refreshAudio = useAudioRefresh();
+  const audioNow = player.track?.kind === 'audio';
+  useEffect(() => {
+    if (!audioNow) return undefined;
+    const timer = setTimeout(refreshAudio, 1500);
+    return () => clearTimeout(timer);
+  }, [audioNow, trackId, player.playWhenReady, refreshAudio]);
+
+  // Back online: send progress saved while offline, then reload audio pages.
+  useEffect(() => {
+    if (offline) return undefined;
+    void AudioEngine.audioFlush().catch(() => {});
+    const timer = setTimeout(refreshAudio, 2500);
+    return () => clearTimeout(timer);
+  }, [offline, refreshAudio]);
+
   // Nothing to show once the queue is gone (e.g. after signing out).
   useEffect(() => {
     if (!player.track && nowPlaying) setNowPlaying(false);
@@ -103,6 +122,7 @@ export default function AppLayout() {
         <Stack.Screen name="album/[id]" />
         <Stack.Screen name="artist/[id]" />
         <Stack.Screen name="playlist/[id]" />
+        <Stack.Screen name="audio/[id]" />
       </Stack>
       <MiniPlayer bottom={tabBarTop + 8} />
       <TabBar />

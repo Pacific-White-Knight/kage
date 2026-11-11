@@ -73,6 +73,33 @@ internal class DownloadEngine private constructor(private val context: Context) 
     wake()
   }
 
+  /**
+   * Download an Audio library collection (audiobook, radio show): its parts in order. The
+   * collection's details are kept too, so it can be browsed and played offline.
+   */
+  fun enqueueAudio(collectionId: String, title: String, coverUrl: String?, partIds: List<String>, sizes: Map<String, Long>, json: String) {
+    val key = "$KIND_AUDIO:$collectionId"
+    db.audioCollectionPut(collectionId, json, sizes)
+    val w = db.writableDatabase
+    w.beginTransaction()
+    try {
+      w.insertWithOnConflict("downloads", null, ContentValues().apply {
+        put("key", key); put("kind", KIND_AUDIO); put("refId", collectionId); put("title", title); put("coverUrl", coverUrl)
+        put("state", "queued"); putNull("error"); put("addedAt", System.currentTimeMillis())
+      }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+      w.delete("download_items", "downloadKey = ?", arrayOf(key))
+      partIds.forEachIndexed { i, id ->
+        w.insert("download_items", null, ContentValues().apply { put("downloadKey", key); put("trackId", id); put("pos", i) })
+      }
+      w.setTransactionSuccessful()
+    } finally {
+      w.endTransaction()
+    }
+    DownloadService.start(context)
+    changed(force = true)
+    wake()
+  }
+
   fun pause(key: String) = setState(key, "paused")
 
   fun resume(key: String) = setState(key, "queued", clearError = true)
@@ -98,6 +125,7 @@ internal class DownloadEngine private constructor(private val context: Context) 
     val w = db.writableDatabase
     w.delete("downloads", "key = ?", arrayOf(key))
     w.delete("download_items", "downloadKey = ?", arrayOf(key))
+    if (key.startsWith("$KIND_AUDIO:")) db.audioCollectionDelete(key.removePrefix("$KIND_AUDIO:"))
     deleteOrphans()
     changed(force = true)
   }
@@ -136,7 +164,8 @@ internal class DownloadEngine private constructor(private val context: Context) 
       """SELECT d.key, d.kind, d.refId, d.title, d.coverUrl, d.state, d.error, d.addedAt,
                 (SELECT COUNT(*) FROM download_items i WHERE i.downloadKey = d.key) AS total,
                 (SELECT COUNT(*) FROM download_items i JOIN download_files f ON f.trackId = i.trackId WHERE i.downloadKey = d.key) AS done,
-                (SELECT COALESCE(SUM(t.size), 0) FROM download_items i JOIN tracks t ON t.id = i.trackId WHERE i.downloadKey = d.key) AS bytesTotal,
+                (SELECT COALESCE(SUM(COALESCE(t.size, s.size)), 0) FROM download_items i LEFT JOIN tracks t ON t.id = i.trackId
+                   LEFT JOIN audio_part_sizes s ON s.partId = i.trackId WHERE i.downloadKey = d.key) AS bytesTotal,
                 (SELECT COALESCE(SUM(f.size), 0) FROM download_items i JOIN download_files f ON f.trackId = i.trackId WHERE i.downloadKey = d.key) AS bytesDone
            FROM downloads d ORDER BY d.addedAt""",
       null,
@@ -240,11 +269,14 @@ internal class DownloadEngine private constructor(private val context: Context) 
   private fun work(key: String) {
     activeKey = key
     stopActive = false
+    // Audio library parts: their own URL, and the collection's cover for the lock screen offline.
+    val audio = key.startsWith("$KIND_AUDIO:")
+    val audioCover = if (audio) coverOfDownload(key) else null
     try {
       for (trackId in missingTracks(key)) {
         if (stopActive || stateOf(key) != "queued" || networkBlock() != null) return
         try {
-          downloadTrack(trackId)
+          downloadTrack(trackId, audio, audioCover)
         } catch (error: StoppedException) {
           return
         } catch (error: Exception) {
@@ -267,13 +299,14 @@ internal class DownloadEngine private constructor(private val context: Context) 
 
   private class StoppedException : IOException("stopped")
 
-  private fun downloadTrack(trackId: String) {
+  private fun downloadTrack(trackId: String, audio: Boolean = false, audioCover: String? = null) {
     val server = EnginePrefs.serverUrl(context) ?: throw KageApi.NotSignedIn()
     val token = EnginePrefs.token(context) ?: throw KageApi.NotSignedIn()
     val part = File(dir, "$trackId.part")
     val target = File(dir, "$trackId.audio")
     // Original file (no bitrate): the server sends what the phone can play, transcoding only if it must.
-    val conn = URL("$server/api/audio/${android.net.Uri.encode(trackId)}").openConnection() as HttpURLConnection
+    val path = if (audio) "/api/audio-library/parts/${android.net.Uri.encode(trackId)}/stream" else "/api/audio/${android.net.Uri.encode(trackId)}"
+    val conn = URL("$server$path").openConnection() as HttpURLConnection
     try {
       conn.connectTimeout = 10_000
       conn.readTimeout = 30_000
@@ -306,7 +339,7 @@ internal class DownloadEngine private constructor(private val context: Context) 
       put("trackId", trackId); put("path", target.path); put("size", target.length()); put("doneAt", System.currentTimeMillis())
     }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
     // Its cover too, for the lock screen / car offline (a failure is retried by coversBackfill).
-    if (!ArtworkProvider.keep(context, coverPathOf(trackId))) coversKept = false
+    if (!ArtworkProvider.keep(context, if (audio) audioCover else coverPathOf(trackId))) coversKept = false
     activeBytes = 0L
     changed(force = true)
   }
@@ -324,7 +357,12 @@ internal class DownloadEngine private constructor(private val context: Context) 
 
   // ---------- helpers ----------
 
+  private fun coverOfDownload(key: String): String? =
+    db.readableDatabase.rawQuery("SELECT coverUrl FROM downloads WHERE key = ?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+
   private fun refreshItems(key: String, kind: String, refId: String) {
+    // Audio collections list their parts when they're added (enqueueAudio), not from the catalogue.
+    if (kind == KIND_AUDIO) return
     val ids = db.trackIdsFor(kind, refId)
     if (ids.isEmpty() && kind == "album") return
     val w = db.writableDatabase
@@ -388,6 +426,8 @@ internal class DownloadEngine private constructor(private val context: Context) 
   private fun waitForWork(ms: Long) = synchronized(lock) { lock.wait(ms) }
 
   companion object {
+    const val KIND_AUDIO = "audio"
+
     @Volatile private var instance: DownloadEngine? = null
 
     fun get(context: Context): DownloadEngine = instance ?: synchronized(this) {

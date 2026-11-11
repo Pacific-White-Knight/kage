@@ -1,4 +1,4 @@
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { colors } from '@/theme';
 
@@ -7,7 +7,7 @@ export type IconName =
   | 'home' | 'library' | 'search' | 'download' | 'sliders' | 'back' | 'more' | 'play' | 'pause' | 'next' | 'prev'
   | 'shuffle' | 'repeat' | 'heart' | 'radio' | 'lyrics' | 'viz' | 'queue' | 'chevronDown' | 'close' | 'drag'
   | 'trash' | 'wifi' | 'cloudOff' | 'chevronRight' | 'retry' | 'downloaded' | 'failed'
-  | 'plus' | 'check';
+  | 'plus' | 'check' | 'back15' | 'fwd30' | 'moon';
 
 interface IIconProps {
   name: IconName;
@@ -22,6 +22,20 @@ export const Icon = ({ name, size = 24, color = colors.text1, filled = false, st
   const stroke = { stroke: color, strokeWidth: strokeWidth ?? 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
   const body = (() => {
     switch (name) {
+      // Audiobook skips: a circular arrow with the seconds in it.
+      case 'back15':
+      case 'fwd30': {
+        const forward = name === 'fwd30';
+        return (
+          <>
+            <Path d={forward ? 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3' : 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3'} {...stroke} />
+            <Path d={forward ? 'M20 3.5v4h-4' : 'M4 3.5v4h4'} {...stroke} />
+            <SvgText x="12" y="15.2" fontSize="7.4" fontWeight="700" fill={color} textAnchor="middle">{forward ? '30' : '15'}</SvgText>
+          </>
+        );
+      }
+      case 'moon':
+        return <Path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" {...stroke} />;
       case 'home':
         return <Path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" {...stroke} />;
       case 'library':

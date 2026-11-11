@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Builds a standalone release APK (JS bundled in, no dev server needed) and copies it to
- * mobile/dist/. Usage: npm run build:apk [-- --clean] [-- --aab]
+ * kageamp/dist/. Usage: npm run build:apk [-- --clean] [-- --aab]
  *   --clean  regenerate android/ (after app.json, plugin or native dependency changes)
  *   --aab    also build the Play Store bundle (dist/kageamp-<version>.aab)
  * For a versioned release use `npm run release` (scripts/release.js).

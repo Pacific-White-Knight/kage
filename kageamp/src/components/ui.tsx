@@ -42,22 +42,34 @@ interface IArtProps {
   /** Show the title on the placeholder (large tiles), like the design. */
   caption?: boolean;
   captionSize?: number;
+  /** 'contain': show the whole image (tall audiobook covers) over a blurred copy of itself. */
+  fit?: 'cover' | 'contain';
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
 }
 
 /** Album art with the Bearer token; the design's gradient tile (with title) when there's no cover. */
-export const Art = ({ url, size, title, seed, radius = 8, caption = false, captionSize = 15, style, children }: IArtProps) => {
+export const Art = ({ url, size, title, seed, radius = 8, caption = false, captionSize = 15, fit = 'cover', style, children }: IArtProps) => {
   const { api } = useSession();
   const frame: ViewStyle = size ? { width: size, height: size } : { width: '100%', aspectRatio: 1 };
   const uri = api?.imageUrl(url, Math.round((size || 200) * 2.5)) ?? null;
   return (
     <View style={[frame, { borderRadius: radius, overflow: 'hidden', backgroundColor: colors.surface2 }, style]}>
+      {uri && api && fit === 'contain' ? (
+        <Image
+          source={{ uri, headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined }}
+          style={[StyleSheet.absoluteFill, { opacity: 0.45, transform: [{ scale: 1.25 }] }]}
+          contentFit="cover"
+          blurRadius={18}
+          cachePolicy="disk"
+          recyclingKey={`${uri}#bg`}
+        />
+      ) : null}
       {uri && api ? (
         <Image
           source={{ uri, headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined }}
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
+          contentFit={fit}
           cachePolicy="disk"
           transition={150}
           recyclingKey={uri}

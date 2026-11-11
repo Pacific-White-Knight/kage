@@ -5,7 +5,7 @@ import android.content.Context
 /**
  * Server URL, session token and playback settings, readable by the playback service without the
  * JS runtime (Android Auto and lock-screen controls can start the service with the app closed).
- * App-private storage; moving to Keystore-backed encryption is tracked in mobile/PLAN.md.
+ * App-private storage; moving to Keystore-backed encryption is tracked in kageamp/PLAN.md.
  */
 internal object EnginePrefs {
   private const val FILE = "media_ninja_audio_engine"
@@ -20,6 +20,7 @@ internal object EnginePrefs {
   private const val KEY_EQ_GAINS = "eqGains"
   private const val KEY_EQ_PRESET = "eqPreset"
   private const val KEY_AUTOPLAY = "autoplay"
+  private const val KEY_AUDIO_SPEED = "audioSpeed"
 
   /** Streaming quality: "original" (direct file), or an MP3 transcode bitrate ("320", "128"). */
   const val QUALITY_ORIGINAL = "original"
@@ -73,6 +74,13 @@ internal object EnginePrefs {
 
   fun setAutoplay(context: Context, on: Boolean) {
     prefs(context).edit().putBoolean(KEY_AUTOPLAY, on).apply()
+  }
+
+  /** Playback speed for Audio library parts (audiobooks, radio); music always plays at 1×. */
+  fun audioSpeed(context: Context): Float = prefs(context).getFloat(KEY_AUDIO_SPEED, 1f).coerceIn(0.5f, 3f)
+
+  fun setAudioSpeed(context: Context, speed: Float) {
+    prefs(context).edit().putFloat(KEY_AUDIO_SPEED, speed.coerceIn(0.5f, 3f)).apply()
   }
 
   fun eqOn(context: Context): Boolean = prefs(context).getBoolean(KEY_EQ_ON, false)

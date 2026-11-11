@@ -19,9 +19,12 @@ interface IDetailPageProps {
   meta?: string | null;
   /** Play button state for this page. */
   playState: 'play' | 'pause' | 'resume';
+  /** Overrides Play / Resume (e.g. "Continue · 3 of 13" on an audiobook). */
+  playLabel?: string;
   onPlay: () => void;
-  onShuffle: () => void;
-  onRadio: () => void;
+  /** Music pages; Audio library pages have neither. */
+  onShuffle?: () => void;
+  onRadio?: () => void;
   /** Radios need the server: dimmed offline. */
   radioDisabled?: boolean;
   /** Albums and playlists only. */
@@ -62,22 +65,28 @@ export const DetailPage = (props: IDetailPageProps) => {
           <View style={styles.buttons}>
             <Pressable onPress={props.onPlay} style={({ pressed }) => [styles.playBtn, pressed && { backgroundColor: colors.accentHover }]}>
               <Icon name={props.playState === 'pause' ? 'pause' : 'play'} size={18} color={colors.onAccent} />
-              <Text style={styles.playText}>{props.playState === 'pause' ? 'Pause' : props.playState === 'resume' ? 'Resume' : 'Play'}</Text>
+              <Text style={styles.playText} numberOfLines={1}>
+                {props.playState === 'pause' ? 'Pause' : props.playLabel ?? (props.playState === 'resume' ? 'Resume' : 'Play')}
+              </Text>
             </Pressable>
-            <Pressable
-              onPress={props.onShuffle}
-              style={({ pressed }) => [styles.squareBtn, pressed && { backgroundColor: colors.surface3 }]}
-              accessibilityLabel="Shuffle"
-            >
-              <Icon name="shuffle" size={18} />
-            </Pressable>
-            <Pressable
-              onPress={props.onRadio}
-              style={({ pressed }) => [styles.squareBtn, props.radioDisabled && { opacity: 0.35 }, pressed && { backgroundColor: colors.surface3 }]}
-              accessibilityLabel="Radio"
-            >
-              <Icon name="radio" size={20} />
-            </Pressable>
+            {props.onShuffle ? (
+              <Pressable
+                onPress={props.onShuffle}
+                style={({ pressed }) => [styles.squareBtn, pressed && { backgroundColor: colors.surface3 }]}
+                accessibilityLabel="Shuffle"
+              >
+                <Icon name="shuffle" size={18} />
+              </Pressable>
+            ) : null}
+            {props.onRadio ? (
+              <Pressable
+                onPress={props.onRadio}
+                style={({ pressed }) => [styles.squareBtn, props.radioDisabled && { opacity: 0.35 }, pressed && { backgroundColor: colors.surface3 }]}
+                accessibilityLabel="Radio"
+              >
+                <Icon name="radio" size={20} />
+              </Pressable>
+            ) : null}
             {props.download ? (
               <Pressable
                 onPress={props.download.onPress}

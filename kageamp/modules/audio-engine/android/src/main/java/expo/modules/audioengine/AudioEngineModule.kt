@@ -39,6 +39,8 @@ class QueueItem : Record {
   @Field val durationMs: Double? = null
   @Field val loudness: Double? = null
   @Field val peak: Double? = null
+  /** "track" (music) or "audio" (a part of an Audio library collection). */
+  @Field val kind: String? = null
 
   internal fun toTrack(pos: Double) = EngineTrack(
     id = id,
@@ -52,6 +54,7 @@ class QueueItem : Record {
     pos = pos,
     loudness = loudness,
     peak = peak,
+    kind = if (kind == EngineTrack.KIND_AUDIO) EngineTrack.KIND_AUDIO else EngineTrack.KIND_TRACK,
   )
 }
 
@@ -129,6 +132,7 @@ class AudioEngineModule : Module() {
     OnDestroy {
       PlaybackService.likeListener = null
       PlaybackService.autoplayListener = null
+      PlaybackService.sleepListener = null
       LibrarySync.onChanged = null
       SpectrumTap.enabled = false
       SpectrumTap.listener = null
@@ -221,6 +225,18 @@ class AudioEngineModule : Module() {
       DownloadEngine.get(context).enqueue(kind, refId, title, coverUrl)
     }
 
+    /** An Audio library collection: its parts (ids, sizes) and the collection JSON for offline. */
+    AsyncFunction("dlEnqueueAudio") { collectionId: String, title: String, coverUrl: String?, partIds: List<String>, sizes: List<Double>, json: String ->
+      val sizeMap = partIds.zip(sizes).associate { (id, size) -> id to size.toLong() }
+      DownloadEngine.get(context).enqueueAudio(collectionId, title, coverUrl, partIds, sizeMap, json)
+    }
+
+    /** A downloaded collection as the server sent it (JSON text), or null. */
+    AsyncFunction("dlAudioCollection") { id: String -> LibraryDb.get(context).audioCollection(id) }
+
+    /** Every downloaded collection (JSON texts), newest first. */
+    AsyncFunction("dlAudioCollections") { LibraryDb.get(context).audioCollections() }
+
     AsyncFunction("dlPause") { key: String -> DownloadEngine.get(context).pause(key) }
 
     AsyncFunction("dlResume") { key: String -> DownloadEngine.get(context).resume(key) }
@@ -263,6 +279,34 @@ class AudioEngineModule : Module() {
         promise.resolve(null)
       }
     }
+
+    // ---------- Audio libraries: speed, sleep timer, saved progress ----------
+
+    AsyncFunction("getAudioSpeed") { EnginePrefs.audioSpeed(context).toDouble() }
+
+    /** Speed for audiobooks / radio (music stays at 1×); applies at once when one is playing. */
+    AsyncFunction("setAudioSpeed") { speed: Double, promise: Promise ->
+      EnginePrefs.setAudioSpeed(context, speed.toFloat())
+      handler.post {
+        PlaybackService.current?.applySpeed()
+        promise.resolve(null)
+      }
+    }
+
+    /** minutes > 0: pause after that long; -1: at the end of this part; 0: off. */
+    AsyncFunction("setSleepTimer") { minutes: Int, promise: Promise ->
+      withService(promise) { service, player ->
+        service.setSleep(minutes)
+        sendEvent(EVENT_STATE, stateMap(player))
+        promise.resolve(null)
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /** Saved positions of these parts on the phone: {id: {positionSeconds, durationSeconds, watched, at, pending}}. */
+    AsyncFunction("audioProgress") { ids: List<String> -> AudioProgress.get(context, ids) }
+
+    /** Sends progress saved while offline (called when the app is back online). */
+    AsyncFunction("audioFlush") { AudioProgress.flush(context) }
 
     AsyncFunction("setLeveling") { on: Boolean, promise: Promise ->
       EnginePrefs.setLeveling(context, on)
@@ -485,6 +529,7 @@ class AudioEngineModule : Module() {
         // Hearts tapped in the car or notification: tell the UI so its Liked list refreshes.
         PlaybackService.likeListener = { trackId, liked -> sendEvent(EVENT_LIKE, mapOf("trackId" to trackId, "liked" to liked)) }
         PlaybackService.autoplayListener = { sendEvent(EVENT_AUTOPLAY, mapOf("started" to true)) }
+        PlaybackService.sleepListener = { controller?.let { sendEvent(EVENT_STATE, stateMap(it)) } }
         if (connected.isPlaying) handler.post(progressTick)
       }
       runGuarded(promise) { block(connected) }
@@ -537,6 +582,10 @@ class AudioEngineModule : Module() {
         else -> "off"
       },
       "source" to service?.source,
+      // Sleep timer: when it pauses (epoch ms) / pausing at the end of this part.
+      "sleepAt" to service?.sleepAt?.takeIf { it > 0 }?.toDouble(),
+      "sleepEndOfPart" to (service?.sleepEndOfItem ?: false),
+      "speed" to player.playbackParameters.speed.toDouble(),
       "track" to player.currentMediaItem?.let { EngineTrack.fromMediaItem(it).toMap() },
     )
   }

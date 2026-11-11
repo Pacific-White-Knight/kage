@@ -3,10 +3,12 @@ import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } fr
 import { appScrollEl, appScrollTop } from '../lib/app-scroll';
 import { useAuth } from '../store/auth';
 import { useMusic } from '../store/music';
+import { useSpoken } from '../store/spoken';
 import { AudioSessionButton } from './AudioSessionButton';
 import { ClipboardGrabber } from './ClipboardGrabber';
 import { GlobalSearch } from './GlobalSearch';
 import { MusicPlayer } from './MusicPlayer';
+import { SpokenPlayer } from './SpokenPlayer';
 import { ScanStatus } from './ScanStatus';
 import { UserMenu } from './UserMenu';
 import { WindowControls } from './WindowControls';
@@ -66,8 +68,11 @@ export const Layout = () => {
   // Home and detail pages (a movie, show or album) scroll without a visible scrollbar.
   const barHidden = location.pathname === '/'
     || /^\/(movies|tv)\/[^/]+$/.test(location.pathname)
-    || /^\/music\/albums\/[^/]+$/.test(location.pathname);
-  const barOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
+    || /^\/music\/albums\/[^/]+$/.test(location.pathname)
+    || /^\/audio\/[^/]+$/.test(location.pathname);
+  const musicBarOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
+  const spokenBarOn = useSpoken((s) => Boolean(s.collection));
+  const barOn = musicBarOn || spokenBarOn;
   const ownsSlash = location.pathname === '/search';
   const navType = useNavigationType();
   const [hist, setHist] = useState({ keys: [location.key], index: 0 });
@@ -110,7 +115,10 @@ export const Layout = () => {
   }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (playing) useMusic.getState().setPlaying(false);
+    if (playing) {
+      useMusic.getState().setPlaying(false);
+      useSpoken.getState().setPlaying(false);
+    }
   }, [playing]);
   useEffect(() => {
     void useMusic.getState().hydrateLikes();
@@ -158,6 +166,7 @@ export const Layout = () => {
             <NavLink to="/movies" className={navClass}>Movies</NavLink>
             <NavLink to="/tv" className={navClass}>TV</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
+            <NavLink to="/audio" className={navClass}>Audio</NavLink>
             {admin ? <NavLink to="/downloads" className={navClass}>Downloads</NavLink> : null}
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-4">
@@ -182,6 +191,7 @@ export const Layout = () => {
         <Outlet />
       </div>
       <MusicPlayer />
+      <SpokenPlayer />
     </div>
   ) : (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-bg">
@@ -195,6 +205,7 @@ export const Layout = () => {
             <NavLink to="/movies" className={navClass}>Movies</NavLink>
             <NavLink to="/tv" className={navClass}>TV</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
+            <NavLink to="/audio" className={navClass}>Audio</NavLink>
             {admin ? <NavLink to="/downloads" className={navClass}>Downloads</NavLink> : null}
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
@@ -218,6 +229,7 @@ export const Layout = () => {
         <Outlet />
       </div>
       <MusicPlayer />
+      <SpokenPlayer />
     </div>
   );
 

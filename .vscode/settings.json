@@ -5,13 +5,17 @@
   "files.watcherExclude": {
     "**/desktop/release/**": true,
     "**/desktop/out/**": true,
-    "**/mobile/dist/**": true,
-    "**/mobile/android/**": true
+    "**/kageamp/dist/**": true,
+    "**/kageamp/android/**": true,
+    "**/kage-mobile/dist/**": true,
+    "**/kage-mobile/android/**": true
   },
   "search.exclude": {
     "**/desktop/release/**": true,
     "**/desktop/out/**": true,
-    "**/mobile/dist/**": true,
-    "**/mobile/android/**": true
+    "**/kageamp/dist/**": true,
+    "**/kageamp/android/**": true,
+    "**/kage-mobile/dist/**": true,
+    "**/kage-mobile/android/**": true
   }
 }

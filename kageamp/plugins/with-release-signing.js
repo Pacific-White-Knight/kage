@@ -10,7 +10,7 @@ const { withAppBuildGradle } = require('expo/config-plugins');
 
 const MARK = '// kageamp-release-signing';
 
-const LOADER = `${MARK}: release key from outside the repo (see mobile/README.md, "Releases").
+const LOADER = `${MARK}: release key from outside the repo (see kageamp/README.md, "Releases").
 def kageSigningFile = file(System.getenv('KAGEAMP_SIGNING') ?: "\${System.getProperty('user.home')}/.kageamp/signing.properties")
 def kageSigning = new Properties()
 if (kageSigningFile.exists()) kageSigningFile.withInputStream { kageSigning.load(it) }

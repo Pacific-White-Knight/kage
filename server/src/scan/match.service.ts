@@ -165,9 +165,9 @@ export class MatchService {
     | { file: MediaFile; action: 'episode'; tmdbId: number; season: number; episode: number }
     | { file: MediaFile; action: 'movie'; tmdbId: number }
   > {
-    if (file.movieId || file.episodeId || file.trackId) return { file, action: 'none' };
+    if (file.movieId || file.episodeId || file.trackId || file.audioPartId) return { file, action: 'none' };
     const root = file.libraryRoot;
-    if (!root) return { file, action: 'none' };
+    if (!root || root.kind === LibraryKind.AUDIO) return { file, action: 'none' };
     const ext = path.extname(file.path).toLowerCase();
     const isAudio = AUDIO_EXTENSIONS.has(ext);
     if (root.kind === LibraryKind.MUSIC || isAudio) return { file, action: 'music' };
@@ -825,9 +825,12 @@ export class MatchService {
       movieId: IsNull(),
       episodeId: IsNull(),
       trackId: IsNull(),
+      audioPartId: IsNull(),
       damageError: IsNull(),
     };
     if (opts.rootIds?.length) where.libraryRootId = In(opts.rootIds);
+    // Audio libraries are indexed from their folders (AudioIndexService), never matched.
+    const matchable = (file: MediaFile) => file.libraryRoot?.kind !== LibraryKind.AUDIO;
     if (opts.fileIds?.length) {
       const chunks: MediaFile[] = [];
       for (let i = 0; i < opts.fileIds.length; i += 400) {
@@ -839,16 +842,16 @@ export class MatchService {
         chunks.push(...rows);
       }
       chunks.sort((a, b) => a.path.localeCompare(b.path));
-      if (!opts.kind) return chunks;
-      return chunks.filter((file) => this.fileKind(file) === opts.kind);
+      if (!opts.kind) return chunks.filter(matchable);
+      return chunks.filter((file) => matchable(file) && this.fileKind(file) === opts.kind);
     }
     const files = await this.files.find({
       where,
       relations: ['libraryRoot'],
       order: { path: 'ASC' },
     });
-    if (!opts.kind) return files;
-    return files.filter((file) => this.fileKind(file) === opts.kind);
+    if (!opts.kind) return files.filter(matchable);
+    return files.filter((file) => matchable(file) && this.fileKind(file) === opts.kind);
   }
 
   private fileKind(file: MediaFile): MatchKind {

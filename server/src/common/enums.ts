@@ -8,6 +8,8 @@ export enum LibraryKind {
   TV = 'tv',
   MUSIC = 'music',
   MIXED = 'mixed',
+  /** Spoken audio: audiobooks, old-time radio, comedy albums (folders of ordered parts). */
+  AUDIO = 'audio',
 }
 
 export enum HdrKind {
@@ -21,6 +23,8 @@ export enum ItemKind {
   MOVIE = 'movie',
   EPISODE = 'episode',
   TRACK = 'track',
+  /** A part of an audio collection (audio_parts). */
+  AUDIO = 'audio',
 }
 
 export enum TranscodeKind {
@@ -34,5 +38,5 @@ export const VIDEO_EXTENSIONS = new Set([
 ]);
 
 export const AUDIO_EXTENSIONS = new Set([
-  '.mp3', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.wav', '.wma', '.aiff', '.alac', '.ape',
+  '.mp3', '.flac', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.wav', '.wma', '.aiff', '.alac', '.ape',
 ]);

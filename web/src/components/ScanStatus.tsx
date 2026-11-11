@@ -12,6 +12,7 @@ const kindWords = (kind?: LibraryKind | null) => {
   if (kind === 'music') return { scanning: 'Music', done: 'Music' };
   if (kind === 'movie') return { scanning: 'Movies', done: 'Movies' };
   if (kind === 'mixed') return { scanning: 'Mixed', done: 'Mixed' };
+  if (kind === 'audio') return { scanning: 'Audio', done: 'Audio' };
   return { scanning: 'libraries', done: 'Library' };
 };
 

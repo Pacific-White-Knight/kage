@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { deleteJson, getJson, putJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
+import { AudioCard } from '../components/AudioCard';
+import { audioPlayCollection } from '../lib/audio-play';
+import { useSpoken } from '../store/spoken';
 import { ContinueCard } from '../components/ContinueCard';
 import { PosterCard } from '../components/PosterCard';
 import { HomeSkeleton } from '../components/Skeleton';
 import { Row } from '../components/Row';
 import { heroBackdrop, progressRatio, qualityMeta, runtimeLabel, timeLeftLabel } from '../lib/format';
-import { IAlbumCard, IHistoryItem, IMovieCard, ISeriesCard } from '../types';
+import { IAlbumCard, IAudioCollection, IAudioLibrary, IHistoryItem, IMovieCard, ISeriesCard } from '../types';
 
 type HideKind = 'watched' | 'removed';
 
@@ -89,6 +92,17 @@ export const HomePage = () => {
   const [toast, setToast] = useState<IContinueToast | null>(null);
   const hideWait = useRef(Promise.resolve());
   const loadHome = () => getJson<IHome>('/api/home').then(setHome);
+  const [listening, setListening] = useState<IAudioCollection[]>([]);
+  const listeningId = useSpoken((s) => (s.playing ? s.collection?.id : null));
+  const spokenSaved = useSpoken((s) => s.savedTick);
+
+  // Audiobooks / radio in progress (Audio libraries), last played first.
+  useEffect(() => {
+    void getJson<IAudioLibrary>('/api/audio-library/collections').then((data) => {
+      const byId = new Map(data.collections.map((row) => [row.id, row]));
+      setListening(data.continueIds.map((id) => byId.get(id)).filter((row): row is IAudioCollection => Boolean(row)));
+    }).catch(() => setListening([]));
+  }, [spokenSaved]);
 
   useEffect(() => {
     void getJson<IHome>('/api/home').then(setHome);
@@ -245,6 +259,19 @@ export const HomePage = () => {
                   event.preventDefault();
                   openMenu(item, null, event.clientX, event.clientY);
                 }}
+              />
+            ))}
+          </Row>
+        ) : null}
+
+        {listening.length ? (
+          <Row title="Continue listening" count={listening.length} to="/audio">
+            {listening.map((row) => (
+              <AudioCard
+                key={row.id}
+                collection={row}
+                playing={listeningId === row.id}
+                onPlay={() => { void audioPlayCollection(row.id); }}
               />
             ))}
           </Row>
