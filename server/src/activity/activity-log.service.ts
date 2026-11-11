@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
+import { serverLogHistory } from './server-log-history';
 
 export type ActivityLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -20,6 +21,15 @@ export class ActivityLogService {
   private seq = 0;
   private readonly entries: IActivityEntry[] = [];
   readonly live$ = new Subject<IActivityEntry>();
+
+  constructor() {
+    // Production: start with the end of server.log, so earlier runs (and crashes) are listed.
+    // The dev server writes to its terminal, so that file is production's and isn't shown there.
+    if (process.env.NODE_ENV !== 'production') return;
+    for (const entry of serverLogHistory(MAX_ENTRIES / 2)) {
+      this.entries.push({ id: ++this.seq, ...entry });
+    }
+  }
 
   push(level: ActivityLevel, source: string, message: unknown) {
     const text = messageText(message);

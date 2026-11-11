@@ -2,6 +2,8 @@
 # %LOCALAPPDATA%\MediaNinja\current, started by the "Media Ninja Server" task when you log in.
 # Development in the repo (npm run dev, server/dist) never touches it. Same data folder
 # (%APPDATA%\media-ninja) and port, so stop it while developing.
+# The task runs current\tray\MediaNinjaTray.exe (scripts\tray\MediaNinjaTray.cs, compiled on deploy):
+# a tray icon that keeps node running with no console window.
 #
 #   powershell -File scripts\backend-prod.ps1 deploy     build, copy, restart; back to the previous version if it won't start
 #   powershell -File scripts\backend-prod.ps1 rollback   swap back to the previous version
@@ -67,14 +69,35 @@ function RemoveRelease([string]$dir) {
   Remove-Item -Recurse -Force $dir
 }
 
+# The tray app (scripts\tray\MediaNinjaTray.cs) that runs node without a console window, compiled
+# with the C# compiler that ships with .NET Framework (every Windows has it).
+function BuildTray([string]$outDir) {
+  $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+  if (-not (Test-Path $csc)) { Fail "C# compiler not found: $csc" }
+  $src = Join-Path $repo 'scripts\tray\MediaNinjaTray.cs'
+  $ico = Join-Path $repo 'desktop-electron\build\icon.ico'
+  New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+  $out = Join-Path $outDir 'MediaNinjaTray.exe'
+  $output = & $csc /nologo /codepage:65001 /optimize /target:winexe "/out:$out" "/win32icon:$ico" "/resource:$ico,tray.ico" `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll $src 2>&1
+  if ($LASTEXITCODE -ne 0) { $output | ForEach-Object { Write-Host "  $_" }; Fail 'Tray app failed to compile: production was not touched.' }
+}
+
 function RegisterTask {
   $node = (Get-Command node -ErrorAction SilentlyContinue).Source
   if (-not $node) { Fail 'node.exe is not on PATH' }
-  $script = Join-Path $current 'scripts\start-backend.ps1'
-  $arg = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -NodeExe `"$node`""
+  $tray = Join-Path $current 'tray\MediaNinjaTray.exe'
+  if (Test-Path $tray) {
+    $exe = $tray
+    $arg = "--node `"$node`""
+  } else {
+    # Versions deployed before the tray app (reachable by a rollback).
+    $exe = 'powershell.exe'
+    $arg = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $current 'scripts\start-backend.ps1')`" -NodeExe `"$node`""
+  }
   $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  if ($existing -and $existing.Actions[0].Arguments -eq $arg) { return }
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $current
+  if ($existing -and $existing.Actions[0].Execute -eq $exe -and $existing.Actions[0].Arguments -eq $arg) { return }
+  $action = New-ScheduledTaskAction -Execute $exe -Argument $arg -WorkingDirectory $current
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
   $trigger.Delay = 'PT20S'
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
@@ -82,15 +105,23 @@ function RegisterTask {
   $settings.Hidden = $true
   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-  Write-Host "Login task '$taskName' now starts $script"
+  Write-Host "Login task '$taskName' now starts $exe"
+}
+
+function ProdProcesses {
+  Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe' OR Name='MediaNinjaTray.exe'" |
+    Where-Object { $_.CommandLine -like "*$prod*" -or $_.ExecutablePath -like "$prod\*" }
 }
 
 function StopProd {
-  New-Item -ItemType File -Force -Path $stopFlag | Out-Null  # start-backend.ps1: don't restart it
+  # The tray app sees the flag, stops node and quits (removing its icon); start-backend.ps1 just
+  # doesn't restart node. Whatever is still around after a few seconds gets killed.
+  New-Item -ItemType File -Force -Path $stopFlag | Out-Null
+  for ($i = 0; $i -lt 16 -and (Get-Process MediaNinjaTray -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$prod\*" }); $i++) {
+    Start-Sleep -Milliseconds 500
+  }
   Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe'" |
-    Where-Object { $_.CommandLine -like "*$prod*" } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  ProdProcesses | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   $port = Port
   for ($i = 0; $i -lt 20 -and (PortOwner $port) -eq 'prod'; $i++) { Start-Sleep -Milliseconds 500 }
 }
@@ -127,7 +158,9 @@ switch ($Action) {
     Write-Host "Port $port`: $state"
     Write-Host "Current:  $(Version $current)"
     Write-Host "Previous: $(Version $previous)   (rollback goes back to this)"
-    Write-Host "Login task: $(if ($task) { $task.State } else { 'not registered (start or deploy registers it)' })"
+    Write-Host "Login task: $(if ($task) { "$($task.State), runs $($task.Actions[0].Execute)" } else { 'not registered (start or deploy registers it)' })"
+    $trayRunning = Get-Process MediaNinjaTray -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$prod\*" }
+    Write-Host "Tray app:   $(if ($trayRunning) { 'running' } else { 'not running' })"
     Write-Host "Folder: $prod"
     Write-Host "Log:    $log"
   }
@@ -176,6 +209,7 @@ switch ($Action) {
     Copy-Item (Join-Path $repo 'server\package.json') (Join-Path $staging 'server\package.json')
     Copy-Item -Recurse (Join-Path $repo 'web\dist') (Join-Path $staging 'web\dist')
     Copy-Item (Join-Path $repo 'scripts\start-backend.ps1') (Join-Path $staging 'scripts\start-backend.ps1')
+    BuildTray (Join-Path $staging 'tray')
     $commit = (git -C $repo rev-parse --short HEAD 2>$null)
     $dirty = if (git -C $repo status --porcelain 2>$null) { ' + uncommitted changes' } else { '' }
     Set-Content -Encoding utf8 (Join-Path $staging 'VERSION.txt') "deployed $(Get-Date -Format 'yyyy-MM-dd HH:mm'), commit $commit$dirty"

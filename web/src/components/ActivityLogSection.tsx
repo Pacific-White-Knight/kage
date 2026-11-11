@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { deleteJson, getJson } from '../api';
 import { IActivityEntry, IActivityLevel, IActivityLog } from '../types';
 
@@ -17,6 +18,10 @@ const LEVEL_COLOR: Record<IActivityLevel, string> = {
   warn: '#E8BC5A',
   error: '#FF6369',
 };
+
+/** Live events are applied at most this often, so a burst of logging can't re-render per event. */
+const FLUSH_MS = 200;
+const MAX_ROWS = 4000;
 
 export const ActivityLogSection = () => {
   const [entries, setEntries] = useState<IActivityEntry[]>([]);
@@ -41,12 +46,27 @@ export const ActivityLogSection = () => {
       }
     };
     void load();
+    let pending: IActivityEntry[] = [];
+    let timer: number | null = null;
+    const flush = () => {
+      timer = null;
+      const batch = pending;
+      pending = [];
+      if (!batch.length) return;
+      setEntries((prev) => {
+        const lastId = prev.length ? prev[prev.length - 1].id : 0;
+        const fresh = batch.filter((entry) => entry.id > lastId);
+        if (!fresh.length) return prev;
+        const next = prev.concat(fresh);
+        return next.length > MAX_ROWS ? next.slice(next.length - MAX_ROWS) : next;
+      });
+      setTotal((n) => n + batch.length);
+    };
     const source = new EventSource('/api/logs/stream');
     source.onmessage = (event) => {
       try {
-        const entry = JSON.parse(event.data) as IActivityEntry;
-        setEntries((prev) => (prev.some((row) => row.id === entry.id) ? prev : [...prev, entry].slice(-4000)));
-        setTotal((n) => n + 1);
+        pending.push(JSON.parse(event.data) as IActivityEntry);
+        if (timer === null) timer = window.setTimeout(flush, FLUSH_MS);
       } catch {
         /* ignore */
       }
@@ -55,14 +75,9 @@ export const ActivityLogSection = () => {
     return () => {
       active = false;
       source.close();
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, []);
-
-  useEffect(() => {
-    if (!live || !stick.current) return;
-    const node = scroller.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [entries, live, level, query]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -72,6 +87,21 @@ export const ActivityLogSection = () => {
       return true;
     });
   }, [entries, level, query]);
+
+  // Only the rows near the viewport are in the page; heights are measured as they render
+  // (messages wrap and stack traces span lines).
+  const virtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 37,
+    overscan: 12,
+    getItemKey: (index) => visible[index].id,
+  });
+
+  useLayoutEffect(() => {
+    if (!live || !stick.current || !visible.length) return;
+    virtualizer.scrollToIndex(visible.length - 1, { align: 'end' });
+  }, [visible, live, virtualizer]);
 
   const counts = useMemo(() => ({
     all: entries.length,
@@ -105,7 +135,7 @@ export const ActivityLogSection = () => {
         <div className="mr-auto">
           <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Activity log</h2>
           <p className="text-[14px] text-text-2">
-            Live server activity: scans, scheduled tasks, ffmpeg, and errors. Kept in memory until the backend restarts.
+            Live server activity: scans, scheduled tasks, ffmpeg, and errors. In production it starts with recent history from server.log, so earlier runs and crashes show up too.
           </p>
         </div>
         <span className="font-mono text-xs text-text-3">{total} event{total === 1 ? '' : 's'}</span>
@@ -168,19 +198,29 @@ export const ActivityLogSection = () => {
           <span>Message</span>
         </div>
         <div ref={scroller} className="activity-log max-h-[min(70vh,720px)] overflow-auto" onScroll={onScroll}>
-          {visible.length ? visible.map((entry) => (
-            <div
-              key={entry.id}
-              className="grid grid-cols-[88px_56px_132px_minmax(0,1fr)] items-start gap-3 border-b border-line px-4 py-2 last:border-b-0"
-            >
-              <span className="font-mono text-[12px] tabular-nums text-text-3">{clock(entry.at)}</span>
-              <span className="font-mono text-[11px] font-medium uppercase tracking-wide" style={{ color: LEVEL_COLOR[entry.level] }}>
-                {entry.level}
-              </span>
-              <span className="truncate font-mono text-[12px] text-text-2" title={entry.source}>{entry.source}</span>
-              <pre className="m-0 whitespace-pre-wrap break-all font-mono text-[12px] text-text-1">{entry.message}</pre>
+          {visible.length ? (
+            <div style={{ position: 'relative', height: virtualizer.getTotalSize() }}>
+              {virtualizer.getVirtualItems().map((row) => {
+                const entry = visible[row.index];
+                return (
+                  <div
+                    key={row.key}
+                    ref={virtualizer.measureElement}
+                    data-index={row.index}
+                    className={`grid grid-cols-[88px_56px_132px_minmax(0,1fr)] items-start gap-3 px-4 py-2 ${row.index < visible.length - 1 ? 'border-b border-line' : ''}`}
+                    style={{ position: 'absolute', top: row.start, left: 0, right: 0 }}
+                  >
+                    <span className="font-mono text-[12px] tabular-nums text-text-3" title={new Date(entry.at).toLocaleString()}>{clock(entry.at)}</span>
+                    <span className="font-mono text-[11px] font-medium uppercase tracking-wide" style={{ color: LEVEL_COLOR[entry.level] }}>
+                      {entry.level}
+                    </span>
+                    <span className="truncate font-mono text-[12px] text-text-2" title={entry.source}>{entry.source}</span>
+                    <pre className="m-0 whitespace-pre-wrap break-all font-mono text-[12px] text-text-1">{entry.message}</pre>
+                  </div>
+                );
+              })}
             </div>
-          )) : (
+          ) : (
             <div className="px-4 py-10 text-center text-sm text-text-3">
               {entries.length ? 'Nothing matches this filter.' : 'No events yet. Run a scan or a scheduled task.'}
             </div>
@@ -193,7 +233,12 @@ export const ActivityLogSection = () => {
 
 const clock = (iso: string) => {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime()) || date.getTime() === 0) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  // Entries from earlier runs (read from server.log) can be from another day.
+  if (date.toDateString() !== new Date().toDateString()) {
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
   const hour = String(date.getHours()).padStart(2, '0');
   const minute = String(date.getMinutes()).padStart(2, '0');
   const second = String(date.getSeconds()).padStart(2, '0');
