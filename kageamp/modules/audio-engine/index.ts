@@ -121,8 +121,20 @@ export interface ILibQuery {
   limit?: number;
   q?: string;
   sort?: string;
+  /** Reverse the sort's main key; omitted = its natural direction. */
+  desc?: boolean;
   downloadedOnly?: boolean;
   artistId?: string;
+  /** Tracks only: liked, one genre, star counts to keep (0 = unrated). */
+  liked?: boolean;
+  genre?: string;
+  ratings?: number[];
+}
+
+/** libTrackFacets: tracks per star count ("0" = unrated) and the genres. */
+export interface ITrackFacets {
+  ratings: Record<string, number>;
+  genres: { name: string; trackCount: number }[];
 }
 
 export interface INetworkState {
@@ -191,6 +203,7 @@ declare class AudioEngineModule extends NativeModule<AudioEngineEvents> {
   libAlbums(query: ILibQuery): Promise<unknown>;
   libArtists(query: ILibQuery): Promise<unknown>;
   libTracks(query: ILibQuery): Promise<unknown>;
+  libTrackFacets(query: ILibQuery): Promise<ITrackFacets>;
   libAlbum(id: string): Promise<unknown | null>;
   libArtist(id: string): Promise<unknown | null>;
   libPlaylists(): Promise<unknown>;

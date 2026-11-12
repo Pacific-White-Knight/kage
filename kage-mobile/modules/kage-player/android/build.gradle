@@ -6,8 +6,12 @@ plugins {
 group = 'expo.modules.kageplayer'
 version = '0.1.0'
 
-// Same Media3 as KageAmp's audio engine.
-def media3Version = '1.11.1'
+// Pinned to the newest Media3 that Jellyfin's prebuilt FFmpeg decoder is built for (below). The
+// decoder plugs into ExoPlayer's renderer API, so the two must match: raise both together when
+// Jellyfin publishes a newer one (repo1.maven.org/maven2/org/jellyfin/media3/media3-ffmpeg-decoder/).
+// KageAmp is a separate app and stays on its own Media3 version.
+def media3Version = '1.9.0'
+def ffmpegDecoderVersion = '1.9.0+1'
 
 android {
   namespace "expo.modules.kageplayer"
@@ -22,5 +26,10 @@ dependencies {
   // HLS: only for a future server-transcode fallback; direct play doesn't need it.
   implementation "androidx.media3:media3-exoplayer-hls:$media3Version"
   implementation "androidx.media3:media3-datasource:$media3Version"
+  // Downloads (DownloadManager's index of what's on the device).
+  implementation "androidx.media3:media3-database:$media3Version"
   implementation "androidx.media3:media3-ui:$media3Version"
+  // Software audio decoders (FFmpeg) for what phones can't decode in hardware: DTS, DTS-HD,
+  // TrueHD, and E-AC-3 / AC-3 on devices without them. Used only when the phone has no decoder.
+  implementation "org.jellyfin.media3:media3-ffmpeg-decoder:$ffmpegDecoderVersion"
 }

@@ -21,7 +21,11 @@ export type Sheet =
   /** Tick the playlists these tracks should be in; `label` names them under the title. */
   | { kind: 'addTo'; trackIds: string[]; label: string }
   /** Name a new playlist (with `trackIds` in it); Cancel returns to `back`. */
-  | { kind: 'newPlaylist'; trackIds?: string[]; back?: Sheet };
+  | { kind: 'newPlaylist'; trackIds?: string[]; back?: Sheet }
+  /** Library: sort the albums / artists / tracks section (tap the current option to reverse). */
+  | { kind: 'librarySort'; tab: 'albums' | 'artists' | 'tracks' }
+  /** Library Tracks: pick star ratings to show; `downloadedOnly` keeps the counts in step. */
+  | { kind: 'libraryRated'; downloadedOnly: boolean };
 
 export type TabKey = 'home' | 'library' | 'search' | 'downloads';
 export type NowPlayingMode = 'art' | 'lyrics' | 'viz';

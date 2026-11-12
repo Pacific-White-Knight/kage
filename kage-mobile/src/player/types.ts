@@ -4,8 +4,8 @@ import type { StyleProp, ViewStyle } from 'react-native';
 /**
  * The player contract the screens use. Each platform implements it in its own file:
  * VideoSurface.tsx (Android, Media3 ExoPlayer via modules/kage-player) and VideoSurface.ios.tsx
- * (not built yet; mpv via MPVKit, or AVPlayer with server remuxing). Screens never import a
- * native module directly, so adding iOS doesn't touch them.
+ * (not built yet; mpv via MPVKit, or AVPlayer with server remuxing). The surface draws only the
+ * picture and subtitles: every control is the app's overlay, so adding iOS doesn't touch it.
  */
 export interface IVideoSource {
   /** Absolute URL of the direct stream (or an HLS playlist with `hls`). */
@@ -13,20 +13,26 @@ export interface IVideoSource {
   headers?: Record<string, string>;
   startSeconds?: number;
   hls?: boolean;
+  /** The file id: when that file is downloaded, it plays from the device (no network). */
+  cacheKey?: string;
 }
 
 export type VideoStatus = 'idle' | 'buffering' | 'ready' | 'ended';
 
 export interface IVideoTrack {
+  /** Opaque id for selectAudio / selectText; valid until the next onTracks. */
+  id: string;
   type: 'video' | 'audio' | 'text';
   mimeType: string | null;
   codecs: string | null;
   language: string | null;
+  languageName: string | null;
   label: string | null;
   channels: number | null;
   width: number | null;
   height: number | null;
-  /** False when this device can't decode it (e.g. DTS audio on most phones). */
+  forced: boolean;
+  /** False when this device can't decode it (rare: FFmpeg covers DTS / TrueHD; an unusual codec). */
   supported: boolean;
   selected: boolean;
 }
@@ -39,15 +45,22 @@ export interface IVideoProgress {
 
 export interface IVideoSurfaceHandle {
   seekTo(seconds: number): Promise<void>;
+  selectAudio(id: string): Promise<void>;
+  /** null: subtitles off. */
+  selectText(id: string | null): Promise<void>;
 }
 
 export interface IVideoSurfaceProps {
   ref?: Ref<IVideoSurfaceHandle>;
   source: IVideoSource | null;
   paused: boolean;
+  speed?: number;
+  /** 0..0.6 of the height: keeps subtitles above the controls while they show. */
+  subtitleLift?: number;
   style?: StyleProp<ViewStyle>;
-  onStatus?: (status: VideoStatus, isPlaying: boolean) => void;
-  /** About once a second while loaded. */
+  /** `playWhenReady` false: paused (by the app, or by the system, e.g. headphones unplugged). */
+  onStatus?: (status: VideoStatus, isPlaying: boolean, playWhenReady: boolean) => void;
+  /** About twice a second while loaded, and right after a seek. */
   onProgress?: (progress: IVideoProgress) => void;
   onTracks?: (tracks: IVideoTrack[]) => void;
   onError?: (message: string, code: string) => void;

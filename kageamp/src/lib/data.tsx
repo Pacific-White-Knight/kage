@@ -2,7 +2,7 @@ import {
   IAlbumCard, IAlbumDetail, IMusicAlbumDetail, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicPage, IMusicPlaylist,
   IMusicPlaylistDetail, IMusicSearchResult, IMusicTrack,
 } from '@media-ninja/shared';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
@@ -248,20 +248,35 @@ export const usePlaylists = (enabled = true) => {
 
 type LibKind = 'albums' | 'artists' | 'tracks';
 
-/** Library tabs: paged, A–Z, optionally downloaded only. */
-export const useLibraryPages = <T, >(kind: LibKind, opts: { downloadedOnly: boolean; enabled: boolean; artistId?: string }) => {
+/** How a library list is ordered and narrowed (the library copy's names; see library-view). */
+export interface ILibListQuery {
+  sort?: string;
+  desc?: boolean;
+  liked?: boolean;
+  genre?: string;
+  ratings?: number[];
+}
+
+/**
+ * Library tabs: paged, sorted and filtered by the library copy (A–Z from the server before the
+ * first sync), optionally downloaded only.
+ */
+export const useLibraryPages = <T, >(kind: LibKind, opts: { downloadedOnly: boolean; enabled: boolean; artistId?: string; list?: ILibListQuery }) => {
   const api = useApi();
   const { ready, offline } = useLibrary();
   const downloadedOnly = opts.downloadedOnly || offline;
+  const list = opts.list ?? {};
   return useInfiniteQuery({
-    queryKey: ['lib', kind, downloadedOnly, ready, opts.artistId ?? null],
+    queryKey: ['lib', kind, downloadedOnly, ready, opts.artistId ?? null, list],
     enabled: opts.enabled,
     initialPageParam: 0,
     getNextPageParam: nextOffset,
+    // Re-sorting keeps the old list up until the new one is there (no flash of the spinner).
+    placeholderData: keepPreviousData,
     queryFn: async ({ pageParam }): Promise<IMusicPage<T>> => {
       const limit = kind === 'tracks' ? 100 : PAGE;
       if (ready) {
-        const query = { offset: pageParam, limit, sort: 'title', downloadedOnly, artistId: opts.artistId };
+        const query = { offset: pageParam, limit, sort: 'title', ...list, downloadedOnly, artistId: opts.artistId };
         if (kind === 'albums') return AudioEngine.libAlbums(query) as Promise<IMusicPage<T>>;
         if (kind === 'artists') return AudioEngine.libArtists(query) as Promise<IMusicPage<T>>;
         return AudioEngine.libTracks(query) as Promise<IMusicPage<T>>;
@@ -271,6 +286,22 @@ export const useLibraryPages = <T, >(kind: LibKind, opts: { downloadedOnly: bool
       if (kind === 'artists') return api.artists({ offset: pageParam, limit }) as Promise<IMusicPage<T>>;
       return api.tracks({ offset: pageParam, limit }) as Promise<IMusicPage<T>>;
     },
+  });
+};
+
+/** The whole sorted, filtered Tracks list (playing from the Library plays all of it, not just the loaded pages). */
+export const libraryTrackList = async (downloadedOnly: boolean, list: ILibListQuery): Promise<IMusicTrack[]> =>
+  ((await AudioEngine.libTracks({ sort: 'title', ...list, downloadedOnly, limit: 5000 })) as IMusicPage<IMusicTrack>).items;
+
+/** Star counts and genres for the Tracks chips (library copy only). */
+export const useTrackFacets = (downloadedOnly: boolean, filters: { liked: boolean; genre: string | null }, enabled: boolean) => {
+  const { ready, offline } = useLibrary();
+  const dl = downloadedOnly || offline;
+  return useQuery({
+    queryKey: ['lib', 'trackFacets', dl, filters.liked, filters.genre, ready],
+    enabled: enabled && ready,
+    placeholderData: (prev) => prev,
+    queryFn: () => AudioEngine.libTrackFacets({ downloadedOnly: dl, liked: filters.liked, genre: filters.genre ?? undefined }),
   });
 };
 

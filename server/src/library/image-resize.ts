@@ -7,9 +7,10 @@ import { dataDirEnsure } from '../config/data-dir';
 /**
  * Downscaled copies of cached artwork (`/api/images/...?w=320`, `&f=webp` for WebP), made on first
  * request and kept on disk. Requested widths snap up to a fixed ladder so the cache stays small
- * and hit rates high. The web snaps to the same ladder (web/src/lib/art.ts).
+ * and hit rates high. The web snaps to the same ladder up to 1280 (web/src/lib/art.ts); 1920 and
+ * 2560 are for full-width backdrops on tablets.
  */
-export const IMAGE_WIDTHS = [96, 160, 240, 320, 480, 640, 960, 1280] as const;
+export const IMAGE_WIDTHS = [96, 160, 240, 320, 480, 640, 960, 1280, 1920, 2560] as const;
 
 export type ImageFormat = 'jpeg' | 'webp';
 

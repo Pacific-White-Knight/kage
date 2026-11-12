@@ -20,9 +20,11 @@ internal object LibrarySync {
     val db = LibraryDb.get(context)
     try {
       val (code, body, etag) = KageApi(context).getIfChanged("/api/music/sync", db.version())
+      val plays = playCountsSync(context, db)
       if (code == 304 || body == null) {
         db.markSynced()
-        Result(false, db.version(), null)
+        if (plays) onChanged?.invoke()
+        Result(plays, db.version(), null)
       } else {
         val json = JSONObject(body)
         if (!json.has("version") && etag != null) json.put("version", etag)
@@ -36,6 +38,24 @@ internal object LibrarySync {
     } catch (error: Exception) {
       Result(false, db.version(), error.message ?: "sync failed")
     }
+  }
+
+  /**
+   * Play counts ("Most played") come from their own endpoint, so listening doesn't change the
+   * catalogue's version. True when they changed. An older server without it: no counts, no error.
+   */
+  private fun playCountsSync(context: Context, db: LibraryDb): Boolean = try {
+    val (code, body, etag) = KageApi(context).getIfChanged("/api/music/play-counts", db.playCountsVersion())
+    if (code == 304 || body == null) {
+      false
+    } else {
+      db.replacePlayCounts(JSONObject(body), etag)
+      true
+    }
+  } catch (error: KageApi.NotSignedIn) {
+    throw error
+  } catch (_: Exception) {
+    false
   }
 
   /** Sync when the copy is older than [maxAgeMs] (service start, Android Auto). */

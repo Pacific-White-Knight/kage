@@ -11,6 +11,8 @@ const CAST_LIMIT = 12;
 const API_CONCURRENCY = 36;
 const IMAGE_CONCURRENCY = 16;
 const RETRY_MAX = 6;
+/** TMDB size for backdrops (see backdropDownload); every other image is w780 or smaller. */
+export const BACKDROP_SIZE = 'original';
 
 export interface ITmdbSearchHit {
   id: number;
@@ -180,6 +182,14 @@ export class TmdbService {
   async imageDownload(tmdbPath: string | null, destRelative: string, size = 'w780'): Promise<string | null> {
     if (!tmdbPath) return null;
     return this.images.run(() => this.imageAttempt(tmdbPath, destRelative, size, 0));
+  }
+
+  /**
+   * Backdrops at TMDB's full size (usually 1920 or 3840 wide) rather than w780: they fill tablet
+   * and TV screens, and /api/images resizes them down for everything smaller.
+   */
+  async backdropDownload(tmdbPath: string | null, destRelative: string): Promise<string | null> {
+    return this.imageDownload(tmdbPath, destRelative, BACKDROP_SIZE);
   }
 
   castImagePath(personId: number): string {

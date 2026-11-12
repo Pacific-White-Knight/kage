@@ -9,7 +9,8 @@ import { AlbumTile, ArtistRow, TrackRow } from '@/components/rows';
 import { Chip, Pressy, ToneBox } from '@/components/ui';
 import { useAudioLibrary } from '@/lib/audio';
 import { plural } from '@/lib/format';
-import { useLibrary, useLibraryPages, usePlaylists } from '@/lib/data';
+import { ILibListQuery, libraryTrackList, useLibrary, useLibraryPages, usePlaylists, useTrackFacets } from '@/lib/data';
+import { filterName, NATIVE_SORT, ratedChipLabel, sortLabel, SortTab, useLibraryView } from '@/lib/library-view';
 import { useNav } from '@/lib/nav';
 import { usePlaylistEdit } from '@/lib/playlists';
 import { trackItem, usePlayer } from '@/lib/player';
@@ -43,15 +44,33 @@ export default function LibraryScreen() {
   const player = usePlayer();
   const { flash, openSheet } = useUi();
   const edit = usePlaylistEdit();
-  const { offline, downloads } = useLibrary();
+  const { offline, downloads, ready } = useLibrary();
   const [tab, setTab] = useState<LibTab>('albums');
   const [downloadedChip, setDownloadedChip] = useState(false);
   // Offline shows only downloaded music, and the chip stays on.
   const downloadedOnly = downloadedChip || offline;
 
-  const albums = useLibraryPages<IAlbumCard>('albums', { downloadedOnly, enabled: tab === 'albums' });
-  const artists = useLibraryPages<IMusicArtist>('artists', { downloadedOnly, enabled: tab === 'artists' });
-  const tracks = useLibraryPages<IMusicTrack>('tracks', { downloadedOnly, enabled: tab === 'tracks' });
+  const { sorts, filters, setFilters } = useLibraryView();
+  const sortTab: SortTab | null = tab === 'albums' || tab === 'artists' || tab === 'tracks' ? tab : null;
+  const order = (which: SortTab): ILibListQuery => ({ sort: NATIVE_SORT[sorts[which][0]], desc: sorts[which][1] === -1 });
+  const trackQuery: ILibListQuery = {
+    ...order('tracks'), liked: filters.liked || undefined, genre: filters.genre ?? undefined, ratings: filters.ratings.length ? filters.ratings : undefined,
+  };
+  const albums = useLibraryPages<IAlbumCard>('albums', { downloadedOnly, enabled: tab === 'albums', list: order('albums') });
+  const artists = useLibraryPages<IMusicArtist>('artists', { downloadedOnly, enabled: tab === 'artists', list: order('artists') });
+  const tracks = useLibraryPages<IMusicTrack>('tracks', { downloadedOnly, enabled: tab === 'tracks', list: trackQuery });
+  const facets = useTrackFacets(downloadedOnly, filters, tab === 'tracks');
+  // The genre picked earlier stays a chip even when nothing in this view has it any more.
+  const genres = [...(facets.data?.genres ?? []).map((g) => g.name)];
+  if (filters.genre && !genres.some((g) => g.toLowerCase() === filters.genre?.toLowerCase())) genres.unshift(filters.genre);
+  const showRating = sorts.tracks[0] === 'rating' || filters.ratings.length > 0;
+  const trackSource = { kind: 'Library', name: filterName(filters, downloadedOnly ? 'Downloaded tracks' : 'All tracks'), nav: null };
+  /** Plays the whole sorted, filtered list from the tapped track (not only the pages loaded so far). */
+  const playFromList = async (index: number) => {
+    let list = allTracks;
+    if (ready && (tracks.data?.pages[0]?.total ?? 0) > allTracks.length) list = await libraryTrackList(downloadedOnly, trackQuery).catch(() => allTracks);
+    void player.playTracks(list.map(trackItem), index, trackSource);
+  };
   const playlists = usePlaylists(tab === 'playlists');
   const audio = useAudioLibrary(tab === 'audio');
   const downloadedAudio = new Set(downloads.filter((d) => d.kind === 'audio').map((d) => d.refId));
@@ -110,7 +129,8 @@ export default function LibraryScreen() {
             <TrackRow
               track={item.track}
               sub={`${item.track.artistName} · ${item.track.albumTitle}`}
-              onPress={() => void player.playTracks(allTracks.map(trackItem), item.index, { kind: 'Library', name: downloadedOnly ? 'Downloaded tracks' : 'All tracks', nav: null })}
+              showRating={showRating}
+              onPress={() => void playFromList(item.index)}
             />
           </View>
         );
@@ -159,12 +179,44 @@ export default function LibraryScreen() {
           <Text style={[styles.dlChipText, downloadedOnly && { color: colors.onAccent }]}>Downloaded</Text>
         </Pressable>
       </View>
-      <View style={styles.tabsRow}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingLeft: 20 }} style={{ flex: 1 }}>
-          {TABS.map((t) => <Chip key={t.key} label={t.label} variant="solid" active={tab === t.key} onPress={() => setTab(t.key)} />)}
-        </ScrollView>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 20 }}>
+        {TABS.map((t) => <Chip key={t.key} label={t.label} variant="solid" active={tab === t.key} onPress={() => setTab(t.key)} />)}
+      </ScrollView>
+      {/* The sort button (not for playlists or audio) and the count, under the tabs. */}
+      <View style={styles.sortRow}>
+        {sortTab ? (
+          <Pressable
+            onPress={() => openSheet({ kind: 'librarySort', tab: sortTab })}
+            style={({ pressed }) => [styles.sortButton, pressed && { backgroundColor: colors.surface2 }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort: ${sortLabel(sortTab, sorts[sortTab])}`}
+          >
+            <Icon name="sort" size={15} color={colors.text1} />
+            <Text style={styles.sortText}>{sortLabel(sortTab, sorts[sortTab])}</Text>
+          </Pressable>
+        ) : null}
         <Text style={styles.count}>{total}</Text>
       </View>
+      {tab === 'tracks' ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 20 }} style={{ marginTop: -6 }}>
+          <Chip small label="Liked" active={filters.liked} onPress={() => setFilters({ liked: !filters.liked })} />
+          <Chip
+            small
+            label={filters.ratings.length ? ratedChipLabel(filters.ratings) : 'Rated ▾'}
+            active={filters.ratings.length > 0}
+            onPress={() => (ready ? openSheet({ kind: 'libraryRated', downloadedOnly }) : flash('Ratings show once your library has synced'))}
+          />
+          {genres.map((genre) => (
+            <Chip
+              key={genre}
+              small
+              label={genre}
+              active={filters.genre?.toLowerCase() === genre.toLowerCase()}
+              onPress={() => setFilters({ genre: filters.genre?.toLowerCase() === genre.toLowerCase() ? null : genre })}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
     </View>
   );
 
@@ -190,7 +242,7 @@ export default function LibraryScreen() {
     <SafeAreaView style={styles.screen} edges={['top']}>
       <FlatList
         // A new section or filter starts at the top (an offline list can be much shorter).
-        key={`${tab}:${downloadedOnly}`}
+        key={`${tab}:${downloadedOnly}:${sortTab ? sorts[sortTab].join() : ''}:${tab === 'tracks' ? JSON.stringify(filters) : ''}`}
         data={rows}
         keyExtractor={(row, i) => (row.kind === 'albums' ? `a${row.pair[0]?.id}` : row.kind === 'audios' ? `au${row.pair[0]?.id}` : row.kind === 'artist' ? row.artist.id
           : row.kind === 'track' ? `${row.track.id}-${row.index}` : row.kind === 'playlist' ? row.playlist.id : row.kind === 'newPlaylist' ? 'new' : String(i))}
@@ -226,8 +278,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   dlChipText: { fontFamily: fonts.uiMedium, fontSize: 13, color: colors.text1 },
-  tabsRow: { flexDirection: 'row', alignItems: 'center' },
-  count: { fontFamily: fonts.mono, fontSize: 11, color: colors.text3, paddingLeft: 8, paddingRight: 20 },
+  sortRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, marginTop: -4, minHeight: 32 },
+  sortButton: { height: 32, marginLeft: -8, paddingHorizontal: 8, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sortText: { fontFamily: fonts.uiMedium, fontSize: 13, color: colors.text1 },
+  count: { marginLeft: 'auto', fontFamily: fonts.mono, fontSize: 11, color: colors.text3 },
   gridRow: { flexDirection: 'row', gap: 14, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 16 },
   playlistRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 72, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8 },
   playlistArt: {

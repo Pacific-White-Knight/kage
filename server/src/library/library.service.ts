@@ -4,6 +4,7 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import sharp from 'sharp';
 import { In, IsNull, Not, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
 import { dataDirEnsure } from '../config/data-dir';
@@ -56,6 +57,12 @@ const RATINGS_BACKFILL_START_MS = 2 * 60_000;
 const RATINGS_BACKFILL_EVERY_MS = 24 * 3600_000;
 const RATINGS_BACKFILL_STEP_MS = 1500;
 const RATINGS_BACKFILL_RETRY_MS = 3600_000;
+/** Full-size backdrop upgrade (see backdropsUpgrade): once, a minute after startup, a few at a time. */
+const BACKDROPS_UPGRADE_START_MS = 60_000;
+const BACKDROPS_UPGRADE_BATCH = 4;
+/** Width TMDB's w780 backdrops were saved at before backdrops were downloaded at full size. */
+const BACKDROP_OLD_WIDTH = 780;
+const BACKDROPS_UPGRADE_DONE = 'backdrops-original.done';
 
 @Injectable()
 export class LibraryService implements OnModuleInit, OnModuleDestroy {
@@ -65,6 +72,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private readonly ratingsInflight = new Map<string, Promise<boolean>>();
   private ratingsTimer: ReturnType<typeof setTimeout> | null = null;
   private ratingsBackfillRunning = false;
+  private backdropsTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
 
   constructor(
@@ -247,10 +255,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.destroyed = true;
     if (this.ratingsTimer) clearTimeout(this.ratingsTimer);
+    if (this.backdropsTimer) clearTimeout(this.backdropsTimer);
   }
 
   onModuleInit() {
     this.ratingsTimer = setTimeout(() => void this.ratingsBackfill(), RATINGS_BACKFILL_START_MS);
+    this.backdropsTimer = setTimeout(() => void this.backdropsUpgrade(), BACKDROPS_UPGRADE_START_MS);
     this.listBackfill = Promise.all([
       this.movieListFieldsBackfill().catch((err) => {
         this.logger.warn(`Movie list-field backfill failed: ${err instanceof Error ? err.message : err}`);
@@ -1196,7 +1206,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }) {
     const dest = this.artworkDest(kind, id, body.slot);
     let saved: string | null = null;
-    if (body.tmdbPath) saved = await this.tmdb.imageDownload(body.tmdbPath, dest);
+    if (body.tmdbPath) {
+      saved = body.slot === 'backdrop' ? await this.tmdb.backdropDownload(body.tmdbPath, dest) : await this.tmdb.imageDownload(body.tmdbPath, dest);
+    }
     else if (body.url) saved = await imageCacheWriteUrl(body.url, dest);
     if (!saved) throw new BadRequestException('Could not download that image');
     await this.artworkPathSet(kind, id, body.slot, saved);
@@ -1435,6 +1447,51 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     })().finally(() => this.ratingsInflight.delete(key));
     this.ratingsInflight.set(key, job);
     return job;
+  }
+
+  /**
+   * One-time: re-downloads backdrops saved at TMDB's w780 at full size (see
+   * TmdbService.backdropDownload). Only files exactly 780 px wide are replaced, so uploads and
+   * images picked from a URL stay. A file that fails is retried on the next startup; once all are
+   * done a marker in the data folder stops the pass for good.
+   */
+  private async backdropsUpgrade() {
+    const marker = path.join(dataDirEnsure(), BACKDROPS_UPGRADE_DONE);
+    if (this.destroyed || fs.existsSync(marker)) return;
+    const started = Date.now();
+    let upgraded = 0;
+    let failed = 0;
+    try {
+      const pick = (table: 'movies' | 'series') => `
+        SELECT backdropPath, json_extract(providerJson, '$.backdrop_path') AS tmdbPath FROM ${table}
+         WHERE backdropPath IS NOT NULL AND json_valid(providerJson) AND json_extract(providerJson, '$.backdrop_path') IS NOT NULL`;
+      const rows: Array<{ backdropPath: string; tmdbPath: string }> = [
+        ...(await this.movies.query(pick('movies'))),
+        ...(await this.series.query(pick('series'))),
+      ];
+      const needs: typeof rows = [];
+      for (const row of rows) {
+        const file = path.join(dataDirEnsure(), 'images', row.backdropPath);
+        if (!fs.existsSync(file)) continue;
+        try {
+          if ((await sharp(file).metadata()).width === BACKDROP_OLD_WIDTH) needs.push(row);
+        } catch {
+          /* unreadable: leave it */
+        }
+      }
+      if (needs.length) this.logger.log(`Backdrops: downloading ${needs.length} at full size`);
+      for (let at = 0; at < needs.length; at += BACKDROPS_UPGRADE_BATCH) {
+        if (this.destroyed) return;
+        const saved = await Promise.all(
+          needs.slice(at, at + BACKDROPS_UPGRADE_BATCH).map((row) => this.tmdb.backdropDownload(row.tmdbPath, row.backdropPath)),
+        );
+        for (const ok of saved) ok ? upgraded++ : failed++;
+      }
+      if (needs.length) this.logger.log(`Backdrops: ${upgraded} at full size, ${failed} failed (${Math.round((Date.now() - started) / 1000)}s)`);
+      if (!failed) fs.writeFileSync(marker, new Date().toISOString());
+    } catch (err) {
+      this.logger.warn(`Backdrop upgrade stopped after ${upgraded}: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   /**

@@ -7,7 +7,7 @@ export type IconName =
   | 'home' | 'library' | 'search' | 'download' | 'sliders' | 'back' | 'more' | 'play' | 'pause' | 'next' | 'prev'
   | 'shuffle' | 'repeat' | 'heart' | 'radio' | 'lyrics' | 'viz' | 'queue' | 'chevronDown' | 'close' | 'drag'
   | 'trash' | 'wifi' | 'cloudOff' | 'chevronRight' | 'retry' | 'downloaded' | 'failed'
-  | 'plus' | 'check' | 'back15' | 'fwd30' | 'moon';
+  | 'plus' | 'check' | 'back15' | 'fwd30' | 'moon' | 'sort' | 'arrowUp';
 
 interface IIconProps {
   name: IconName;
@@ -94,6 +94,12 @@ export const Icon = ({ name, size = 24, color = colors.text1, filled = false, st
         return <><Circle cx="12" cy="12" r="10" fill={colors.danger} /><Path d="M12 7v6M12 16.5v.5" stroke="#1A0000" strokeWidth={2.4} fill="none" strokeLinecap="round" /></>;
       case 'plus':
         return <Path d="M12 5v14M5 12h14" {...stroke} strokeWidth={strokeWidth ?? 2} />;
+      // Library sort button: down and up arrows side by side.
+      case 'sort':
+        return <Path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" {...stroke} strokeWidth={strokeWidth ?? 2} />;
+      // Sort sheet: the current direction (rotated 180° for descending).
+      case 'arrowUp':
+        return <Path d="M12 19V5M6 11l6-6 6 6" {...stroke} strokeWidth={strokeWidth ?? 2.2} />;
       case 'check':
         return <Path d="M5 12.5l4.5 4.5L19 7.5" {...stroke} strokeWidth={strokeWidth ?? 3} />;
       default:

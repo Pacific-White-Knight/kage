@@ -1,3 +1,4 @@
+import { KageNative } from '@modules/kage-player';
 import { ApiClient, ApiError, createApiClient, IUser, serverUrlNormalize } from '@media-ninja/shared';
 import * as Device from 'expo-device';
 import * as SecureStore from 'expo-secure-store';
@@ -23,6 +24,8 @@ interface ISessionContext {
   api: ApiClient | null;
   signIn: (serverUrl: string, username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Moves this app session to another profile on the same server (no password, like the web's picker). */
+  profileSwitch: (userId: string) => Promise<IUser>;
 }
 
 const SessionContext = createContext<ISessionContext | null>(null);
@@ -84,12 +87,31 @@ export const SessionProvider = ({ children }: { children: ReactNode }) => {
     setState({ status: 'signedOut', lastServerUrl: serverUrl });
   }, [state]);
 
+  const profileSwitch = useCallback(async (userId: string) => {
+    if (state.status !== 'signedIn') throw new Error('Not signed in');
+    const { serverUrl, token } = state;
+    const { user } = await createApiClient({ baseUrl: serverUrl, token }).profileSwitch(userId);
+    const stored: IStoredSession = { serverUrl, token, user };
+    await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(stored)).catch(() => {});
+    setState({ status: 'signedIn', ...stored });
+    return user;
+  }, [state]);
+
   const api = useMemo(
     () => (state.status === 'signedIn' ? createApiClient({ baseUrl: state.serverUrl, token: state.token }) : null),
     [state],
   );
 
-  const value = useMemo(() => ({ state, api, signIn, signOut }), [state, api, signIn, signOut]);
+  // The download service makes its own requests: it gets the server and token, and signing out
+  // holds downloads (they're kept, and continue after signing in again).
+  const nativeServer = state.status === 'signedIn' ? state.serverUrl : null;
+  const nativeToken = state.status === 'signedIn' ? state.token : null;
+  const settled = state.status !== 'loading';
+  useEffect(() => {
+    if (settled) void KageNative.configure(nativeServer, nativeToken);
+  }, [settled, nativeServer, nativeToken]);
+
+  const value = useMemo(() => ({ state, api, signIn, signOut, profileSwitch }), [state, api, signIn, signOut, profileSwitch]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 };
 

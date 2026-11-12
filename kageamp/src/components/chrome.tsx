@@ -125,7 +125,7 @@ const TABS: { key: TabKey; label: string; icon: IconName }[] = [
   { key: 'downloads', label: 'Downloads', icon: 'download' },
 ];
 
-/** Material-style bottom bar: gold-tinted pill behind the selected icon. */
+/** Bottom bar: the selected tab's icon and label turn gold (no pill behind it). */
 export const TabBar = () => {
   const { tab } = useUi();
   const nav = useNav();
@@ -140,10 +140,10 @@ export const TabBar = () => {
       {TABS.map((item) => {
         const active = tab === item.key;
         const dl = item.key === 'downloads';
-        const color = active ? colors.text1 : dl && running.length ? colors.accent : colors.text2;
+        const color = active ? colors.accent : colors.text2;
         return (
           <Pressable key={item.key} onPress={() => nav.goTab(item.key)} style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: active }}>
-            <View style={[styles.pill, active && { backgroundColor: colors.accentTint }]}>
+            <View style={styles.pill}>
               {dl && running.length ? (
                 <Svg width={30} height={30} viewBox="0 0 36 36" style={styles.ring}>
                   <Circle cx="18" cy="18" r="15" fill="none" stroke={colors.line} strokeWidth={2.5} />

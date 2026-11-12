@@ -5,6 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { PortalProvider } from '@/components/Portal';
+import { ToastProvider } from '@/components/Toast';
 import { SessionProvider, useSession } from '@/lib/session';
 import { colors } from '@/theme';
 
@@ -53,8 +55,13 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <QueryClientProvider client={queryClient}>
           <SessionProvider>
-            <StatusBar style="light" />
-            <RootStack />
+            {/* Toasts sit above sheets; both above the tab bar and the player. */}
+            <ToastProvider>
+              <PortalProvider>
+                <StatusBar style="light" />
+                <RootStack />
+              </PortalProvider>
+            </ToastProvider>
           </SessionProvider>
         </QueryClientProvider>
       </ThemeProvider>

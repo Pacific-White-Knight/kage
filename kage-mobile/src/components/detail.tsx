@@ -1,0 +1,266 @@
+import type { ICastMember, ITitleScore } from '@media-ninja/shared';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
+import { ReactNode } from 'react';
+import { Pressable, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+
+import { castTone, toneArt } from '@/lib/art';
+import { hueFor } from '@/lib/tone';
+import { colors, fonts } from '@/theme';
+
+import { Art } from './Art';
+import { BackIcon, MoreIcon, StarGlyph } from './icons';
+import { IPosterCard, PosterCard } from './PosterCard';
+import { useToast } from './Toast';
+import { SectionHeader, Soon } from './ui';
+
+/** Below this width the poster sits above the text instead of beside it. */
+export const DETAIL_STACK_WIDTH = 640;
+
+/** The sticky back and ⋯ buttons over the top of a detail page. */
+export const DetailChrome = ({ onMore }: { onMore?: () => void }) => (
+  <View style={styles.chrome}>
+    <Pressable
+      onPress={() => (router.canGoBack() ? router.back() : router.navigate('/'))}
+      style={({ pressed }) => [styles.round, pressed && styles.roundPressed]}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+    >
+      <BackIcon />
+    </Pressable>
+    {onMore ? (
+      <Pressable onPress={onMore} style={({ pressed }) => [styles.round, pressed && styles.roundPressed]} accessibilityRole="button" accessibilityLabel="More">
+        <MoreIcon size={18} />
+      </Pressable>
+    ) : null}
+  </View>
+);
+
+/** Backdrops are 16:9 (TMDB's). */
+const BACKDROP_RATIO = 9 / 16;
+
+/**
+ * The detail header: backdrop (or its radial placeholder) under the design's two gradients, the
+ * 220 px poster with what's under it, and the text column.
+ *
+ * The backdrop keeps its own 16:9 shape, full width and pinned to the top, and fades into the page
+ * at its bottom edge. It is never scaled up to the header's height: the header is usually taller
+ * than 16:9 (always in portrait), and covering it zoomed into the middle of the image. A header
+ * shorter than the image cuts off its bottom, never its sides.
+ */
+export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, children }: {
+  title: string;
+  backdropUrl: string | null | undefined;
+  posterUrl: string | null | undefined;
+  width: number;
+  belowPoster?: ReactNode;
+  children: ReactNode;
+}) => {
+  const stacked = width < DETAIL_STACK_WIDTH;
+  const posterWidth = stacked ? 160 : 220;
+  const hue = hueFor(title);
+  return (
+    <View style={styles.hero}>
+      {backdropUrl ? (
+        <View style={[styles.backdrop, { width, height: Math.round(width * BACKDROP_RATIO) }]}>
+          <Art url={backdropUrl} width={width} backdropHue={hue} outline={false} position="top" style={StyleSheet.absoluteFill} />
+          <LinearGradient colors={['#0B0B0D00', '#0B0B0D']} locations={[0.55, 1]} style={StyleSheet.absoluteFill} />
+        </View>
+      ) : (
+        <Art url={null} width={width} backdropHue={hue} outline={false} style={StyleSheet.absoluteFill} />
+      )}
+      <LinearGradient
+        colors={['#0B0B0D', '#0B0B0Dd9', '#0B0B0D33']}
+        locations={[0, 0.4, 0.8]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient colors={['#0B0B0D', '#0B0B0D00']} locations={[0, 0.5]} start={{ x: 0.5, y: 1 }} end={{ x: 0.5, y: 0 }} style={StyleSheet.absoluteFill} />
+      <View style={[styles.heroInner, stacked && styles.heroInnerStacked]}>
+        <View style={[styles.posterCol, { width: posterWidth }]}>
+          <Art url={posterUrl} width={posterWidth} tone={toneArt(hue, 0.36, 0.07)} radius={10} style={[styles.poster, { width: posterWidth, height: posterWidth * 1.5 }]}>
+            {posterUrl ? null : <Text style={styles.posterTitle} numberOfLines={5}>{title}</Text>}
+          </Art>
+          {belowPoster}
+        </View>
+        <View style={[styles.textCol, stacked && styles.textColStacked]}>{children}</View>
+      </View>
+    </View>
+  );
+};
+
+/** Big title, credit line, meta + rating chip. */
+export const DetailTitle = ({ title, credit, meta, rating, narrow }: {
+  title: string;
+  credit: string;
+  meta: string[];
+  rating: string | null | undefined;
+  narrow: boolean;
+}) => (
+  <>
+    <Text style={[styles.title, narrow && styles.titleNarrow]}>{title}</Text>
+    {credit ? <Text style={styles.credit}>{credit}</Text> : null}
+    <View style={styles.metaRow}>
+      {meta.filter(Boolean).map((value) => <Text key={value} style={styles.meta}>{value}</Text>)}
+      {rating ? <Text style={styles.ratingChip}>{rating}</Text> : null}
+    </View>
+  </>
+);
+
+/** IMDb score (or TMDB's when there's no IMDb one) and the not-yet-built "Rate" stars. */
+export const ScoreRow = ({ scores, score }: { scores?: ITitleScore[]; score?: number | null }) => {
+  const toast = useToast();
+  const imdb = scores?.find((row) => row.src === 'IMDb');
+  const chip = imdb ? { src: 'IMDb', value: imdb.value, bg: colors.imdb, fg: '#000' }
+    : score ? { src: 'TMDB', value: score.toFixed(1), bg: '#3B8F8A', fg: '#FFFFFF' } : null;
+  return (
+    <View style={styles.scoreRow}>
+      {chip ? (
+        <>
+          <View style={styles.scoreItem}>
+            <Text style={[styles.scoreSrc, { backgroundColor: chip.bg, color: chip.fg }]}>{chip.src}</Text>
+            <Text style={styles.scoreValue}>{chip.value}</Text>
+          </View>
+          <View style={styles.scoreDivider} />
+        </>
+      ) : null}
+      <Pressable onPress={() => toast('Your ratings are coming soon')} style={styles.rate} accessibilityRole="button" accessibilityLabel="Rate (coming soon)">
+        <Text style={styles.rateLabel}>Rate</Text>
+        <View style={styles.stars}>
+          {[1, 2, 3, 4, 5].map((n) => <View key={n} style={styles.star}><StarGlyph size={22} /></View>)}
+        </View>
+        <Soon />
+      </Pressable>
+    </View>
+  );
+};
+
+export const GenreChips = ({ genres }: { genres: string[] }) => (genres.length ? (
+  <View style={styles.genres}>
+    {genres.map((genre) => <View key={genre} style={styles.genre}><Text style={styles.genreText}>{genre}</Text></View>)}
+  </View>
+) : null);
+
+/** A grey 52 px action (Play from start, Trailer, ✓, download). */
+export const ActionButton = ({ onPress, label, children, square, style }: {
+  onPress: () => void;
+  label: string;
+  children?: ReactNode;
+  square?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) => (
+  <Pressable
+    onPress={onPress}
+    style={({ pressed }) => [styles.action, square && styles.actionSquare, pressed && { backgroundColor: '#ffffff2e' }, style]}
+    accessibilityRole="button"
+    accessibilityLabel={label}
+  >
+    {children ?? <Text style={styles.actionText}>{label}</Text>}
+  </Pressable>
+);
+
+export const Synopsis = ({ text, lines = 4 }: { text: string | null | undefined; lines?: number }) => (
+  text ? <Text style={styles.synopsis} numberOfLines={lines}>{text}</Text> : null
+);
+
+export const CastRow = ({ cast }: { cast: ICastMember[] }) => (cast.length ? (
+  <View style={styles.section}>
+    <SectionHeader title="Cast" count={String(cast.length)} />
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+      {cast.map((person, index) => (
+        <View key={`${person.name}:${index}`} style={styles.castCard}>
+          <Art url={person.photoUrl} width={112} tone={castTone(index)} radius={8} style={styles.castArt} />
+          <Text style={styles.castName}>{person.name}</Text>
+          {person.role ? <Text style={styles.castRole}>{person.role}</Text> : null}
+        </View>
+      ))}
+    </ScrollView>
+  </View>
+) : null);
+
+export const SimilarRow = ({ cards }: { cards: IPosterCard[] }) => (cards.length ? (
+  <View style={[styles.section, styles.similar]}>
+    <SectionHeader title="More like this" />
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+      {cards.map((card) => <PosterCard key={card.key} card={card} width={140} titleSize={15} />)}
+    </ScrollView>
+  </View>
+) : null);
+
+export const detailStyles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 4 },
+  play: {
+    height: 52, paddingHorizontal: 24, borderRadius: 10, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', gap: 10,
+  },
+  playSplit: { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
+  playText: { fontFamily: fonts.uiSemi, fontSize: 16, color: colors.onAccent },
+  version: {
+    height: 52, paddingLeft: 12, paddingRight: 14, borderTopRightRadius: 10, borderBottomRightRadius: 10, backgroundColor: colors.accent,
+    borderLeftWidth: 1, borderLeftColor: '#1A120033', flexDirection: 'row', alignItems: 'center', gap: 8,
+  },
+  versionText: { fontFamily: fonts.monoMedium, fontSize: 12, color: colors.onAccent },
+  versionCaret: { fontSize: 10, color: colors.onAccent },
+  progressBox: { gap: 8 },
+  progressLabel: { fontFamily: fonts.mono, fontSize: 12, color: colors.text2 },
+  watchedBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  watchedText: { fontFamily: fonts.ui, fontSize: 14, color: colors.text1 },
+});
+
+const styles = StyleSheet.create({
+  chrome: {
+    position: 'absolute', left: 24, right: 24, top: 12, zIndex: 5, flexDirection: 'row', justifyContent: 'space-between',
+  },
+  round: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: '#0B0B0Dcc', borderWidth: 1, borderColor: colors.outline,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  roundPressed: { backgroundColor: colors.surface2 },
+  hero: { overflow: 'hidden' },
+  backdrop: { position: 'absolute', top: 0, left: 0, backgroundColor: colors.bg },
+  heroInner: { flexDirection: 'row', alignItems: 'flex-start', gap: 32, paddingTop: 76, paddingHorizontal: 32, paddingBottom: 28 },
+  heroInnerStacked: { flexDirection: 'column', gap: 24 },
+  posterCol: { gap: 12 },
+  poster: {
+    justifyContent: 'flex-end', padding: 14,
+    elevation: 18, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 30, shadowOffset: { width: 0, height: 24 },
+  },
+  posterTitle: { fontFamily: fonts.display, fontSize: 20, lineHeight: 20, color: '#ffffffcc' },
+  textCol: { flex: 1, minWidth: 0, gap: 14 },
+  textColStacked: { flex: 0, alignSelf: 'stretch' },
+  title: { fontFamily: fonts.display, fontSize: 48, lineHeight: 50, letterSpacing: -1.44, color: colors.text1 },
+  titleNarrow: { fontSize: 36, lineHeight: 38, letterSpacing: -1.08 },
+  credit: { fontFamily: fonts.ui, fontSize: 15, color: colors.text2, marginTop: -4 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', rowGap: 8, columnGap: 14 },
+  meta: { fontFamily: fonts.mono, fontSize: 12, color: colors.text2 },
+  ratingChip: {
+    fontFamily: fonts.mono, fontSize: 12, color: colors.text1, borderWidth: 1, borderColor: colors.text4, borderRadius: 4,
+    paddingVertical: 1, paddingHorizontal: 6,
+  },
+  scoreRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', rowGap: 10, columnGap: 18 },
+  scoreItem: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scoreSrc: {
+    fontFamily: fonts.monoMedium, fontSize: 10, letterSpacing: 0.4, paddingVertical: 2, paddingHorizontal: 6, borderRadius: 3, overflow: 'hidden',
+  },
+  scoreValue: { fontFamily: fonts.uiSemi, fontSize: 15, color: colors.text1 },
+  scoreDivider: { width: 1, height: 20, backgroundColor: colors.line },
+  rate: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rateLabel: { fontFamily: fonts.ui, fontSize: 13, color: colors.text2 },
+  stars: { flexDirection: 'row' },
+  star: { paddingVertical: 6, paddingHorizontal: 3 },
+  genres: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  genre: { height: 30, paddingHorizontal: 10, borderRadius: 4, backgroundColor: '#ffffff14', justifyContent: 'center' },
+  genreText: { fontFamily: fonts.ui, fontSize: 13, color: colors.text1 },
+  action: { height: 52, paddingHorizontal: 20, borderRadius: 10, backgroundColor: '#ffffff1f', alignItems: 'center', justifyContent: 'center' },
+  actionSquare: { width: 52, minWidth: 52, paddingHorizontal: 0 },
+  actionText: { fontFamily: fonts.uiMedium, fontSize: 15, color: colors.text1 },
+  synopsis: { maxWidth: 680, marginTop: 6, fontFamily: fonts.ui, fontSize: 16, lineHeight: 25.6, color: colors.body },
+  section: { paddingTop: 32, gap: 14 },
+  similar: { paddingBottom: 36 },
+  row: { paddingHorizontal: 32, gap: 16 },
+  castCard: { width: 112 },
+  castArt: { width: 112, height: 140 },
+  castName: { fontFamily: fonts.uiMedium, fontSize: 13, lineHeight: 17, color: colors.text1, marginTop: 8 },
+  castRole: { fontFamily: fonts.ui, fontSize: 12, lineHeight: 16, color: colors.text3, marginTop: 2 },
+});

@@ -186,8 +186,10 @@ export const Toggle = ({ on, onPress, disabled }: { on: boolean; onPress?: () =>
 );
 
 /** Pill chip (moods, library tabs, filters). */
-export const Chip = ({ label, active, onPress, icon, variant = 'outline' }: {
+export const Chip = ({ label, active, onPress, icon, variant = 'outline', small = false }: {
   label: string; active: boolean; onPress?: () => void; icon?: ReactNode; variant?: 'outline' | 'solid';
+  /** The Tracks filter chips: 30 px, 13 px text, clear when off. */
+  small?: boolean;
 }) => {
   const solid = variant === 'solid';
   return (
@@ -197,11 +199,24 @@ export const Chip = ({ label, active, onPress, icon, variant = 'outline' }: {
         styles.chip,
         solid
           ? { backgroundColor: active ? colors.text1 : colors.surface2, borderColor: 'transparent', height: 34 }
-          : { backgroundColor: active ? colors.accent : colors.surface2, borderColor: active ? colors.accent : colors.line },
+          : { backgroundColor: active ? colors.accent : small ? 'transparent' : colors.surface2, borderColor: active ? colors.accent : colors.line },
+        small && { height: 30, paddingHorizontal: 12, gap: 6 },
       ]}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
     >
       {icon}
-      <Text style={[styles.chipText, { color: solid ? (active ? colors.bg : colors.text2) : (active ? colors.onAccent : colors.text1) }]}>{label}</Text>
+      {/* One line, never squeezed: "City pop" was wrapping and clipping in the scrolling row. */}
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.chipText,
+          small && { fontSize: 13 },
+          { color: solid ? (active ? colors.bg : colors.text2) : (active ? colors.onAccent : colors.text1) },
+        ]}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 };
@@ -230,8 +245,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    flexShrink: 0,
   },
-  chipText: { fontFamily: fonts.uiMedium, fontSize: 14 },
+  chipText: { fontFamily: fonts.uiMedium, fontSize: 14, flexShrink: 0 },
   soon: { paddingHorizontal: 6, height: 18, borderRadius: 4, backgroundColor: colors.surface3, justifyContent: 'center' },
   soonText: { fontFamily: fonts.monoMedium, fontSize: 9, letterSpacing: 0.9, color: colors.text2 },
   sectionRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingHorizontal: 20 },

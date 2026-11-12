@@ -29,6 +29,7 @@ internal class LibraryDb private constructor(context: Context) :
     db.execSQL("CREATE INDEX tracks_artist ON tracks(artistId)")
     db.execSQL("CREATE INDEX albums_artist ON albums(artistId)")
     db.execSQL("CREATE TABLE likes (trackId TEXT PRIMARY KEY, pos INTEGER)")
+    statsTablesCreate(db)
     db.execSQL("CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, pos INTEGER)")
     db.execSQL("CREATE TABLE playlist_tracks (playlistId TEXT, trackId TEXT, pos INTEGER)")
     db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -53,6 +54,12 @@ internal class LibraryDb private constructor(context: Context) :
     db.execSQL("CREATE TABLE IF NOT EXISTS audio_part_sizes (partId TEXT PRIMARY KEY, size INTEGER)")
   }
 
+  /** This profile's star ratings (from the sync) and play counts (from /api/music/play-counts). */
+  private fun statsTablesCreate(db: SQLiteDatabase) {
+    db.execSQL("CREATE TABLE IF NOT EXISTS ratings (trackId TEXT PRIMARY KEY, stars INTEGER NOT NULL)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS play_counts (trackId TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+  }
+
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
     // Downloads are kept; the catalogue is a cache, so clearing its version forces a full re-sync.
     if (oldVersion < 2) {
@@ -61,6 +68,7 @@ internal class LibraryDb private constructor(context: Context) :
     }
     if (oldVersion < 3) db.execSQL("ALTER TABLE artists ADD COLUMN imageUrl TEXT")
     if (oldVersion < 4) audioTablesCreate(db)
+    if (oldVersion < 5) statsTablesCreate(db)
     db.execSQL("DELETE FROM meta")
   }
 
@@ -75,13 +83,19 @@ internal class LibraryDb private constructor(context: Context) :
     val db = writableDatabase
     db.beginTransaction()
     try {
-      for (t in listOf("artists", "albums", "tracks", "likes", "playlists", "playlist_tracks")) db.delete(t, null, null)
+      for (t in listOf("artists", "albums", "tracks", "likes", "ratings", "playlists", "playlist_tracks")) db.delete(t, null, null)
       insertColumns(db, "artists", json.getJSONObject("artists"))
       insertColumns(db, "albums", json.getJSONObject("albums"))
       insertColumns(db, "tracks", json.getJSONObject("tracks"))
       val likes = json.getJSONArray("likes")
       for (i in 0 until likes.length()) {
         db.insert("likes", null, ContentValues().apply { put("trackId", likes.getString(i)); put("pos", i) })
+      }
+      json.optJSONObject("ratings")?.let { ratings ->
+        for (trackId in ratings.keys()) {
+          val stars = ratings.optInt(trackId, 0)
+          if (stars in 1..5) db.insert("ratings", null, ContentValues().apply { put("trackId", trackId); put("stars", stars) })
+        }
       }
       val lists = json.getJSONArray("playlists")
       for (i in 0 until lists.length()) {
@@ -97,6 +111,28 @@ internal class LibraryDb private constructor(context: Context) :
       }
       setMeta(db, "version", json.getString("version"))
       setMeta(db, "syncedAt", System.currentTimeMillis().toString())
+      db.setTransactionSuccessful()
+    } finally {
+      db.endTransaction()
+    }
+  }
+
+  fun playCountsVersion(): String? = meta("playsVersion")
+
+  /** Replaces the play counts ({ counts: { trackId: n } }). */
+  fun replacePlayCounts(json: JSONObject, version: String?) {
+    val db = writableDatabase
+    db.beginTransaction()
+    try {
+      db.delete("play_counts", null, null)
+      val counts = json.optJSONObject("counts")
+      if (counts != null) {
+        val stmt = db.compileStatement("INSERT OR REPLACE INTO play_counts (trackId, n) VALUES (?, ?)")
+        for (trackId in counts.keys()) {
+          stmt.clearBindings(); stmt.bindString(1, trackId); stmt.bindLong(2, counts.optLong(trackId, 0)); stmt.executeInsert()
+        }
+      }
+      if (version != null) setMeta(db, "playsVersion", version)
       db.setTransactionSuccessful()
     } finally {
       db.endTransaction()
@@ -199,13 +235,20 @@ internal class LibraryDb private constructor(context: Context) :
 
   private val downloadedExpr = "EXISTS (SELECT 1 FROM download_files df WHERE df.trackId = t.id)"
 
-  private val trackSelect = """
-    SELECT t.id, t.title, t.duration, t.trackNumber, t.discNumber, t.genre, t.albumId, a.title AS albumTitle,
-           t.artistId, ar.name AS artistName, COALESCE(t.coverUrl, a.coverUrl) AS coverUrl,
-           COALESCE(t.coverColor, a.coverColor) AS coverColor, t.size, t.loudness, t.peak, $downloadedExpr AS downloaded
+  private val trackFrom = """
       FROM tracks t
       JOIN albums a ON a.id = t.albumId
       LEFT JOIN artists ar ON ar.id = t.artistId
+      LEFT JOIN ratings r ON r.trackId = t.id
+      LEFT JOIN play_counts pc ON pc.trackId = t.id
+  """
+
+  private val trackSelect = """
+    SELECT t.id, t.title, t.duration, t.trackNumber, t.discNumber, t.genre, t.albumId, a.title AS albumTitle,
+           t.artistId, ar.name AS artistName, COALESCE(t.coverUrl, a.coverUrl) AS coverUrl,
+           COALESCE(t.coverColor, a.coverColor) AS coverColor, t.size, t.loudness, t.peak, $downloadedExpr AS downloaded,
+           r.stars AS rating, COALESCE(pc.n, 0) AS plays
+      $trackFrom
   """
 
   private val albumSelect = """
@@ -224,7 +267,11 @@ internal class LibraryDb private constructor(context: Context) :
       FROM artists ar
   """
 
-  fun albums(offset: Int, limit: Int, sort: String, q: String?, downloadedOnly: Boolean, artistId: String?): Map<String, Any?> {
+  /**
+   * Albums by `sort` (title | artist | year | added); `desc` reverses the main key only (ties stay
+   * A–Z). Null `desc` is each sort's natural direction: newest first for year and added.
+   */
+  fun albums(offset: Int, limit: Int, sort: String, q: String?, downloadedOnly: Boolean, artistId: String?, desc: Boolean? = null): Map<String, Any?> {
     val where = mutableListOf<String>()
     val args = mutableListOf<String>()
     if (!q.isNullOrBlank()) {
@@ -234,28 +281,41 @@ internal class LibraryDb private constructor(context: Context) :
     if (artistId != null) { where += "a.artistId = ?"; args += artistId }
     if (downloadedOnly) where += "EXISTS (SELECT 1 FROM tracks t WHERE t.albumId = a.id AND $downloadedExpr)"
     val clause = if (where.isEmpty()) "" else "WHERE ${where.joinToString(" AND ")}"
+    val down = desc ?: (sort == "added" || sort == "year")
+    val dir = if (down) "DESC" else "ASC"
     val order = when (sort) {
-      "added" -> "a.createdAt DESC, a.title COLLATE NOCASE"
-      "artist" -> "ar.name COLLATE NOCASE, a.year, a.title COLLATE NOCASE"
-      "year" -> "a.year IS NULL, a.year DESC, a.title COLLATE NOCASE"
-      else -> "a.title COLLATE NOCASE"
+      "added" -> "a.createdAt $dir, a.title COLLATE NOCASE"
+      "artist" -> "ar.name COLLATE NOCASE $dir, a.year, a.title COLLATE NOCASE"
+      "year" -> "a.year IS NULL, a.year $dir, a.title COLLATE NOCASE"
+      else -> "a.title COLLATE NOCASE $dir"
     }
     val items = rows("$albumSelect $clause ORDER BY $order LIMIT $limit OFFSET $offset", args, ::albumMap)
     val total = count("SELECT COUNT(*) FROM albums a LEFT JOIN artists ar ON ar.id = a.artistId $clause", args.toTypedArray())
     return page(items, total, offset, limit)
   }
 
-  fun artists(offset: Int, limit: Int, q: String?, downloadedOnly: Boolean): Map<String, Any?> {
+  /** Artists by `sort` (name | added: their newest album); `desc` as for [albums]. */
+  fun artists(offset: Int, limit: Int, q: String?, downloadedOnly: Boolean, sort: String? = null, desc: Boolean? = null): Map<String, Any?> {
     val where = mutableListOf<String>()
     val args = mutableListOf<String>()
     if (!q.isNullOrBlank()) { where += "ar.name LIKE ? ESCAPE '\\'"; args += like(q) }
     if (downloadedOnly) where += "EXISTS (SELECT 1 FROM tracks t WHERE t.artistId = ar.id AND $downloadedExpr)"
     val clause = if (where.isEmpty()) "" else "WHERE ${where.joinToString(" AND ")}"
-    val items = rows("$artistSelect $clause ORDER BY ar.name COLLATE NOCASE LIMIT $limit OFFSET $offset", args, ::artistMap)
+    val added = sort == "added"
+    val dir = if (desc ?: added) "DESC" else "ASC"
+    val order = if (added) {
+      "(SELECT MAX(a.createdAt) FROM albums a WHERE a.artistId = ar.id) $dir, ar.name COLLATE NOCASE"
+    } else {
+      "ar.name COLLATE NOCASE $dir"
+    }
+    val items = rows("$artistSelect $clause ORDER BY $order LIMIT $limit OFFSET $offset", args, ::artistMap)
     return page(items, count("SELECT COUNT(*) FROM artists ar $clause", args.toTypedArray()), offset, limit)
   }
 
-  fun tracks(offset: Int, limit: Int, q: String?, downloadedOnly: Boolean, artistId: String?, sort: String?): Map<String, Any?> {
+  /** The Tracks tab's filters (they combine). `ratings`: star counts to keep, 0 = unrated. */
+  data class TrackFilter(val liked: Boolean = false, val genre: String? = null, val ratings: List<Int> = emptyList())
+
+  private fun trackWhere(q: String?, downloadedOnly: Boolean, artistId: String?, filter: TrackFilter, withRatings: Boolean = true): Pair<String, List<String>> {
     val where = mutableListOf<String>()
     val args = mutableListOf<String>()
     if (!q.isNullOrBlank()) {
@@ -264,14 +324,56 @@ internal class LibraryDb private constructor(context: Context) :
     }
     if (artistId != null) { where += "t.artistId = ?"; args += artistId }
     if (downloadedOnly) where += downloadedExpr
-    val clause = if (where.isEmpty()) "" else "WHERE ${where.joinToString(" AND ")}"
-    val order = if (sort == "album") {
-      "a.year IS NULL, a.year, a.title COLLATE NOCASE, COALESCE(t.discNumber, 1), COALESCE(t.trackNumber, 999)"
-    } else {
-      "t.title COLLATE NOCASE, ar.name COLLATE NOCASE"
+    if (filter.liked) where += "EXISTS (SELECT 1 FROM likes l WHERE l.trackId = t.id)"
+    if (!filter.genre.isNullOrBlank()) { where += "t.genre = ? COLLATE NOCASE"; args += filter.genre }
+    val stars = filter.ratings.filter { it in 0..5 }.distinct()
+    if (withRatings && stars.isNotEmpty()) where += "COALESCE(r.stars, 0) IN (${stars.joinToString(",")})"
+    return Pair(if (where.isEmpty()) "" else "WHERE ${where.joinToString(" AND ")}", args)
+  }
+
+  /**
+   * Tracks by `sort`: title | artist | albumTitle | added | rating | plays | duration, or "album"
+   * (an artist's catalogue in album order, for Play / Shuffle). `desc` reverses the main key;
+   * null is the natural direction (newest, highest, most played first).
+   */
+  fun tracks(
+    offset: Int, limit: Int, q: String?, downloadedOnly: Boolean, artistId: String?, sort: String?,
+    desc: Boolean? = null, filter: TrackFilter = TrackFilter(),
+  ): Map<String, Any?> {
+    val (clause, args) = trackWhere(q, downloadedOnly, artistId, filter)
+    val dir = if (desc ?: (sort == "added" || sort == "rating" || sort == "plays")) "DESC" else "ASC"
+    val albumOrder = "COALESCE(t.discNumber, 1), COALESCE(t.trackNumber, 999)"
+    val order = when (sort) {
+      "album" -> "a.year IS NULL, a.year, a.title COLLATE NOCASE, $albumOrder"
+      "artist" -> "ar.name COLLATE NOCASE $dir, a.title COLLATE NOCASE, $albumOrder"
+      "albumTitle" -> "a.title COLLATE NOCASE $dir, $albumOrder"
+      "added" -> "a.createdAt $dir, a.title COLLATE NOCASE, $albumOrder"
+      "rating" -> "COALESCE(r.stars, 0) $dir, t.title COLLATE NOCASE"
+      "plays" -> "COALESCE(pc.n, 0) $dir, t.title COLLATE NOCASE"
+      "duration" -> "t.duration IS NULL, t.duration $dir, t.title COLLATE NOCASE"
+      else -> "t.title COLLATE NOCASE $dir, ar.name COLLATE NOCASE"
     }
     val items = rows("$trackSelect $clause ORDER BY $order LIMIT $limit OFFSET $offset", args, ::trackMap)
-    return page(items, count("SELECT COUNT(*) FROM tracks t JOIN albums a ON a.id = t.albumId LEFT JOIN artists ar ON ar.id = t.artistId $clause", args.toTypedArray()), offset, limit)
+    return page(items, count("SELECT COUNT(*) $trackFrom $clause", args.toTypedArray()), offset, limit)
+  }
+
+  /**
+   * What the Tracks tab's chips offer under the other filters: tracks per star count (0 = unrated;
+   * the rating filter itself left out, so its counts don't hide each other) and the genres.
+   */
+  fun trackFacets(downloadedOnly: Boolean, filter: TrackFilter): Map<String, Any?> {
+    val (clause, args) = trackWhere(null, downloadedOnly, null, filter, withRatings = false)
+    val ratings = mutableMapOf<String, Int>()
+    readableDatabase.rawQuery("SELECT COALESCE(r.stars, 0) AS s, COUNT(*) $trackFrom $clause GROUP BY s", args.toTypedArray()).use { c ->
+      while (c.moveToNext()) ratings[c.getInt(0).toString()] = c.getInt(1)
+    }
+    val (genreClause, genreArgs) = trackWhere(null, downloadedOnly, null, TrackFilter())
+    val genreWhere = (if (genreClause.isEmpty()) "WHERE" else "$genreClause AND") + " t.genre IS NOT NULL AND TRIM(t.genre) <> ''"
+    val genres = rows(
+      "SELECT MIN(t.genre) AS genre, COUNT(*) AS n $trackFrom $genreWhere GROUP BY t.genre COLLATE NOCASE ORDER BY MIN(t.genre) COLLATE NOCASE",
+      genreArgs,
+    ) { c -> mapOf("name" to c.str("genre"), "trackCount" to c.int("n")) }
+    return mapOf("ratings" to ratings, "genres" to genres)
   }
 
   /** IMusicAlbumDetail: album card + tracks (album order) + more by the artist. Null if unknown. */
@@ -429,6 +531,7 @@ internal class LibraryDb private constructor(context: Context) :
     "artistName" to (c.str("artistName") ?: ""), "coverUrl" to c.str("coverUrl"), "coverColor" to c.str("coverColor"),
     "size" to c.longOrNull("size"), "loudness" to c.dblOrNull("loudness"), "peak" to c.dblOrNull("peak"),
     "downloaded" to (c.int("downloaded") == 1),
+    "rating" to c.intOrNull("rating"), "plays" to c.int("plays"),
   )
 
   private fun <T> rows(sql: String, args: List<String>, map: (Cursor) -> T): List<T> =
@@ -439,7 +542,7 @@ internal class LibraryDb private constructor(context: Context) :
   private fun like(q: String) = "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
   companion object {
-    private const val VERSION = 4
+    private const val VERSION = 5
 
     @Volatile private var instance: LibraryDb? = null
 

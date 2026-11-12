@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ConnectionProvider } from '@/lib/connection';
 import { LibraryProvider } from '@/lib/data';
+import { LibraryViewProvider } from '@/lib/library-view';
 import { PlayerProvider } from '@/lib/player';
 import { SessionProvider, useSession } from '@/lib/session';
 import { UiProvider } from '@/lib/ui';
@@ -61,8 +62,10 @@ export default function RootLayout() {
               <LibraryProvider>
                 <PlayerProvider>
                   <UiProvider>
-                    <StatusBar style="light" />
-                    <RootStack />
+                    <LibraryViewProvider>
+                      <StatusBar style="light" />
+                      <RootStack />
+                    </LibraryViewProvider>
                   </UiProvider>
                 </PlayerProvider>
               </LibraryProvider>

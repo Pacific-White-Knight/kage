@@ -5,6 +5,7 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import fs from 'fs';
 import path from 'path';
+import sharp from 'sharp';
 import { ActivityLogger } from './activity/activity.logger';
 import { AppModule } from './app.module';
 import { appConfigResolved } from './config/app-config';
@@ -12,6 +13,10 @@ import { dataDirEnsure } from './config/data-dir';
 
 async function bootstrap() {
   dataDirEnsure();
+  // libvips keeps the last 20 images it read open (memory-mapped). On Windows a mapped file can't
+  // be rewritten (open fails with UNKNOWN / ERROR_USER_MAPPED_FILE), so replacing artwork that had
+  // just been resized for /api/images failed. Resized copies are cached on disk anyway.
+  sharp.cache({ files: 0 });
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
   app.useLogger(app.get(ActivityLogger));
   const config = appConfigResolved();

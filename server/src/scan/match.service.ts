@@ -289,7 +289,7 @@ export class MatchService {
     movie.overview = detail.overview;
     movie.providerJson = JSON.stringify(detail.raw);
     movie.posterPath = await this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`) || movie.posterPath;
-    movie.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`) || movie.backdropPath;
+    movie.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`) || movie.backdropPath;
     await this.tmdb.castImagesDownload(detail.raw);
     return this.movies.save(movie);
   }
@@ -302,7 +302,7 @@ export class MatchService {
     series.overview = detail.overview;
     series.providerJson = JSON.stringify(detail.raw);
     series.posterPath = await this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`) || series.posterPath;
-    series.backdropPath = await this.tmdb.imageDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`) || series.backdropPath;
+    series.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`) || series.backdropPath;
     await this.tmdb.castImagesDownload(detail.raw);
     await this.series.save(series);
     await this.seriesImagesBackfill(series);
@@ -645,7 +645,7 @@ export class MatchService {
     }
     const [posterPath, backdropPath] = await Promise.all([
       this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`),
-      this.tmdb.imageDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`),
+      this.tmdb.backdropDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`),
       this.tmdb.castImagesDownload(detail.raw),
     ]);
     movie.posterPath = posterPath;
@@ -673,7 +673,7 @@ export class MatchService {
     }
     const [posterPath, backdropPath] = await Promise.all([
       this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`),
-      this.tmdb.imageDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`),
+      this.tmdb.backdropDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`),
       this.tmdb.castImagesDownload(detail.raw),
     ]);
     series.posterPath = posterPath;

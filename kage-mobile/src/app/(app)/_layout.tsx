@@ -1,15 +1,57 @@
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
+import { useState } from 'react';
+import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from '@/theme';
+import { OfflineBanner } from '@/components/OfflineBanner';
+import { TabBar } from '@/components/TabBar';
+import { ConnectivityProvider, useConnectivity } from '@/lib/connectivity';
+import { DownloadsProvider } from '@/lib/downloads';
+import { LibraryStateProvider } from '@/lib/library-state';
+import { TabKey, tabOfPath } from '@/lib/tabs';
+import { colors, TAB_BAR_HEIGHT } from '@/theme';
+
+/**
+ * Signed-in shell: one stack (the tabs, detail pages, settings, the player) with the tab bar drawn
+ * over its bottom edge and the offline banner above it. Tab roots and detail pages leave room for
+ * the bar; the player covers it and hides it.
+ */
+const Shell = () => {
+  const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const { offline } = useConnectivity();
+  const pathTab = tabOfPath(pathname);
+  // A detail page keeps the tab it was opened from highlighted; Settings highlights none.
+  const [lastTab, setLastTab] = useState<TabKey>('home');
+  if (pathTab && pathTab !== lastTab) setLastTab(pathTab);
+  const inPlayer = pathname === '/play';
+  const banner = offline && !inPlayer;
+  const page = { backgroundColor: colors.bg, paddingTop: banner ? 0 : insets.top, paddingBottom: TAB_BAR_HEIGHT + insets.bottom };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      {banner ? <View style={{ paddingTop: insets.top }}><OfflineBanner /></View> : null}
+      <Stack screenOptions={{ headerShown: false, contentStyle: page }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="movie/[id]" />
+        <Stack.Screen name="show/[id]" />
+        <Stack.Screen name="settings" />
+        {/* Full screen, no slide-in: the player rotates to landscape as it opens. */}
+        <Stack.Screen name="play" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
+      </Stack>
+      {inPlayer ? null : <TabBar active={pathname === '/settings' ? null : pathTab ?? lastTab} />}
+    </View>
+  );
+};
 
 export default function AppLayout() {
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="movie/[id]" />
-      <Stack.Screen name="show/[id]" />
-      {/* Full screen, no slide-in: the player rotates to landscape as it opens. */}
-      <Stack.Screen name="play" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
-    </Stack>
+    <ConnectivityProvider>
+      <DownloadsProvider>
+        <LibraryStateProvider>
+          <Shell />
+        </LibraryStateProvider>
+      </DownloadsProvider>
+    </ConnectivityProvider>
   );
 }

@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IMovieCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback,
+  IMovieBrowsePage, IMovieCard, ISearchQuickResult, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -30,6 +30,19 @@ export interface IApiClientOptions {
   token?: string | null;
   /** Abort requests after this many ms (default 15s). */
   timeoutMs?: number;
+}
+
+export interface IMoviesBrowseQuery {
+  status?: MovieBrowseStatus;
+  genres?: string[];
+  decades?: number[];
+  ratings?: string[];
+  quality?: string[];
+  sort?: 'added' | 'title' | 'year' | 'score' | 'runtime';
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+  facets?: boolean;
 }
 
 export const serverUrlNormalize = (raw: string): string => {
@@ -153,17 +166,50 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     // Video (kage-mobile)
     home: () => request<IVideoHome>('/api/home'),
     movie: (id: string) => request<IMovieCard>(`/api/movies/${encodeURIComponent(id)}`),
+    movieSimilar: (id: string) => request<IMovieCard[]>(`/api/movies/${encodeURIComponent(id)}/similar`),
+    /** Every show (list cards: genres, counts; no seasons). */
+    shows: () => request<ISeriesCard[]>('/api/series'),
     /** A show with its seasons, episodes and their files. */
     show: (id: string) => request<ISeriesCard>(`/api/series/${encodeURIComponent(id)}`),
     /** Native players get the original file (direct play), never a transcode. */
     videoPlayback: (fileId: string, startSeconds = 0) => request<IVideoPlayback>(
       `/api/playback/${encodeURIComponent(fileId)}${queryString({ profile: 'native', start: Math.floor(startSeconds) || undefined })}`,
     ),
-    /** Resume point; the server marks it watched near the end. */
-    progressSave: (body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number }) =>
+    /** Resume point; the server marks it watched near the end (or as `watched` says). */
+    progressSave: (body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number; watched?: boolean }) =>
       request<unknown>('/api/progress', { method: 'PUT', body }),
     watchedSet: (itemKind: ItemKind, itemId: string, watched: boolean) =>
       request<unknown>('/api/watched', { method: 'PUT', body: { itemKind, itemId, watched } }),
+    /** Filtered, sorted page of movie cards; `facets: true` adds the filter counts. */
+    moviesBrowse: (query: IMoviesBrowseQuery = {}) => request<IMovieBrowsePage>(`/api/movies/browse${queryString({
+      status: query.status && query.status !== 'all' ? query.status : undefined,
+      genres: query.genres?.join(','),
+      decades: query.decades?.join(','),
+      ratings: query.ratings?.join(','),
+      quality: query.quality?.join(','),
+      sort: query.sort,
+      dir: query.dir,
+      offset: query.offset,
+      limit: query.limit,
+      facets: query.facets ? 1 : undefined,
+    })}`),
+    /** Grouped, ranked search (movies, shows, episodes, music, people). */
+    searchQuick: (q: string) => request<ISearchQuickResult>(`/api/search/quick${queryString({ q })}`),
+    /** Titles a person directed, created or played in (a People search result). */
+    searchPerson: (name: string) =>
+      request<{ name: string; movies: IMovieCard[]; series: ISeriesCard[] }>(`/api/search/person${queryString({ name })}`),
+    /** Removes one playback state (a Continue watching entry) by its history id. */
+    historyRemove: (id: string) => request<{ ok: boolean }>(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** Admin: fetch the title's metadata again. */
+    titleRefresh: (kind: 'movie' | 'series', id: string) =>
+      request<unknown>(`/api/${kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
+    /** Admin: every file of the title goes back to Unmatched. */
+    titleUnmatch: (kind: 'movie' | 'series', id: string) =>
+      request<unknown>(`/api/${kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(id)}/unmatch`, { method: 'POST' }),
+    /** Public: whether setup is needed, and the profiles on this server. */
+    authStatus: () => request<{ setupRequired: boolean; users: IUser[] }>('/api/auth/status'),
+    /** Moves this session (cookie or app token) to another profile. */
+    profileSwitch: (userId: string) => request<{ user: IUser }>('/api/auth/switch', { method: 'POST', body: { userId } }),
   };
 };
 

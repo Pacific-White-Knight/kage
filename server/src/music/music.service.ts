@@ -702,6 +702,18 @@ export class MusicService implements OnModuleInit {
     return { version, json };
   }
 
+  /**
+   * How often this profile played each track, for the app's "Most played" sort. Kept apart from
+   * the catalogue sync so a listen doesn't make the phone download the whole catalogue again.
+   */
+  async playCounts(userId: string) {
+    const rows: Array<{ trackId: string; n: number }> = await this.db.query(
+      'SELECT trackId, COUNT(*) AS n FROM music_plays WHERE userId = ? AND trackId IS NOT NULL GROUP BY trackId', [userId],
+    );
+    const json = JSON.stringify({ counts: Object.fromEntries(rows.map((row) => [row.trackId, Number(row.n)])) });
+    return { version: createHash('sha1').update(json).digest('hex'), json };
+  }
+
   // ---------- plays ----------
 
   async playsRecord(userId: string, body: { plays?: unknown }) {

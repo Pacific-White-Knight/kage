@@ -285,6 +285,10 @@ export interface IMusicTrack {
   coverColor: string | null;
   /** App only: the file is on the phone (from its library copy). */
   downloaded?: boolean;
+  /** App only (library copy): this profile's stars (1–5), null when unrated. */
+  rating?: number | null;
+  /** App only (library copy): how often this profile played it. */
+  plays?: number;
   /** Integrated loudness (LUFS) and true peak (dBTP), for loudness leveling. */
   loudness?: number | null;
   peak?: number | null;
@@ -787,4 +791,6 @@ export interface IVideoPlayback {
   nextFileId: string | null;
   nextTitle: string | null;
   audioTracks: IAudioTrack[];
+  /** Intro / credits / recap / preview, from the nightly detection. */
+  segments: IMediaSegment[];
 }

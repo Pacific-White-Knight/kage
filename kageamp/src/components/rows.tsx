@@ -23,10 +23,12 @@ interface ITrackRowProps {
   showDuration?: boolean;
   /** On a playlist's page: its ⋮ sheet offers "Remove from this playlist". */
   inPlaylist?: IMusicPlaylist;
+  /** Library sorted or filtered by rating: a gold "★4 ·" leads the second line (unrated: nothing). */
+  showRating?: boolean;
 }
 
 /** The design's track row: number or art, title (gold + equalizer when playing), heart, duration, ⋮. */
-export const TrackRow = memo(({ track, onPress, number, sub, showDuration = false, inPlaylist }: ITrackRowProps) => {
+export const TrackRow = memo(({ track, onPress, number, sub, showDuration = false, inPlaylist, showRating = false }: ITrackRowProps) => {
   const player = usePlayer();
   const { liked } = useLikes();
   const { openSheet, flash } = useUi();
@@ -55,6 +57,12 @@ export const TrackRow = memo(({ track, onPress, number, sub, showDuration = fals
         {subText || (track.downloaded && !numbered) ? (
           <View style={styles.subRow}>
             {track.downloaded && !numbered ? <Icon name="downloaded" size={12} /> : null}
+            {showRating && track.rating ? (
+              <>
+                <Text style={styles.rating}>★{track.rating}</Text>
+                <Text style={styles.trackSub}>·</Text>
+              </>
+            ) : null}
             <Text style={[styles.trackSub, { flex: 1 }]} numberOfLines={1}>{subText}</Text>
           </View>
         ) : null}
@@ -164,6 +172,7 @@ const styles = StyleSheet.create({
   trackTitle: { fontFamily: fonts.uiMedium, fontSize: 15, color: colors.text1 },
   trackSub: { fontFamily: fonts.ui, fontSize: 13, color: colors.text3 },
   subRow: { flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 },
+  rating: { fontFamily: fonts.mono, fontSize: 12, color: colors.accent },
   duration: { fontFamily: fonts.mono, fontSize: 12, color: colors.text3 },
   more: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   badge: {

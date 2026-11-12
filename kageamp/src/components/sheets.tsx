@@ -8,7 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
 import { Art, Avatar, Eq, Soon, ToneBox, Toggle } from '@/components/ui';
-import { albumFromServer, artistTracks, useLibrary } from '@/lib/data';
+import { albumFromServer, artistTracks, useLibrary, useTrackFacets } from '@/lib/data';
+import { SORT_DIRS, SORTS, SortTab, useLibraryView } from '@/lib/library-view';
 import { useDownloadButton } from '@/lib/downloads';
 import { useRadio } from '@/lib/radio';
 import { bytesText, clockText, plural } from '@/lib/format';
@@ -69,6 +70,8 @@ export const Sheets = () => {
   if (sheet.kind === 'newPlaylist') {
     return <SheetFrame onClose={closeSheet}><NewPlaylistSheet trackIds={sheet.trackIds} back={sheet.back} /></SheetFrame>;
   }
+  if (sheet.kind === 'librarySort') return <SheetFrame onClose={closeSheet}><SortSheet tab={sheet.tab} /></SheetFrame>;
+  if (sheet.kind === 'libraryRated') return <SheetFrame onClose={closeSheet}><RatedSheet downloadedOnly={sheet.downloadedOnly} /></SheetFrame>;
   return <SheetFrame onClose={closeSheet}><ActionSheet target={sheet.target} /></SheetFrame>;
 };
 
@@ -230,6 +233,100 @@ const ActionSheet = ({ target }: { target: ActionTarget }) => {
           <Text style={[styles.actLabel, { color: colors.text3 }]}>Cancel</Text>
         </Pressable>
       </View>
+    </View>
+  );
+};
+
+// ---------- library sort / rating filter ----------
+
+/** "Sort tracks": the options, the current one gold with its direction; tap it again to reverse. */
+const SortSheet = ({ tab }: { tab: SortTab }) => {
+  const { closeSheet } = useUi();
+  const { sorts, pickSort } = useLibraryView();
+  const [key, dir] = sorts[tab];
+  return (
+    <View style={{ maxHeight: 620 }}>
+      <View style={styles.addHeader}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={styles.sheetTitle}>Sort {tab}</Text>
+          <Text style={styles.actSub}>Tap again to reverse</Text>
+        </View>
+        <Pressable onPress={closeSheet} hitSlop={8}><Text style={styles.done}>Done</Text></Pressable>
+      </View>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+        {SORTS[tab].map(([option, label]) => {
+          const on = option === key;
+          return (
+            <Pressable
+              key={option}
+              onPress={() => pickSort(tab, option)}
+              style={({ pressed }) => [styles.choiceRow, pressed && { backgroundColor: colors.surface2 }]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+            >
+              <Text style={[styles.choiceLabel, on && { color: colors.accent }]}>{label}</Text>
+              {on ? (
+                <>
+                  <Text style={styles.choiceDir}>{SORT_DIRS[option][dir === 1 ? 0 : 1]}</Text>
+                  <View style={{ transform: [{ rotate: dir === 1 ? '0deg' : '180deg' }] }}>
+                    <Icon name="arrowUp" size={18} color={colors.accent} />
+                  </View>
+                </>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+};
+
+/** "Rating": checkboxes for 5 stars down to No rating, each with its track count, plus Clear. */
+const RatedSheet = ({ downloadedOnly }: { downloadedOnly: boolean }) => {
+  const { closeSheet } = useUi();
+  const { filters, setFilters } = useLibraryView();
+  const facets = useTrackFacets(downloadedOnly, filters, true);
+  const toggle = (stars: number) => setFilters({
+    ratings: filters.ratings.includes(stars) ? filters.ratings.filter((n) => n !== stars) : [...filters.ratings, stars],
+  });
+  return (
+    <View style={{ maxHeight: 620 }}>
+      <View style={styles.addHeader}>
+        <Text style={[styles.sheetTitle, { flex: 1 }]}>Rating</Text>
+        {filters.ratings.length ? (
+          <Pressable onPress={() => setFilters({ ratings: [] })} hitSlop={8}><Text style={styles.cancel}>Clear</Text></Pressable>
+        ) : null}
+        <Pressable onPress={closeSheet} hitSlop={8}><Text style={styles.done}>Done</Text></Pressable>
+      </View>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+        {[5, 4, 3, 2, 1, 0].map((stars) => {
+          const on = filters.ratings.includes(stars);
+          const count = facets.data?.ratings[String(stars)] ?? 0;
+          return (
+            <Pressable
+              key={stars}
+              onPress={() => toggle(stars)}
+              style={({ pressed }) => [styles.choiceRow, pressed && { backgroundColor: colors.surface2 }]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+            >
+              <View style={[styles.checkBox, on && { borderColor: colors.accent, backgroundColor: colors.accent }]}>
+                {on ? <Icon name="check" size={13} color={colors.onAccent} /> : null}
+              </View>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={styles.choiceLabel}>{stars ? `${stars} ${stars === 1 ? 'star' : 'stars'}` : 'No rating'}</Text>
+                {stars ? (
+                  <Text style={styles.stars}>
+                    <Text style={{ color: colors.accent }}>{'★'.repeat(stars)}</Text>
+                    <Text style={{ color: colors.muted }}>{'★'.repeat(5 - stars)}</Text>
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={styles.monoSmall}>{count}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 };
@@ -741,6 +838,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  choiceRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingHorizontal: 12, borderRadius: 8 },
+  choiceLabel: { flex: 1, fontFamily: fonts.uiMedium, fontSize: 16, color: colors.text1 },
+  choiceDir: { fontFamily: fonts.mono, fontSize: 11, color: colors.text2 },
+  checkBox: { width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+  stars: { fontSize: 12, letterSpacing: 1 },
   tick: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
   nameInput: {
     height: 52,

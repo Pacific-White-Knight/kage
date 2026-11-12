@@ -25,6 +25,14 @@ import expo.modules.kotlin.records.Record
 private fun Map<String, Any?>.str(key: String): String? = (this[key] as? String)?.takeIf { it.isNotEmpty() }
 private fun Map<String, Any?>.int(key: String, fallback: Int): Int = (this[key] as? Number)?.toInt() ?: fallback
 private fun Map<String, Any?>.bool(key: String): Boolean = this[key] as? Boolean ?: false
+private fun Map<String, Any?>.boolOrNull(key: String): Boolean? = this[key] as? Boolean
+
+/** The Tracks tab's filters from a JS query (liked, genre, ratings: [5, 4, 0…]). */
+private fun Map<String, Any?>.trackFilter() = LibraryDb.TrackFilter(
+  liked = bool("liked"),
+  genre = str("genre"),
+  ratings = (this["ratings"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList(),
+)
 
 /** One queue entry as sent from JS. */
 class QueueItem : Record {
@@ -182,16 +190,22 @@ class AudioEngineModule : Module() {
     AsyncFunction("libStatus") { LibraryDb.get(context).counts() }
 
     AsyncFunction("libAlbums") { o: Map<String, Any?> ->
-      LibraryDb.get(context).albums(o.int("offset", 0), o.int("limit", 60), o.str("sort") ?: "title", o.str("q"), o.bool("downloadedOnly"), o.str("artistId"))
+      LibraryDb.get(context).albums(o.int("offset", 0), o.int("limit", 60), o.str("sort") ?: "title", o.str("q"), o.bool("downloadedOnly"), o.str("artistId"), o.boolOrNull("desc"))
     }
 
     AsyncFunction("libArtists") { o: Map<String, Any?> ->
-      LibraryDb.get(context).artists(o.int("offset", 0), o.int("limit", 60), o.str("q"), o.bool("downloadedOnly"))
+      LibraryDb.get(context).artists(o.int("offset", 0), o.int("limit", 60), o.str("q"), o.bool("downloadedOnly"), o.str("sort"), o.boolOrNull("desc"))
     }
 
     AsyncFunction("libTracks") { o: Map<String, Any?> ->
-      LibraryDb.get(context).tracks(o.int("offset", 0), o.int("limit", 100), o.str("q"), o.bool("downloadedOnly"), o.str("artistId"), o.str("sort"))
+      LibraryDb.get(context).tracks(
+        o.int("offset", 0), o.int("limit", 100), o.str("q"), o.bool("downloadedOnly"), o.str("artistId"), o.str("sort"),
+        o.boolOrNull("desc"), o.trackFilter(),
+      )
     }
+
+    /** Star counts and genres for the Tracks tab's chips, under the other filters. */
+    AsyncFunction("libTrackFacets") { o: Map<String, Any?> -> LibraryDb.get(context).trackFacets(o.bool("downloadedOnly"), o.trackFilter()) }
 
     AsyncFunction("libAlbum") { id: String -> LibraryDb.get(context).album(id) }
 

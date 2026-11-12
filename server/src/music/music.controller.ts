@@ -51,6 +51,19 @@ export class MusicController {
     res.type('application/json').send(`{"version":"${version}",${json.slice(1)}`);
   }
 
+  /** { counts: { trackId: plays } } for this profile; ETag / If-None-Match like sync. */
+  @Get('play-counts')
+  async playCounts(@CurrentUser() user: IAuthUser, @Headers('if-none-match') since: string | undefined, @Res() res: Response) {
+    const { version, json } = await this.music.playCounts(user.id);
+    res.setHeader('ETag', `"${version}"`);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (since && since.replace(/"/g, '') === version) {
+      res.status(304).end();
+      return;
+    }
+    res.type('application/json').send(json);
+  }
+
   @Get('artists')
   artists(@Query() query: Record<string, unknown>) {
     return this.music.artists(query);

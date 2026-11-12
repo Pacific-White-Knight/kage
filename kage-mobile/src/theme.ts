@@ -19,6 +19,12 @@ export const colors = {
   danger: '#FF6369',
   white: '#FFFFFF',
   outline: '#ffffff1a',
+  /** Dim text, unset stars and checks. */
+  text4: '#4A4943',
+  /** Synopsis text. */
+  body: '#D6D3CC',
+  green: '#3DD68C',
+  imdb: '#F5C518',
 } as const;
 
 /** Embedded with the expo-font plugin (app.json); on Android the family is the file name. */
@@ -32,7 +38,5 @@ export const fonts = {
   monoMedium: 'GeistMono_500Medium',
 } as const;
 
-/** Mini player (64) + gap + tab bar (80): scroll content clears both. */
-export const TAB_BAR_HEIGHT = 80;
-export const MINI_PLAYER_HEIGHT = 64;
-export const CHROME_BOTTOM = 168;
+/** The bottom tab bar, above the system navigation inset. */
+export const TAB_BAR_HEIGHT = 84;
