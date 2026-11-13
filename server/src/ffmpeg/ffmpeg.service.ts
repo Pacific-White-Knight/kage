@@ -20,6 +20,8 @@ export interface IChapter {
 export interface IFfmpegCapabilities {
   chromaprint: boolean;
   blackframe: boolean;
+  /** zscale + tonemap filters (HDR frames to SDR for episode stills). */
+  tonemap: boolean;
 }
 
 export interface IAudioTrack {
@@ -88,11 +90,12 @@ export class FfmpegService {
     await this.resolvePaths();
     if (this.capabilitiesCache) return this.capabilitiesCache;
     if (!this.ffmpegPath) {
-      this.capabilitiesCache = { chromaprint: false, blackframe: false };
+      this.capabilitiesCache = { chromaprint: false, blackframe: false, tonemap: false };
       return this.capabilitiesCache;
     }
     let chromaprint = false;
     let blackframe = false;
+    let tonemap = false;
     try {
       const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-muxers']);
       chromaprint = `${stdout}\n${stderr}`.toLowerCase().includes('chromaprint');
@@ -101,11 +104,13 @@ export class FfmpegService {
     }
     try {
       const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-filters']);
-      blackframe = `${stdout}\n${stderr}`.toLowerCase().includes('blackdetect');
+      const filters = `${stdout}\n${stderr}`.toLowerCase();
+      blackframe = filters.includes('blackdetect');
+      tonemap = /\bzscale\b/.test(filters) && /\btonemap\b/.test(filters);
     } catch {
       blackframe = false;
     }
-    this.capabilitiesCache = { chromaprint, blackframe };
+    this.capabilitiesCache = { chromaprint, blackframe, tonemap };
     if (!chromaprint && !this.chromaprintLogged) {
       this.chromaprintLogged = true;
       this.logger.warn('This ffmpeg build has no chromaprint muxer; install a full Windows ffmpeg (gyan full) for intro matching');
@@ -458,6 +463,39 @@ export class FfmpegService {
     );
     const detail = durationSeconds ? `${durationSeconds.toFixed(0)}s` : 'whole';
     return driveRead(filePath, () => this.spawnStdout('ffmpeg', args, this.jobName('frames', filePath, detail)));
+  }
+
+  /**
+   * One frame near `atSeconds` as PNG, for an episode still: ffmpeg's thumbnail filter picks the
+   * most representative of the next ~2 s (skips flashes and cut frames), anamorphic video is
+   * shown at its display aspect, `width` caps the size and HDR is tone-mapped when ffmpeg can.
+   */
+  async frameStill(filePath: string, atSeconds: number, opts: { hdr: boolean; width: number }): Promise<Buffer> {
+    await this.resolve();
+    const caps = await this.capabilities();
+    const filters = [
+      'thumbnail=n=48',
+      ...(opts.hdr && caps.tonemap
+        ? ['zscale=t=linear:npl=100', 'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=hable:desat=0', 'zscale=t=bt709:m=bt709:r=tv']
+        : []),
+      "scale=w='trunc(ih*dar/2)*2':h=ih",
+      'setsar=1',
+      `scale=w='min(${opts.width},iw)':h=-2`,
+      'format=rgb24',
+    ];
+    const args = [
+      '-hide_banner', '-nostats', '-loglevel', 'error',
+      '-ss', String(Math.max(0, atSeconds)),
+      '-i', filePath,
+      '-an', '-dn', '-sn',
+      '-vf', filters.join(','),
+      '-frames:v', '1',
+      '-f', 'image2pipe', '-c:v', 'png',
+      'pipe:1',
+    ];
+    const png = await driveRead(filePath, () => this.spawnStdout('ffmpeg', args, this.jobName('still', filePath, `${Math.round(atSeconds)}s`)));
+    if (!png.length) throw new Error('ffmpeg returned no frame');
+    return png;
   }
 
   private async execTool(tool: 'ffmpeg' | 'ffprobe', args: string[], maxBuffer = 2 * 1024 * 1024) {

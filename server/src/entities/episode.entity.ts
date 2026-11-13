@@ -19,6 +19,10 @@ export class Episode {
   @Column('text', { nullable: true }) stillPath: string | null;
   /** Last time TMDB was asked for a still and had none (rechecked after a while). */
   @Column('datetime', { nullable: true }) stillCheckedAt: Date | null;
+  /** 'frame' when the still was grabbed from the video (TMDB had none); null for TMDB's. */
+  @Column('text', { nullable: true }) stillSource: 'frame' | null;
+  /** Last attempt to grab a frame for the still (a failed one is retried after a while). */
+  @Column('datetime', { nullable: true }) stillFrameTriedAt: Date | null;
   @Column('text', { nullable: true }) airDate: string | null;
 
   @ManyToOne(() => Series, (series) => series.episodes, { onDelete: 'CASCADE' })

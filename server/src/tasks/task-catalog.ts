@@ -1,6 +1,6 @@
-export type TaskId = 'thumbs' | 'chapters' | 'intros' | 'credits' | 'loudness' | 'metadata' | 'backup' | 'cleanup';
+export type TaskId = 'thumbs' | 'stills' | 'chapters' | 'intros' | 'credits' | 'loudness' | 'metadata' | 'backup' | 'cleanup';
 export type TaskCadence = 'nightly' | 'weekly' | 'monthly';
-export type TaskRunner = 'detect-segments';
+export type TaskRunner = 'detect-segments' | 'episode-stills';
 
 export interface ITaskDefinition {
   id: TaskId;
@@ -14,6 +14,7 @@ export interface ITaskDefinition {
 
 export const TASK_CATALOG: ITaskDefinition[] = [
   { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
+  { id: 'stills', name: 'Generate episode images', desc: 'Grabs a frame from the video for episodes TMDB has no image for', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'episode-stills' },
   { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', defaultCadence: 'nightly', defaultEnabled: true, implemented: false },
   { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro, and Skip recap / Skip preview, on TV episodes', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },
   { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', defaultCadence: 'nightly', defaultEnabled: true, implemented: true, runner: 'detect-segments' },

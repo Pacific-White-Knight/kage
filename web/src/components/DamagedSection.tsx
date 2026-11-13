@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getJson, postJson } from '../api';
 import { sizeLabel } from '../lib/format';
 import { IMediaFile, IScanProgress } from '../types';
+import { TickBox } from './TickBox';
+
+interface IDeleteResult {
+  removed: string[];
+  failed: Array<{ id: string; basename: string; error: string }>;
+}
 
 interface IDamagedPayload {
   files: IMediaFile[];
@@ -38,6 +44,110 @@ const errorPreview = (text?: string | null) => {
   return line.length > 140 ? `${line.slice(0, 137)}…` : line;
 };
 
+const TrashIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+  </svg>
+);
+
+const GRID = 'grid grid-cols-[18px_72px_minmax(0,1.4fr)_88px_minmax(0,1fr)_auto] items-center gap-3';
+
+/** Confirms moving damaged files to the Recycle Bin and out of the library; lists any that failed. */
+const DeleteDialog = ({
+  files,
+  onClose,
+  onDeleted,
+}: {
+  files: IMediaFile[];
+  onClose: () => void;
+  onDeleted: (ids: string[]) => void;
+}) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [failed, setFailed] = useState<IDeleteResult['failed']>([]);
+  const total = files.reduce((sum, file) => sum + (file.size || 0), 0);
+  const count = files.length === 1 ? 'this file' : `${files.length} files`;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, busy]);
+
+  const run = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await postJson<IDeleteResult>('/api/damaged/delete', { ids: files.map((file) => file.id) });
+      if (result.removed.length) onDeleted(result.removed);
+      if (!result.failed.length) {
+        onClose();
+        return;
+      }
+      setFailed(result.failed);
+      setBusy(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 py-6 sm:px-6">
+      <div className="absolute inset-0" onClick={() => { if (!busy) onClose(); }} />
+      <div role="dialog" aria-label="Delete files" className="relative flex max-h-full w-[min(520px,100%)] flex-col rounded-[14px] border border-line bg-surface-1 p-6 shadow-[0_32px_80px_#000000cc] sm:p-7">
+        {failed.length ? (
+          <>
+            <h2 className="m-0 font-display text-[22px] font-bold">
+              {failed.length === 1 ? '1 file' : `${failed.length} files`} couldn&apos;t be deleted
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-text-2">
+              The rest were moved to the Recycle Bin. These stay on disk and in the library:
+            </p>
+            <div className="mt-3 min-h-0 overflow-y-auto rounded-lg border border-line bg-bg">
+              {failed.map((row, index) => (
+                <div key={row.id} className="px-3 py-2" style={{ borderTop: index === 0 ? '0' : '1px solid #1F1F25' }}>
+                  <div className="truncate text-[13px]" title={row.basename}>{row.basename}</div>
+                  <div className="mt-0.5 text-xs text-danger">{row.error}</div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-6 flex justify-end">
+              <button type="button" className="flex h-10 items-center rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3" onClick={onClose}>Close</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 className="m-0 font-display text-[22px] font-bold">Delete {count}?</h2>
+            <p className="mt-2 text-sm leading-relaxed text-text-2">
+              {files.length === 1 ? 'It is' : 'They are'} moved to the Recycle Bin ({bytesLabel(total)}) and removed from the library.
+              Files on a drive without a Recycle Bin, like a network share or USB drive, are left alone.
+            </p>
+            <div className="mt-3 min-h-0 overflow-y-auto rounded-lg border border-line bg-bg">
+              {files.map((file, index) => (
+                <div key={file.id} className="flex items-center gap-3 px-3 py-2" style={{ borderTop: index === 0 ? '0' : '1px solid #1F1F25' }}>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px]" title={file.basename}>{file.basename}</div>
+                    <div className="truncate font-mono text-[11px] text-text-3" title={file.folder}>{file.folder}</div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-text-3">{bytesLabel(file.size)}</span>
+                </div>
+              ))}
+            </div>
+            {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" className="flex h-10 items-center rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3" onClick={onClose} disabled={busy}>Cancel</button>
+              <button type="button" className="flex h-10 items-center rounded-lg bg-danger px-4 text-sm font-semibold text-white hover:brightness-110" onClick={() => { if (!busy) void run(); }}>
+                {busy ? 'Deleting…' : `Delete ${files.length === 1 ? 'file' : `${files.length} files`}`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const DamagedSection = ({
   running,
   progress,
@@ -56,6 +166,8 @@ export const DamagedSection = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reports, setReports] = useState<Record<string, IDiagnoseResult>>({});
   const [toast, setToast] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState<IMediaFile[] | null>(null);
   const toastTimer = useRef(0);
   const wasRunning = useRef(false);
 
@@ -69,6 +181,8 @@ export const DamagedSection = ({
     void getJson<IDamagedPayload>('/api/damaged').then((data) => {
       setFiles(data.files);
       setCovers(data.coverRetryCount);
+      const ids = new Set(data.files.map((file) => file.id));
+      setSelected((prev) => prev.filter((id) => ids.has(id)));
     });
   }, []);
 
@@ -94,6 +208,26 @@ export const DamagedSection = ({
       || (file.damageError || '').toLowerCase().includes(q)
     ));
   }, [files, query]);
+
+  const visibleSelected = visible.filter((file) => selected.includes(file.id)).length;
+  const allSelected = visible.length > 0 && visibleSelected === visible.length;
+
+  const toggleSel = (id: string) => {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const toggleAll = () => {
+    const ids = visible.map((file) => file.id);
+    setSelected((prev) => (allSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
+  };
+
+  const deleted = (ids: string[]) => {
+    setFiles((prev) => prev.filter((file) => !ids.includes(file.id)));
+    setSelected((prev) => prev.filter((id) => !ids.includes(id)));
+    setOpenId((current) => (current && ids.includes(current) ? null : current));
+    flash(ids.length === 1 ? 'Moved 1 file to the Recycle Bin' : `Moved ${ids.length} files to the Recycle Bin`);
+    onChanged();
+  };
 
   const diagnose = async (file: IMediaFile) => {
     setOpenId(file.id);
@@ -170,7 +304,8 @@ export const DamagedSection = ({
       </div>
 
       <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
-        <div className="grid grid-cols-[72px_minmax(0,1.4fr)_88px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-text-3">
+        <div className={`${GRID} border-b border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-text-3`}>
+          <TickBox on={allSelected} partial={!allSelected && visibleSelected > 0} title="Select all" onClick={toggleAll} />
           <span>Kind</span>
           <span>File</span>
           <span>Size</span>
@@ -185,7 +320,8 @@ export const DamagedSection = ({
           const diagnosing = busyId === file.id;
           return (
             <div key={file.id} style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36', background: open ? '#18181C' : 'transparent' }}>
-              <div className="grid grid-cols-[72px_minmax(0,1.4fr)_88px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
+              <div className={`${GRID} px-4 py-3`}>
+                <TickBox on={selected.includes(file.id)} onClick={() => toggleSel(file.id)} />
                 <span
                   className="justify-self-start rounded px-[7px] py-[3px] font-mono text-[10px] font-medium tracking-wide"
                   style={{ background: kind.tint, color: kind.ink }}
@@ -221,6 +357,15 @@ export const DamagedSection = ({
                     onClick={() => { void diagnose(file); }}
                   >
                     {diagnosing ? 'Probing…' : 'Diagnose'}
+                  </button>
+                  <button
+                    type="button"
+                    title="Delete file"
+                    aria-label={`Delete ${file.basename}`}
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-text-3 hover:bg-[#FF636922] hover:text-danger"
+                    onClick={() => setDeleting([file])}
+                  >
+                    <TrashIcon />
                   </button>
                 </div>
               </div>
@@ -261,6 +406,31 @@ export const DamagedSection = ({
           </div>
         ) : null}
       </div>
+
+      {selected.length ? (
+        <div className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-line bg-surface-2 py-2 pl-[18px] pr-2 shadow-[0_16px_48px_#000000b3]">
+          <span className="mr-2 whitespace-nowrap text-sm font-medium">{selected.length} selected</span>
+          <button
+            type="button"
+            className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-danger px-3.5 text-[13px] font-semibold text-white hover:brightness-110"
+            onClick={() => setDeleting(files.filter((file) => selected.includes(file.id)))}
+          >
+            <TrashIcon />
+            Delete
+          </button>
+          <button
+            type="button"
+            className="flex h-9 items-center whitespace-nowrap rounded-lg px-3 text-[13px] text-text-2 hover:bg-surface-3 hover:text-text-1"
+            onClick={() => setSelected([])}
+          >
+            Clear
+          </button>
+        </div>
+      ) : null}
+
+      {deleting?.length ? (
+        <DeleteDialog files={deleting} onClose={() => setDeleting(null)} onDeleted={deleted} />
+      ) : null}
 
       {toast ? (
         <div className="fixed bottom-6 left-6 z-40 flex items-center gap-2.5 rounded-[10px] border border-line bg-surface-2 px-4 py-3 text-sm shadow-[0_12px_32px_#00000099]">

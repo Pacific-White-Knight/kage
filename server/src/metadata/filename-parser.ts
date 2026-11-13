@@ -22,9 +22,30 @@ export type IParsedName = IParsedMovie | IParsedEpisode | null;
 
 const VIDEO_JUNK = /\b(480p|720p|1080p|2160p|4k|uhd|bluray|blu-ray|webrip|web-dl|webdl|hdtv|x264|x265|h264|h265|hevc|avc|aac|dts|truehd|atmos|hdr10|hdr|dv|remux|proper|repack|extended|directors.cut|unrated)\b/gi;
 const RESOLUTION = /\b\d{3,4}x\d{3,4}\b/gi;
-const SEASON_DIR = /^(?:season|series|specials)\s*\d{0,2}$/i;
+// Seasons can be years ("Disney Animated Shorts/S1937E13", "Season 1937").
+const SEASON_DIR = /^(?:season|series|specials)\s*(?:\d{1,2}|(?:19|20)\d{2})?$/i;
+/** Disc / volume folders inside a show folder ("Volume 1", "Disc 2", "DVD3"). */
+const VOLUME_DIR = /^(?:vol(?:ume)?|dis[ck]|dvd|bd|cd)\s*\d{1,3}$/i;
+/** A trailing volume / disc number on a folder name ("C.O.P.S. Volume2" → "C.O.P.S."). */
+const VOLUME_SUFFIX = /[\s\-–—_.]*(?:vol(?:ume)?|dis[ck]|dvd|bd|cd)[\s._-]*\d{1,3}$/i;
+/**
+ * File names with nothing to search for: a disc, volume, rip title or bare clip number
+ * ("DISC 1", "Disc 1-3", "DVD2", "VTS_01_1", "title_t00", "00001.m2ts", "Part 2").
+ */
+const GENERIC_NAME = new RegExp([
+  '^(?:dis[ck]|dvd|bd|cd|vol(?:ume)?|title|track|chapter|part|pt|episode|ep|movie|feature|main|video|vts)',
+  '(?:[ ._-]*(?:t?\\d{1,3}|of))*$',
+].join(''), 'i');
+const BARE_CLIP = /^0\d{3,5}$/;
+
+/** True when a file's own name holds no title (see GENERIC_NAME); stem = name without extension. */
+export const isGenericName = (stem: string): boolean => {
+  const name = stem.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return !name || GENERIC_NAME.test(name) || BARE_CLIP.test(name);
+};
+
 const EPISODE_MARKERS = [
-  /^(.*?)[ ._-]*[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})(?:[ ._]?-?[ ._]?[Ee](\d{1,3}))?/,
+  /^(.*?)[ ._-]*[Ss](\d{1,2}|(?:19|20)\d{2})[ ._-]?[Ee](\d{1,3})(?:[ ._]?-?[ ._]?[Ee](\d{1,3}))?/,
   /^(.*?)[ ._-]*(\d{1,2})x(\d{2,3})\b/i,
   /^(.*?)[ ._-]*Season[ ._-]*(\d{1,2})[ ._-]*Episode[ ._-]*(\d{1,3})\b/i,
 ];
@@ -124,11 +145,11 @@ export const showContextFromAncestors = (filePath: string): { title: string; yea
   for (let i = 0; i < 4; i += 1) {
     const name = path.basename(dir);
     if (!name || name === path.parse(dir).root) break;
-    if (SEASON_DIR.test(stripJunk(name)) || /^s\d{1,2}$/i.test(name)) {
+    if (SEASON_DIR.test(stripJunk(name)) || VOLUME_DIR.test(stripJunk(name)) || /^s\d{1,2}$/i.test(name)) {
       dir = path.dirname(dir);
       continue;
     }
-    const asFile = filenameParse(`${name}.mkv`);
+    const asFile = filenameParse(`${name.replace(VOLUME_SUFFIX, '') || name}.mkv`);
     if (asFile?.kind === 'movie' && asFile.title) {
       return { title: asFile.title, year: asFile.year };
     }
@@ -161,6 +182,18 @@ export const mediaPathParse = (filePath: string): IParsedName => {
     }
   }
   return parsed;
+};
+
+/**
+ * A file the matcher shouldn't guess for: its name is generic ("DISC 1.mp4") and no folder
+ * supplied a real title ("Movie (2010)/VTS_01_1.vob" still matches as Movie). Episode names
+ * (SxxEyy) are never generic.
+ */
+export const isGenericFile = (filePath: string): boolean => {
+  if (!isGenericName(path.parse(filePath).name)) return false;
+  const parsed = mediaPathParse(filePath);
+  if (parsed?.kind === 'episode') return false;
+  return !parsed || isGenericName(parsed.title);
 };
 
 export const titleNormalize = (value: string): string => value

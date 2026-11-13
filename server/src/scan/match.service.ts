@@ -11,7 +11,7 @@ import {
   Album, Artist, Episode, LibraryRoot, MediaFile, Movie, Season, Series, Track,
 } from '../entities';
 import { dataDirEnsure } from '../config/data-dir';
-import { mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
+import { isGenericFile, mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
 import { trackArtStore } from '../music/cover-art';
 import { tagsFromFolder } from '../music/folder-tags';
 import { genreForTrack, isGameSoundtrackPath } from '../music/genre';
@@ -47,6 +47,8 @@ export class MatchService {
   private readonly inflight = new Map<string, Promise<unknown>>();
   /** TMDB season episode lists for title matching, kept for one matching run. */
   private readonly seasonLists = new Map<string, Promise<ITmdbSeason | null>>();
+  /** TMDB season lists per show, for year-numbered seasons (see tmdbSeasonNumber). */
+  private readonly showSeasons = new Map<number, Promise<Array<{ seasonNumber: number; name: string; airDate: string | null }>>>();
 
   constructor(
     @InjectRepository(MediaFile) private readonly files: Repository<MediaFile>,
@@ -74,6 +76,7 @@ export class MatchService {
     this.movieMatcher.cacheClear();
     this.tvMatcher.cacheClear();
     this.seasonLists.clear();
+    this.showSeasons.clear();
     const files = await this.unmatchedFiles(opts);
     if (!files.length) {
       await this.episodeStillsBackfill(undefined, opts.rootIds);
@@ -171,6 +174,9 @@ export class MatchService {
     const ext = path.extname(file.path).toLowerCase();
     const isAudio = AUDIO_EXTENSIONS.has(ext);
     if (root.kind === LibraryKind.MUSIC || isAudio) return { file, action: 'music' };
+    // "DISC 1.mp4" etc.: any search would match nonsense ("krotoplaxx diary disc 1.1"); leave
+    // it in Unmatched for a manual match.
+    if (isGenericFile(file.path)) return { file, action: 'none' };
     const parsed = mediaPathParse(file.path);
     if (parsed?.kind === 'episode') {
       let hit = await this.tvMatcher.bestHit(parsed.title, parsed.year);
@@ -183,8 +189,9 @@ export class MatchService {
         }
       }
       if (!hit) return { file, action: 'none' };
-      const episode = await this.episodeNumberResolve(hit.id, parsed.season, parsed.episode, parsed.episodeTitle);
-      return { file, action: 'episode', tmdbId: hit.id, season: parsed.season, episode };
+      const season = await this.tmdbSeasonNumber(hit.id, parsed.season);
+      const episode = await this.episodeNumberResolve(hit.id, season, parsed.episode, parsed.episodeTitle);
+      return { file, action: 'episode', tmdbId: hit.id, season, episode };
     }
     if (parsed?.kind === 'movie') {
       const hit = await this.movieMatcher.bestHit(parsed.title, parsed.year);
@@ -192,6 +199,26 @@ export class MatchService {
       return { file, action: 'movie', tmdbId: hit.id };
     }
     return { file, action: 'none' };
+  }
+
+  /**
+   * TMDB's number for a season the file names by year ("S1937E13"): shows like Disney Animated
+   * Shorts number their seasons 1, 2, … and name them "Season 1937". Plain numbers, years TMDB
+   * itself uses as numbers, and years TMDB doesn't list (kept as "Season 1950") pass through.
+   */
+  async tmdbSeasonNumber(tmdbId: number, season: number): Promise<number> {
+    if (season < 1900) return season;
+    let list = this.showSeasons.get(tmdbId);
+    if (!list) {
+      list = this.tmdb.tvSeasonsList(tmdbId).catch(() => []);
+      this.showSeasons.set(tmdbId, list);
+    }
+    const seasons = await list;
+    if (seasons.some((row) => row.seasonNumber === season)) return season;
+    const named = seasons.find((row) => new RegExp(`(^|\\D)${season}(\\D|$)`).test(row.name));
+    if (named) return named.seasonNumber;
+    const aired = seasons.filter((row) => row.seasonNumber > 0 && row.airDate?.startsWith(String(season)));
+    return aired.length === 1 ? aired[0].seasonNumber : season;
   }
 
   /**
@@ -267,12 +294,20 @@ export class MatchService {
     return movie;
   }
 
-  async episodeLink(file: MediaFile, tmdbSeriesId: number, seasonNumber: number, episodeNumber: number): Promise<Episode> {
+  async episodeLink(file: MediaFile, tmdbSeriesId: number, seasonAsNamed: number, episodeNumber: number): Promise<Episode> {
+    // Episode 0 is never a real episode: it's what an empty S / E field turns into.
+    if (!Number.isInteger(seasonAsNamed) || seasonAsNamed < 0 || !Number.isInteger(episodeNumber) || episodeNumber < 1) {
+      throw new Error(`Invalid season / episode S${seasonAsNamed}E${episodeNumber}`);
+    }
+    const seasonNumber = await this.tmdbSeasonNumber(tmdbSeriesId, seasonAsNamed);
     const series = await this.once(`series:${tmdbSeriesId}`, () => this.seriesEnsure(tmdbSeriesId));
     const season = await this.once(`season:${series.id}:${seasonNumber}`, () => this.seasonEnsure(series, tmdbSeriesId, seasonNumber));
+    // Used as the episode's name when TMDB doesn't list it (e.g. shorts after TMDB's last season).
+    const parsed = mediaPathParse(file.path);
+    const titleHint = parsed?.kind === 'episode' && parsed.episode === episodeNumber ? parsed.episodeTitle : undefined;
     const episode = await this.once(
       `episode:${season.id}:${episodeNumber}`,
-      () => this.episodeEnsure(series, season, tmdbSeriesId, seasonNumber, episodeNumber),
+      () => this.episodeEnsure(series, season, tmdbSeriesId, seasonNumber, episodeNumber, titleHint),
     );
     file.episodeId = episode.id;
     file.movieId = null;
@@ -338,6 +373,9 @@ export class MatchService {
           airDate: ep?.airDate || null,
           stillPath: ep?.stillPath ? await this.tmdb.imageDownload(ep.stillPath, `episodes/${episode.id}/still.jpg`) : null,
           stillCheckedAt: detail && !ep?.stillPath ? new Date() : null,
+          // A new TMDB entry: its still, or a fresh frame grab (Generate episode images).
+          stillSource: null,
+          stillFrameTriedAt: null,
         });
       });
     }
@@ -713,6 +751,7 @@ export class MatchService {
     tmdbSeriesId: number,
     seasonNumber: number,
     episodeNumber: number,
+    titleHint?: string,
   ): Promise<Episode> {
     const existing = await this.episodes.findOne({ where: { seasonId: season.id, episodeNumber } });
     if (existing?.stillPath) return existing;
@@ -722,7 +761,7 @@ export class MatchService {
       seasonId: season.id,
       episodeNumber,
       tmdbId: epDetail?.id || null,
-      title: epDetail?.title || `Episode ${episodeNumber}`,
+      title: epDetail?.title || titleHint || `Episode ${episodeNumber}`,
       overview: epDetail?.overview || null,
       airDate: epDetail?.airDate || null,
     });
@@ -743,6 +782,7 @@ export class MatchService {
         this.logger.error(`Episode still download failed ${series.title} S${seasonNumber}E${episodeNumber} ${epDetail.stillPath}`);
       } else {
         episode.stillPath = saved;
+        episode.stillSource = null;
         await this.episodes.save(episode);
       }
     }
@@ -759,7 +799,7 @@ export class MatchService {
     const recheck = `datetime('now', '-${IMAGE_RECHECK_DAYS} days')`;
     const missingEpisodes = await this.episodes.createQueryBuilder('e')
       .select(['e.id', 'e.seriesId'])
-      .where(`e.stillPath IS NULL AND (e.stillCheckedAt IS NULL OR e.stillCheckedAt < ${recheck})`)
+      .where(`(e.stillPath IS NULL OR e.stillSource = 'frame') AND (e.stillCheckedAt IS NULL OR e.stillCheckedAt < ${recheck})`)
       .getMany();
     const missingSeasons = await this.seasons.createQueryBuilder('s')
       .select(['s.id', 's.seriesId'])
@@ -784,7 +824,10 @@ export class MatchService {
     if (!series.tmdbId) return;
     const seasons = await this.seasons.find({ where: { seriesId: series.id }, relations: ['episodes'] });
     for (const season of seasons) {
-      const missingEps = (season.episodes || []).filter((episode) => !episode.stillPath && !imageCheckedRecently(episode.stillCheckedAt));
+      // Frames grabbed from the video count as missing: TMDB's still replaces them once it has one.
+      const missingEps = (season.episodes || []).filter((episode) => (
+        (!episode.stillPath || episode.stillSource === 'frame') && !imageCheckedRecently(episode.stillCheckedAt)
+      ));
       const wantPoster = !season.posterPath && !imageCheckedRecently(season.posterCheckedAt);
       if (!wantPoster && !missingEps.length) continue;
       const seasonDetail = await this.tmdb.seasonGet(series.tmdbId, season.seasonNumber);
@@ -814,7 +857,11 @@ export class MatchService {
           this.logger.error(`Episode still download failed ${series.title} S${season.seasonNumber}E${episode.episodeNumber} ${epDetail.stillPath}`);
           return;
         }
+        if (episode.stillSource === 'frame') {
+          fs.rmSync(path.join(dataDirEnsure(), 'images', `episodes/${episode.id}/frame.jpg`), { force: true });
+        }
         episode.stillPath = saved;
+        episode.stillSource = null;
         await this.episodes.save(episode);
       });
     }

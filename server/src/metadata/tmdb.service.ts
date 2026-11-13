@@ -108,6 +108,22 @@ export class TmdbService {
     return (data.results || []).slice(0, 12).map((row) => this.tvHit(row));
   }
 
+  /** A show's seasons as TMDB numbers them, with their names and first air dates. */
+  async tvSeasonsList(id: number): Promise<Array<{ seasonNumber: number; name: string; airDate: string | null }>> {
+    const row = await this.get<{ seasons?: Array<{ season_number: number; name?: string; air_date?: string | null }> }>(`/tv/${id}`);
+    return (row.seasons || []).map((season) => ({
+      seasonNumber: season.season_number,
+      name: season.name || '',
+      airDate: season.air_date || null,
+    }));
+  }
+
+  /** A show's other names (regional / romanized), e.g. "The Arabian Nights: Adventures of Sinbad". */
+  async tvAlternativeTitles(id: number): Promise<string[]> {
+    const data = await this.get<{ results?: Array<{ title?: string }> }>(`/tv/${id}/alternative_titles`);
+    return (data.results || []).map((row) => row.title || '').filter(Boolean);
+  }
+
   async movieGet(id: number): Promise<ITmdbMovie> {
     const row = await this.get<any>(`/movie/${id}?append_to_response=credits,release_dates,videos`);
     return {

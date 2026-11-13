@@ -6,6 +6,7 @@ import {
   Season, SegmentAnalysis, TaskRun, TranscodeSession,
 } from '../entities';
 import { ScanModule } from '../scan/scan.module';
+import { EpisodeStillsService } from './episode-stills.service';
 import { SegmentDetectService } from './segment-detect.service';
 import { TaskController } from './task.controller';
 import { TaskSchedulerService } from './task-scheduler.service';
@@ -20,7 +21,7 @@ import { TaskSchedulerService } from './task-scheduler.service';
     ScanModule,
   ],
   controllers: [TaskController],
-  providers: [TaskSchedulerService, SegmentDetectService],
+  providers: [TaskSchedulerService, SegmentDetectService, EpisodeStillsService],
   exports: [TaskSchedulerService, SegmentDetectService],
 })
 export class TaskModule {}

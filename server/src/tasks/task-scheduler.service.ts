@@ -6,6 +6,7 @@ import { SegmentKind } from '../entities/media-segment.entity';
 import { TaskRunStatus, TaskRunTrigger } from '../entities/task-run.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { isJobCancelled, LibraryJobService } from '../scan/library-job.service';
+import { EpisodeStillsService } from './episode-stills.service';
 import { IDetectCounts, IDetectRunResult, SegmentDetectService } from './segment-detect.service';
 import { SEGMENT_TASK_IDS, TASK_CATALOG, TaskCadence, taskDefinition } from './task-catalog';
 
@@ -52,6 +53,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly jobs: LibraryJobService,
     private readonly detect: SegmentDetectService,
     private readonly ffmpeg: FfmpegService,
+    private readonly stills: EpisodeStillsService,
   ) {}
 
   async onModuleInit() {
@@ -153,8 +155,12 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   async runNow(id: string): Promise<'started' | 'busy' | 'stub' | 'missing'> {
     const def = taskDefinition(id);
     if (!def) return 'missing';
-    if (!def.implemented || def.runner !== 'detect-segments') return 'stub';
+    if (!def.implemented || !def.runner) return 'stub';
     if (this.jobs.isRunning()) return 'busy';
+    if (def.runner === 'episode-stills') {
+      void this.startStills('manual');
+      return 'started';
+    }
     const kinds = await this.enabledSegmentKinds();
     if (!kinds.length) {
       const clicked = id === 'credits' ? 'credits' : 'intro';
@@ -182,6 +188,11 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (settings.pauseOnStream && await this.someoneWatching()) return;
+    // Episode images first: a quick pass, while intro / credits detection can fill the night.
+    if (await this.stillsDue()) {
+      await this.startStills('scheduled');
+      return;
+    }
     const due = await this.dueSegmentKinds();
     if (!due.length && !this.resumeAfterWatching) return;
     this.resumeAfterWatching = false;
@@ -295,6 +306,81 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       ).catch((saveErr) => this.logger.warn(`Could not record the run: ${saveErr instanceof Error ? saveErr.message : saveErr}`));
       throw err;
     }
+  }
+
+  private async startStills(trigger: TaskRunTrigger) {
+    const scheduled = trigger === 'scheduled';
+    this.logger.log(`Starting episode images (${scheduled ? 'scheduled' : 'run now'})`);
+    const ok = await this.jobs.run(async () => {
+      this.jobs.emit('task', 0, 0, 'Making episode images');
+      const message = await this.stillsRun(trigger);
+      this.jobs.emit('done', 0, 0, message);
+    });
+    if (!ok) this.logger.warn('Episode images skipped; another library job is running');
+  }
+
+  /** One recorded run of the episode images task; scheduled runs stop when the window closes or someone watches. */
+  private async stillsRun(trigger: TaskRunTrigger): Promise<string> {
+    const started = new Date();
+    const run = await this.runs.save(this.runs.create({
+      taskId: 'stills',
+      trigger,
+      status: 'running',
+      startedAt: started,
+      endedAt: null,
+      total: 0,
+      processed: 0,
+      failed: 0,
+      message: null,
+    }));
+    this.live.set(run.taskId, run);
+    let lastSave = 0;
+    const finish = async (status: TaskRunStatus, message: string) => {
+      const ended = new Date();
+      run.status = status;
+      run.endedAt = ended;
+      run.message = message;
+      await this.saving;
+      await this.runs.save(run);
+      this.live.delete(run.taskId);
+      await this.stamp([run], ended.getTime() - started.getTime(), message);
+      await this.prune([run.taskId]);
+    };
+    try {
+      const result = await this.stills.run({
+        onProgress: (counts) => {
+          run.total = counts.total;
+          run.processed = counts.processed;
+          run.failed = counts.failed;
+          if (Date.now() - lastSave < RUN_SAVE_MS) return;
+          lastSave = Date.now();
+          const patch = { total: run.total, processed: run.processed, failed: run.failed };
+          this.saving = this.saving.then(() => this.runs.update(run.id, patch)).catch(() => undefined);
+        },
+        shouldPause: trigger === 'scheduled'
+          ? async () => {
+            const row = await this.settingsGet();
+            if (!this.inWindow(new Date(), row.windowStart, row.windowEnd)) return true;
+            return row.pauseOnStream && await this.someoneWatching();
+          }
+          : undefined,
+      });
+      await finish(result.stopped ? 'stopped' : 'finished', result.message);
+      return result.message;
+    } catch (err) {
+      const cancelled = this.jobs.isCancelled() || isJobCancelled(err);
+      const message = cancelled ? 'Stopped from Settings' : (err instanceof Error ? err.message : String(err));
+      await finish(cancelled ? 'cancelled' : 'failed', message)
+        .catch((saveErr) => this.logger.warn(`Could not record the run: ${saveErr instanceof Error ? saveErr.message : saveErr}`));
+      throw err;
+    }
+  }
+
+  private async stillsDue(): Promise<boolean> {
+    const row = await this.tasks.findOne({ where: { id: 'stills' } });
+    if (!row?.enabled) return false;
+    const last = await this.runs.findOne({ where: { taskId: 'stills', trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
+    return this.isDue(last ? last.startedAt : null, row.cadence as TaskCadence);
   }
 
   /** Last run on the task row too (older builds and the Server page read it). */

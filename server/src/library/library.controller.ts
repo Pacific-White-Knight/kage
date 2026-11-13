@@ -217,6 +217,13 @@ export class LibraryController {
     return this.library.damagedList();
   }
 
+  /** Body { ids }: damaged files to move to the Recycle Bin and remove from the library. */
+  @Post('damaged/delete')
+  @UseGuards(AdminGuard)
+  damagedDelete(@Body() body: { ids?: string[] }) {
+    return this.library.damagedDelete(body?.ids || []);
+  }
+
   @Post('library/covers/retry')
   @UseGuards(AdminGuard)
   coverRetry() {

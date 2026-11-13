@@ -4,6 +4,7 @@ import { getJson, postJson } from '../api';
 import { posterTone } from '../lib/format';
 import { IMediaFile, IScanProgress } from '../types';
 import { artSized } from '../lib/art';
+import { BulkMatchModal } from './BulkMatchModal';
 
 type MatchKind = 'movie' | 'tv' | 'music';
 type Filter = 'all' | MatchKind;
@@ -96,6 +97,7 @@ const genericName = (file: IMediaFile) => {
 
 const reasonFor = (file: IMediaFile, tmdbConfigured: boolean) => {
   const type = fileType(file);
+  if (file.matchHint?.generic) return { text: 'Generic file name, match by hand', color: '#A8A6A0' };
   if (type === 'music' && genericName(file)) return { text: 'Missing tags', color: '#A8A6A0' };
   if (type !== 'music' && !tmdbConfigured) return { text: 'Scanned before TMDB key', color: '#A8A6A0' };
   if (genericName(file)) return { text: 'No results', color: '#FF6369' };
@@ -143,6 +145,7 @@ export const UnmatchedSection = ({
   const [openId, setOpenId] = useState<string | null>(null);
   const [panels, setPanels] = useState<Record<string, IPanel>>({});
   const [toast, setToast] = useState('');
+  const [bulkOpen, setBulkOpen] = useState(false);
   const toastTimer = useRef<number>(0);
   const wasRunning = useRef(false);
 
@@ -296,6 +299,21 @@ export const UnmatchedSection = ({
     if (!ids.length || running) return;
     onMatchJob(ids.length === files.length && filter === 'all' ? {} : { fileIds: ids });
     setSelected([]);
+  };
+
+  const selectedFiles = useMemo(
+    () => files
+      .filter((file) => selected.includes(file.id))
+      .sort((a, b) => a.basename.localeCompare(b.basename, undefined, { numeric: true })),
+    [files, selected],
+  );
+
+  const bulkMatched = (ids: string[], label: string) => {
+    setFiles((prev) => prev.filter((file) => !ids.includes(file.id)));
+    setSelected((prev) => prev.filter((id) => !ids.includes(id)));
+    setOpenId((current) => (current && ids.includes(current) ? null : current));
+    flash(`Matched ${ids.length} ${ids.length === 1 ? 'file' : 'files'} to ${label}`);
+    onChanged();
   };
 
   const countFor = (id: Filter) => (id === 'all' ? files.length : files.filter((file) => fileType(file) === id).length);
@@ -550,6 +568,13 @@ export const UnmatchedSection = ({
           </button>
           <button
             type="button"
+            className="flex h-9 items-center whitespace-nowrap rounded-lg bg-surface-3 px-3.5 text-[13px] font-medium hover:bg-line"
+            onClick={() => setBulkOpen(true)}
+          >
+            Match manually
+          </button>
+          <button
+            type="button"
             className="flex h-9 items-center whitespace-nowrap rounded-lg px-3.5 text-[13px] font-medium hover:bg-surface-3"
             onClick={() => ignoreIds(selected)}
           >
@@ -563,6 +588,16 @@ export const UnmatchedSection = ({
             Clear
           </button>
         </div>
+      ) : null}
+
+      {bulkOpen && selectedFiles.length ? (
+        <BulkMatchModal
+          files={selectedFiles}
+          initialKind={fileType(selectedFiles[0])}
+          initialQuery={searchQuery(selectedFiles[0])}
+          onClose={() => setBulkOpen(false)}
+          onMatched={bulkMatched}
+        />
       ) : null}
 
       {toast ? (

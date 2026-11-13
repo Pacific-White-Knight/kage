@@ -22,6 +22,8 @@ export interface IMatchHint {
   year: number | null;
   season: number | null;
   episode: number | null;
+  /** The file's own name holds no title ("DISC 1.mp4"): never auto-matched; `title` is its folder's. */
+  generic?: boolean;
 }
 
 export interface IAudioTrack {

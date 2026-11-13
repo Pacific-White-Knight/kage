@@ -9,6 +9,7 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
 import { dataDirEnsure } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
+import { recycleBinSend } from '../common/recycle-bin';
 import {
   Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
 } from '../entities';
@@ -17,7 +18,7 @@ import { TmdbService } from '../metadata/tmdb.service';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { RatingsService, RatingsUnavailableError } from '../metadata/ratings.service';
 import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cache';
-import { mediaPathParse, searchTitleFromQuery, titleScore, yearFrom } from '../metadata/filename-parser';
+import { isGenericFile, mediaPathParse, searchTitleFromQuery, showContextFromAncestors, titleScore, yearFrom } from '../metadata/filename-parser';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
 import { AudioIndexService } from '../audio/audio-index.service';
@@ -878,6 +879,42 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         libraryKind: file.libraryRoot?.kind || null,
       })),
       coverRetryCount,
+    };
+  }
+
+  /**
+   * Damaged files only: moves each to the Recycle Bin and drops it from the library (with its
+   * segments, and any title left without files). A file already gone from disk is just dropped;
+   * one Windows won't recycle stays in both places and is reported back.
+   */
+  async damagedDelete(ids: string[]) {
+    const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string'))];
+    if (!wanted.length) throw new BadRequestException('Pick the files to delete');
+    const rows: MediaFile[] = [];
+    for (let i = 0; i < wanted.length; i += 400) {
+      rows.push(...await this.files.find({ where: { id: In(wanted.slice(i, i + 400)), damageError: Not(IsNull()) } }));
+    }
+    const onDisk = rows.filter((file) => fs.existsSync(file.path));
+    const recycled = await recycleBinSend(onDisk.map((file) => file.path));
+    const failedById = new Map<string, string>();
+    onDisk.forEach((file, index) => {
+      const result = recycled[index];
+      if (!result?.ok) failedById.set(file.id, result?.error || 'Could not move to the Recycle Bin');
+    });
+    const removed = rows.filter((file) => !failedById.has(file.id)).map((file) => file.id);
+    await this.fileExtrasClear(removed);
+    for (let i = 0; i < removed.length; i += 400) {
+      await this.files.delete({ id: In(removed.slice(i, i + 400)) });
+    }
+    if (removed.length) {
+      await this.emptyTitlesSweep();
+      this.logger.log(`Deleted ${removed.length} damaged file(s): ${rows.filter((file) => removed.includes(file.id)).slice(0, 5).map((file) => path.basename(file.path)).join(', ')}${removed.length > 5 ? ', …' : ''}`);
+    }
+    return {
+      removed,
+      failed: rows
+        .filter((file) => failedById.has(file.id))
+        .map((file) => ({ id: file.id, basename: path.basename(file.path), error: failedById.get(file.id) as string })),
     };
   }
 
@@ -1746,6 +1783,18 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private matchHint(file: MediaFile) {
     const kind = this.fileMatchKind(file);
     const parsed = mediaPathParse(file.path);
+    if (kind !== 'music' && isGenericFile(file.path)) {
+      // "C.O.P.S/Volume 1/DISC 1.mp4": search by the show / movie folder instead of "DISC 1".
+      const folder = showContextFromAncestors(file.path);
+      return {
+        type: kind,
+        title: folder.title || path.parse(file.path).name,
+        year: folder.year,
+        season: null as number | null,
+        episode: null as number | null,
+        generic: true,
+      };
+    }
     if (kind === 'tv' && parsed?.kind === 'episode') {
       return {
         type: 'tv' as const,
