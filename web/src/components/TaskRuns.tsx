@@ -66,15 +66,25 @@ const runTitle = (run: ITaskRun) => {
   return parts.join(' · ');
 };
 
-/** The line under a task's name. */
-export const taskStatusLine = (task: IScheduledTask, on: boolean, windowEnd: number, live: { done: number; total: number } | null) => {
+/**
+ * The line under a task's name. `step` is what the running job is doing right now (e.g. a
+ * season's audio being read): files only count once fully decided, often a season at a time.
+ */
+export const taskStatusLine = (
+  task: IScheduledTask,
+  on: boolean,
+  windowEnd: number,
+  live: { done: number; total: number } | null,
+  step = '',
+) => {
   if (!on) return 'Disabled';
   const current = task.current;
+  const now = step ? ` · ${step}` : '';
   if (current) {
-    if (!current.total) return 'Starting…';
-    return `This run ${n(runDone(current))} / ${files(current.total)}${failedText(current)}`;
+    if (!current.total) return `Starting…${now}`;
+    return `This run ${n(runDone(current))} / ${files(current.total)}${failedText(current)}${now}`;
   }
-  if (live) return live.total ? `This run ${n(live.done)} / ${files(live.total)}` : 'Starting…';
+  if (live) return live.total ? `This run ${n(live.done)} / ${files(live.total)}${now}` : `Starting…${now}`;
   const last = task.runs?.[task.runs.length - 1];
   if (!last) {
     if (!task.lastRunAt) return 'Never run';

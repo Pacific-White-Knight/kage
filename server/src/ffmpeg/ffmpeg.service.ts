@@ -6,8 +6,8 @@ import path from 'path';
 import { promisify } from 'util';
 import { appConfigResolved } from '../config/app-config';
 import { HdrKind } from '../common/enums';
-import { driveRead } from '../common/drive-limit';
-import { Limit } from '../common/limit';
+import { DRIVE_HEADER_READ, driveRead } from '../common/drive-limit';
+import { Limit, WeightedLimit } from '../common/limit';
 
 const execFileAsync = promisify(execFile);
 
@@ -57,6 +57,35 @@ const analysisConcurrencyGet = () => {
   return Math.min(24, Math.max(4, cpus - 4));
 };
 
+/**
+ * Whole-episode GPU frame decodes at once, in 1080p-equivalents (a 4K stream counts 4). Measured
+ * on an RTX 5090 (4K HEVC): 1 stream 17x realtime, 2 26x, 4 35x at ~84% decoder load.
+ */
+const GPU_DECODE_UNITS = (() => {
+  const raw = Number(process.env.MEDIA_NINJA_GPU_UNITS);
+  return Number.isFinite(raw) && raw >= 1 ? Math.min(64, raw) : 16;
+})();
+const GPU_DECODE_MAX = 16;
+/** Frames a second blackdetect looks at on the GPU path (dark runs to within 1 / this). */
+const BLACK_GPU_FPS = 4;
+
+interface IVideoInfo {
+  codec: string;
+  pixFmt: string;
+  width: number;
+  height: number;
+}
+
+/** The format D3D11VA hands back for this video's frames, or null when it can't decode it. */
+const gpuDownloadFormat = (info: IVideoInfo | null): string | null => {
+  if (!info) return null;
+  const eight = /^(yuv420p|yuvj420p|nv12)$/.test(info.pixFmt);
+  const ten = /^(yuv420p10(le)?|p010(le)?)$/.test(info.pixFmt);
+  if (info.codec === 'h264' || info.codec === 'mpeg2video' || info.codec === 'vc1') return eight ? 'nv12' : null;
+  if (info.codec === 'hevc' || info.codec === 'vp9' || info.codec === 'av1') return eight ? 'nv12' : ten ? 'p010le' : null;
+  return null;
+};
+
 @Injectable()
 export class FfmpegService {
   private readonly logger = new Logger(FfmpegService.name);
@@ -67,6 +96,9 @@ export class FfmpegService {
   private chromaprintLogged = false;
   private readonly analysisConcurrency = analysisConcurrencyGet();
   private readonly analysisLimit = new Limit(this.analysisConcurrency);
+  private readonly gpuLimit = new WeightedLimit(GPU_DECODE_UNITS, GPU_DECODE_MAX);
+  /** Video stream format per path (frame decodes ask twice per file: opening, then whole). */
+  private readonly videoInfoCache = new Map<string, Promise<IVideoInfo | null>>();
   private inflightSeq = 0;
   private readonly inflight = new Map<number, { name: string; started: number }>();
   private summaryTimer: ReturnType<typeof setInterval> | null = null;
@@ -148,6 +180,10 @@ export class FfmpegService {
 
   concurrencyGet() {
     return this.analysisConcurrency;
+  }
+
+  gpuLimitText() {
+    return `${GPU_DECODE_UNITS} GPU decode units (4K = 4)`;
   }
 
   ffmpegGet(): string {
@@ -310,7 +346,7 @@ export class FfmpegService {
       '-print_format', 'json',
       '-show_chapters',
       filePath,
-    ], 4 * 1024 * 1024));
+    ], 4 * 1024 * 1024), DRIVE_HEADER_READ);
     const raw = JSON.parse(stdout || '{}') as {
       chapters?: Array<{ start_time?: string; end_time?: string; tags?: { title?: string } }>;
     };
@@ -351,7 +387,7 @@ export class FfmpegService {
    * Copies one audio window to a small local mono Opus file, so later analysis never has to
    * re-read the (interleaved, much larger) source over the network. Writes atomically.
    */
-  async audioExtract(filePath: string, startSeconds: number, durationSeconds: number, dest: string): Promise<void> {
+  async audioExtract(filePath: string, startSeconds: number, durationSeconds: number, dest: string, driveWeight?: number): Promise<void> {
     await this.resolve();
     const tmp = `${dest}.tmp`;
     try {
@@ -366,7 +402,7 @@ export class FfmpegService {
         '-ac', '1', '-ar', '16000',
         '-c:a', 'libopus', '-b:a', '32k', '-application', 'audio',
         '-f', 'ogg', '-y', tmp,
-      ], this.jobName('audio', filePath, `${durationSeconds.toFixed(0)}s`), [0]));
+      ], this.jobName('audio', filePath, `${durationSeconds.toFixed(0)}s`), [0]), driveWeight);
       if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 1024) throw new Error('audio extract produced no output');
       fs.renameSync(tmp, dest);
     } catch (err) {
@@ -409,28 +445,47 @@ export class FfmpegService {
     filePath: string,
     startSeconds: number,
     durationSeconds: number,
-    opts: { minSeconds?: number; pixTh?: number; picTh?: number } = {},
+    opts: { minSeconds?: number; pixTh?: number; picTh?: number; driveWeight?: number } = {},
   ): Promise<Array<{ start: number; end: number }>> {
-    const { minSeconds = 1, pixTh = 0.10, picTh = 0.90 } = opts;
+    const { minSeconds = 1, pixTh = 0.10, picTh = 0.90, driveWeight } = opts;
     await this.resolve();
     const caps = await this.capabilities();
     if (!caps.blackframe) return [];
     const ss = Math.max(0, startSeconds);
     const duration = Math.max(1, durationSeconds);
-    const stderr = await driveRead(filePath, () => this.spawnStderr('ffmpeg', [
+    // Like frameThumbs: codecs the GPU decodes keep their frames there, and only 4 a second are
+    // copied back and checked (every full frame was 4x slower on 4K). Same dark runs to within
+    // 0.25 s, well inside DARK_MERGE_GAP / DARK_MIN. Anything else (or a GPU failure): every frame.
+    const info = await this.videoInfo(filePath);
+    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
+    const detect = `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`;
+    const argsFor = (gpu: boolean) => [
       '-hide_banner', '-nostats',
       '-threads', '1',
-      // Video decode dominates this job; GPU decode is ~2–3.5x faster and frees the CPU.
-      // ffmpeg falls back to software decoding if the hardware path is unavailable.
       '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
+      ...(gpu ? ['-hwaccel_output_format', 'd3d11'] : []),
       '-ss', String(ss),
       '-t', String(duration),
       '-i', filePath,
       '-an', '-dn', '-sn',
-      '-vf', `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`,
+      '-vf', gpu ? `fps=${BLACK_GPU_FPS},hwdownload,format=${download},${detect}` : detect,
       '-f', 'null',
       '-',
-    ], this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`)));
+    ];
+    const name = this.jobName('blackdetect', filePath, `${duration.toFixed(0)}s`);
+    const stderr = await driveRead(filePath, () => this.gpuLimit.run(units, async () => {
+      if (download) {
+        try {
+          // Exit 0 only: the CPU path accepts 1 (output is still read), but here a 1 can be a
+          // filter that never started, which would read as "no dark runs".
+          return await this.spawnStderr('ffmpeg', argsFor(true), `${name} gpu`, [0]);
+        } catch {
+          this.logger.warn(`blackdetect ${path.basename(filePath)}: GPU path failed, checking every frame the CPU way`);
+        }
+      }
+      return this.spawnStderr('ffmpeg', argsFor(false), name);
+    }), driveWeight);
     const intervals: Array<{ start: number; end: number }> = [];
     for (const match of stderr.matchAll(/black_start:\s*(-?\d+(?:\.\d+)?)\s+black_end:\s*(-?\d+(?:\.\d+)?)/g)) {
       const start = Number(match[1]);
@@ -443,26 +498,81 @@ export class FfmpegService {
   /**
    * 9x8 grey thumbnails (72 bytes each, raw) at `fps` through a stretch of video (the whole file
    * when `durationSeconds` is null), for recap / preview matching (tasks/frame-match). Frame i is
-   * at startSeconds + i / fps. GPU decode where available; a whole episode is ~1 minute.
+   * at startSeconds + i / fps.
+   *
+   * On Windows, codecs the GPU decodes keep their frames on the GPU until `fps` has dropped all
+   * but the few kept, and only those are copied back: copying every full frame (24/s, 4K) and
+   * shrinking it on the CPU took 4x longer than the decode itself. The output is byte-identical to
+   * the CPU path, which is also the fallback if the GPU path fails. A 2h 4K episode takes ~8 min.
    */
-  async frameThumbs(filePath: string, startSeconds: number, durationSeconds: number | null, fps: number): Promise<Buffer> {
+  async frameThumbs(
+    filePath: string,
+    startSeconds: number,
+    durationSeconds: number | null,
+    fps: number,
+    driveWeight?: number,
+  ): Promise<Buffer> {
     await this.resolve();
-    const args = [
-      '-hide_banner', '-nostats', '-loglevel', 'error',
-      '-threads', '1',
-      '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
-    ];
-    if (startSeconds > 0) args.push('-ss', String(startSeconds));
-    if (durationSeconds) args.push('-t', String(Math.max(1, durationSeconds)));
-    args.push(
-      '-i', filePath,
-      '-an', '-dn', '-sn',
-      '-vf', `fps=${fps},scale=9:8:flags=area,format=gray`,
-      '-f', 'rawvideo',
-      'pipe:1',
-    );
+    const info = await this.videoInfo(filePath);
+    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
+    const thumbs = 'scale=9:8:flags=area,format=gray';
+    const argsFor = (gpu: boolean) => {
+      const args = [
+        '-hide_banner', '-nostats', '-loglevel', 'error',
+        '-threads', '1',
+        '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
+      ];
+      if (gpu) args.push('-hwaccel_output_format', 'd3d11');
+      if (startSeconds > 0) args.push('-ss', String(startSeconds));
+      if (durationSeconds) args.push('-t', String(Math.max(1, durationSeconds)));
+      args.push(
+        '-i', filePath,
+        '-an', '-dn', '-sn',
+        '-vf', gpu ? `fps=${fps},hwdownload,format=${download},${thumbs}` : `fps=${fps},${thumbs}`,
+        '-f', 'rawvideo',
+        'pipe:1',
+      );
+      return args;
+    };
     const detail = durationSeconds ? `${durationSeconds.toFixed(0)}s` : 'whole';
-    return driveRead(filePath, () => this.spawnStdout('ffmpeg', args, this.jobName('frames', filePath, detail)));
+    return driveRead(filePath, () => this.gpuLimit.run(units, async () => {
+      if (download) {
+        try {
+          return await this.spawnStdout('ffmpeg', argsFor(true), this.jobName('frames', filePath, `${detail} gpu`));
+        } catch {
+          this.logger.warn(`frames ${path.basename(filePath)}: GPU frames failed, decoding again the CPU way`);
+        }
+      }
+      return this.spawnStdout('ffmpeg', argsFor(false), this.jobName('frames', filePath, detail));
+    }), driveWeight);
+  }
+
+  /** Codec, pixel format and size of the first video stream (a header read), or null. */
+  private videoInfo(filePath: string): Promise<IVideoInfo | null> {
+    let pending = this.videoInfoCache.get(filePath);
+    if (!pending) {
+      pending = driveRead(filePath, () => this.execTool('ffprobe', [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=codec_name,pix_fmt,width,height',
+        '-of', 'json',
+        filePath,
+      ]), DRIVE_HEADER_READ).then(({ stdout }) => {
+        const stream = (JSON.parse(stdout || '{}') as { streams?: Array<Record<string, unknown>> }).streams?.[0];
+        if (!stream) return null;
+        return {
+          codec: String(stream.codec_name || ''),
+          pixFmt: String(stream.pix_fmt || ''),
+          width: Number(stream.width) || 0,
+          height: Number(stream.height) || 0,
+        };
+      }).catch(() => null);
+      this.videoInfoCache.set(filePath, pending);
+      // Oldest out first: a season's files are asked about together, then not for a long while.
+      if (this.videoInfoCache.size > 500) this.videoInfoCache.delete(this.videoInfoCache.keys().next().value as string);
+    }
+    return pending;
   }
 
   /**

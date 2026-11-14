@@ -1,9 +1,11 @@
 {
 	"folders": [
 		{
+			"name": "project-media-ninja",
 			"path": "."
 		},
 		{
+			"name": "plans",
 			"path": "../../.cursor/plans"
 		}
 	],

@@ -2,13 +2,12 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PlaybackState, ScheduledTask, SchedulerSettings, TaskRun, TranscodeSession } from '../entities';
-import { SegmentKind } from '../entities/media-segment.entity';
 import { TaskRunStatus, TaskRunTrigger } from '../entities/task-run.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { isJobCancelled, LibraryJobService } from '../scan/library-job.service';
 import { EpisodeStillsService } from './episode-stills.service';
-import { IDetectCounts, IDetectRunResult, SegmentDetectService } from './segment-detect.service';
-import { SEGMENT_TASK_IDS, TASK_CATALOG, TaskCadence, taskDefinition } from './task-catalog';
+import { DetectKind, IDetectCounts, IDetectRunResult, SegmentDetectService } from './segment-detect.service';
+import { RECAPS_TASK_ID, SEGMENT_TASK_IDS, TASK_CATALOG, TaskCadence, taskDefinition } from './task-catalog';
 
 const WATCH_IDLE_SQL = "datetime('now', '-10 minutes')";
 /** Runs kept per task (Settings shows the last 10 as ticks). */
@@ -18,8 +17,11 @@ const RUN_HISTORY_SHOWN = 10;
 /** Counts of a run in progress are written this often (so a crash still leaves them). */
 const RUN_SAVE_MS = 5_000;
 
-const kindTask = (kind: SegmentKind) => (kind === 'intro' ? 'intros' : 'credits');
-const taskKind = (id: string): SegmentKind | null => (id === 'intros' ? 'intro' : id === 'credits' ? 'credits' : null);
+const kindTask = (kind: DetectKind) => (kind === 'intro' ? 'intros' : kind === 'credits' ? 'credits' : RECAPS_TASK_ID);
+const taskKind = (id: string): DetectKind | null => (
+  id === 'intros' ? 'intro' : id === 'credits' ? 'credits' : id === RECAPS_TASK_ID ? 'opening' : null
+);
+const runLabel = (kinds: DetectKind[]) => (kinds.includes('opening') ? 'recaps and previews' : 'intros and credits');
 
 const runView = (run: TaskRun) => ({
   id: run.id,
@@ -41,8 +43,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   private readonly live = new Map<string, TaskRun>();
   /** Writes of live counts, one after another. */
   private saving: Promise<unknown> = Promise.resolve();
-  /** Tonight's batches stopped because someone started watching; carry on once they stop. */
-  private resumeAfterWatching = false;
+  /** Tonight's batches stopped because someone started watching: what to carry on with once they stop. */
+  private resumeKinds: DetectKind[] | null = null;
 
   constructor(
     @InjectRepository(ScheduledTask) private readonly tasks: Repository<ScheduledTask>,
@@ -161,6 +163,10 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       void this.startStills('manual');
       return 'started';
     }
+    if (def.runner === 'detect-recaps') {
+      void this.startDetect(['opening'], 'manual');
+      return 'started';
+    }
     const kinds = await this.enabledSegmentKinds();
     if (!kinds.length) {
       const clicked = id === 'credits' ? 'credits' : 'intro';
@@ -184,7 +190,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     if (this.jobs.isRunning()) return;
     const settings = await this.settingsGet();
     if (!this.inWindow(new Date(), settings.windowStart, settings.windowEnd)) {
-      this.resumeAfterWatching = false;
+      this.resumeKinds = null;
       return;
     }
     if (settings.pauseOnStream && await this.someoneWatching()) return;
@@ -193,23 +199,32 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       await this.startStills('scheduled');
       return;
     }
+    if (this.resumeKinds) {
+      const kinds = this.resumeKinds;
+      this.resumeKinds = null;
+      await this.startDetect(kinds, 'scheduled');
+      return;
+    }
     const due = await this.dueSegmentKinds();
-    if (!due.length && !this.resumeAfterWatching) return;
-    this.resumeAfterWatching = false;
-    const kinds = await this.enabledSegmentKinds();
-    if (!kinds.length && !due.length) return;
-    await this.startDetect(kinds.length ? kinds : due, 'scheduled');
+    if (due.length) {
+      const kinds = await this.enabledSegmentKinds();
+      await this.startDetect(kinds.length ? kinds : due, 'scheduled');
+      return;
+    }
+    // Recaps / previews last: only once intros and credits are through for the night.
+    if (await this.recapsDue() && await this.segmentsSettled()) await this.startDetect(['opening'], 'scheduled');
   }
 
   /**
    * One run is one batch (up to DETECT_BATCH_FILES). Scheduled runs start the next batch while the
    * window is open and nobody is watching, so a big backlog still moves a whole night's worth.
    */
-  private async startDetect(kinds: SegmentKind[], trigger: TaskRunTrigger) {
+  private async startDetect(kinds: DetectKind[], trigger: TaskRunTrigger) {
     const scheduled = trigger === 'scheduled';
-    this.logger.log(`Starting segment detection (${kinds.join(', ')}${scheduled ? ', scheduled' : ', run now'})`);
+    const label = runLabel(kinds);
+    this.logger.log(`Starting ${label} detection (${scheduled ? 'scheduled' : 'run now'})`);
     const ok = await this.jobs.run(async () => {
-      this.jobs.emit('task', 0, 0, scheduled ? 'Scheduled intros and credits' : 'Detecting intros and credits');
+      this.jobs.emit('task', 0, 0, scheduled ? `Scheduled ${label}` : `Detecting ${label}`);
       for (;;) {
         const result = await this.detectBatch(kinds, trigger);
         if (!scheduled || result.stopped || !result.more) {
@@ -222,19 +237,19 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
           return;
         }
         if (settings.pauseOnStream && await this.someoneWatching()) {
-          this.resumeAfterWatching = true;
+          this.resumeKinds = kinds;
           this.jobs.emit('done', 0, 0, 'Waiting until nobody is watching');
           return;
         }
       }
     });
-    if (!ok) this.logger.warn('Segment detection skipped; another library job is running');
+    if (!ok) this.logger.warn(`Detecting ${label} skipped; another library job is running`);
   }
 
   /** One recorded run per task (intros and credits share the pass but count their own files). */
-  private async detectBatch(kinds: SegmentKind[], trigger: TaskRunTrigger): Promise<IDetectRunResult> {
+  private async detectBatch(kinds: DetectKind[], trigger: TaskRunTrigger): Promise<IDetectRunResult> {
     const started = new Date();
-    const runs = new Map<SegmentKind, TaskRun>();
+    const runs = new Map<DetectKind, TaskRun>();
     for (const kind of kinds) {
       const run = await this.runs.save(this.runs.create({
         taskId: kindTask(kind),
@@ -250,8 +265,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       runs.set(kind, run);
       this.live.set(run.taskId, run);
     }
-    let lastSave = 0;
-    const countsCopy = (counts: Map<SegmentKind, IDetectCounts>) => {
+    const saver = this.countsSaver([...runs.values()]);
+    const countsCopy = (counts: Map<DetectKind, IDetectCounts>) => {
       for (const [kind, run] of runs) {
         const count = counts.get(kind);
         if (!count) continue;
@@ -260,16 +275,12 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
         run.failed = count.failed;
       }
     };
-    const onProgress = (counts: Map<SegmentKind, IDetectCounts>) => {
+    const onProgress = (counts: Map<DetectKind, IDetectCounts>) => {
       countsCopy(counts);
-      if (Date.now() - lastSave < RUN_SAVE_MS) return;
-      lastSave = Date.now();
-      for (const run of runs.values()) {
-        const patch = { total: run.total, processed: run.processed, failed: run.failed };
-        this.saving = this.saving.then(() => this.runs.update(run.id, patch)).catch(() => undefined);
-      }
+      saver.touch();
     };
-    const finish = async (status: TaskRunStatus, message: string, counts?: Map<SegmentKind, IDetectCounts>) => {
+    const finish = async (status: TaskRunStatus, message: string, counts?: Map<DetectKind, IDetectCounts>) => {
+      saver.stop();
       if (counts) countsCopy(counts);
       const ended = new Date();
       for (const run of runs.values()) {
@@ -283,7 +294,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       await this.stamp([...runs.values()], ended.getTime() - started.getTime(), message);
       await this.prune([...runs.values()].map((run) => run.taskId));
       const summary = [...runs.values()].map((run) => `${run.taskId} ${run.processed + run.failed}/${run.total}${run.failed ? ` (${run.failed} failed)` : ''}`).join(', ');
-      this.logger.log(`Segment detection ${status} in ${((ended.getTime() - started.getTime()) / 1000).toFixed(1)}s: ${summary}`);
+      this.logger.log(`Detecting ${runLabel(kinds)} ${status} in ${((ended.getTime() - started.getTime()) / 1000).toFixed(1)}s: ${summary}`);
     };
     try {
       const result = await this.detect.run({
@@ -334,8 +345,9 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       message: null,
     }));
     this.live.set(run.taskId, run);
-    let lastSave = 0;
+    const saver = this.countsSaver([run]);
     const finish = async (status: TaskRunStatus, message: string) => {
+      saver.stop();
       const ended = new Date();
       run.status = status;
       run.endedAt = ended;
@@ -352,10 +364,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
           run.total = counts.total;
           run.processed = counts.processed;
           run.failed = counts.failed;
-          if (Date.now() - lastSave < RUN_SAVE_MS) return;
-          lastSave = Date.now();
-          const patch = { total: run.total, processed: run.processed, failed: run.failed };
-          this.saving = this.saving.then(() => this.runs.update(run.id, patch)).catch(() => undefined);
+          saver.touch();
         },
         shouldPause: trigger === 'scheduled'
           ? async () => {
@@ -374,6 +383,36 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
         .catch((saveErr) => this.logger.warn(`Could not record the run: ${saveErr instanceof Error ? saveErr.message : saveErr}`));
       throw err;
     }
+  }
+
+  /**
+   * Writes the live counts of `runs` at most every RUN_SAVE_MS, always ending on the latest ones:
+   * a burst of progress (a whole season decided at once) is written once it settles, not dropped
+   * until the next file, so a crash or restart still leaves the real counts.
+   */
+  private countsSaver(runs: TaskRun[]) {
+    let lastSave = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const save = () => {
+      timer = null;
+      lastSave = Date.now();
+      for (const run of runs) {
+        const patch = { total: run.total, processed: run.processed, failed: run.failed };
+        this.saving = this.saving.then(() => this.runs.update(run.id, patch)).catch(() => undefined);
+      }
+    };
+    return {
+      touch: () => {
+        if (timer) return;
+        const wait = RUN_SAVE_MS - (Date.now() - lastSave);
+        if (wait <= 0) save();
+        else timer = setTimeout(save, wait);
+      },
+      stop: () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+      },
+    };
   }
 
   private async stillsDue(): Promise<boolean> {
@@ -405,8 +444,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async dueSegmentKinds(): Promise<SegmentKind[]> {
-    const kinds: SegmentKind[] = [];
+  private async dueSegmentKinds(): Promise<DetectKind[]> {
+    const kinds: DetectKind[] = [];
     for (const id of SEGMENT_TASK_IDS) {
       const row = await this.tasks.findOne({ where: { id } });
       const def = taskDefinition(id);
@@ -414,18 +453,40 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       // Measured from scheduled runs: a "Run now" in the evening doesn't skip the night.
       const last = await this.runs.findOne({ where: { taskId: id, trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
       if (!this.isDue(last ? last.startedAt : row.lastRunAt, row.cadence as TaskCadence)) continue;
-      kinds.push(taskKind(id) as SegmentKind);
+      kinds.push(taskKind(id) as DetectKind);
     }
     return kinds;
   }
 
-  private async enabledSegmentKinds(): Promise<SegmentKind[]> {
-    const kinds: SegmentKind[] = [];
+  private async enabledSegmentKinds(): Promise<DetectKind[]> {
+    const kinds: DetectKind[] = [];
     for (const id of SEGMENT_TASK_IDS) {
       const row = await this.tasks.findOne({ where: { id } });
-      if (row?.enabled) kinds.push(taskKind(id) as SegmentKind);
+      if (row?.enabled) kinds.push(taskKind(id) as DetectKind);
     }
     return kinds;
+  }
+
+  private async recapsDue(): Promise<boolean> {
+    const row = await this.tasks.findOne({ where: { id: RECAPS_TASK_ID } });
+    if (!row?.enabled) return false;
+    const last = await this.runs.findOne({ where: { taskId: RECAPS_TASK_ID, trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
+    return this.isDue(last ? last.startedAt : row.lastRunAt, row.cadence as TaskCadence);
+  }
+
+  /**
+   * Intros and credits are through: each enabled one's latest run finished (scheduled runs carry on
+   * batch after batch until nothing is left or the window ends). A run stopped from Settings, or cut
+   * off by a restart, leaves work behind, so recaps don't take its place.
+   */
+  private async segmentsSettled(): Promise<boolean> {
+    for (const id of SEGMENT_TASK_IDS) {
+      const row = await this.tasks.findOne({ where: { id } });
+      if (!row?.enabled) continue;
+      const last = await this.runs.findOne({ where: { taskId: id }, order: { startedAt: 'DESC', id: 'DESC' } });
+      if (last && last.status !== 'finished') return false;
+    }
+    return true;
   }
 
   /**

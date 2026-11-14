@@ -7,7 +7,7 @@ import { fingerprintsDirGet, segmentAudioDirGet } from '../config/data-dir';
 import { Episode, MediaFile, MediaSegment, SchedulerSettings, Season, SegmentAnalysis } from '../entities';
 import { SegmentKind, SegmentSource } from '../entities/media-segment.entity';
 import { SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
-import { driveKeyOf, readsPerDrive } from '../common/drive-limit';
+import { driveKeyOf, driveLimitText, driveWeightOf } from '../common/drive-limit';
 import { mapPool } from '../common/limit';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { LibraryJobService } from '../scan/library-job.service';
@@ -70,6 +70,13 @@ const MAX_ANALYSIS_FAILURES = 3;
 /** Files one run takes on at most (whole seasons, so a little less); the rest waits for the next run. */
 export const DETECT_BATCH_FILES = 1000;
 
+/**
+ * What a detect run decides per file: the intro and the credits (audio fingerprints, cheap), or
+ * the recap / preview before the intro ("opening": frames of whole episodes, slow). Openings are
+ * their own run, after intros are decided, so they never hold up intros and credits.
+ */
+export type DetectKind = SegmentKind | 'opening';
+
 export interface IDetectCounts {
   /** Files of this run that need the kind. */
   total: number;
@@ -84,11 +91,12 @@ export interface ILibraryCounts {
 }
 
 export interface IDetectRunOptions {
-  kinds: SegmentKind[];
+  /** Intro and / or credits, or opening alone. */
+  kinds: DetectKind[];
   shouldPause?: () => boolean | Promise<boolean>;
   limit?: number;
   /** Once the batch is picked, then after every file. */
-  onProgress?: (counts: Map<SegmentKind, IDetectCounts>) => void;
+  onProgress?: (counts: Map<DetectKind, IDetectCounts>) => void;
 }
 
 export interface IDetectRunResult {
@@ -96,7 +104,7 @@ export interface IDetectRunResult {
   stopped: boolean;
   /** Files are left for another run. */
   more: boolean;
-  counts: Map<SegmentKind, IDetectCounts>;
+  counts: Map<DetectKind, IDetectCounts>;
   message: string;
 }
 
@@ -159,11 +167,11 @@ export class SegmentDetectService {
   private cachesMigrated = false;
   /** The run in progress: files still to report (and what each needs), counts so far. */
   private batch: {
-    needs: Map<string, SegmentKind[]>;
-    counts: Map<SegmentKind, IDetectCounts>;
+    needs: Map<string, DetectKind[]>;
+    counts: Map<DetectKind, IDetectCounts>;
     done: number;
     total: number;
-    onProgress?: (counts: Map<SegmentKind, IDetectCounts>) => void;
+    onProgress?: (counts: Map<DetectKind, IDetectCounts>) => void;
   } | null = null;
 
   constructor(
@@ -178,8 +186,11 @@ export class SegmentDetectService {
   async run(opts: IDetectRunOptions): Promise<IDetectRunResult> {
     const kinds = opts.kinds;
     const limit = opts.limit ?? DETECT_BATCH_FILES;
-    const counts = new Map<SegmentKind, IDetectCounts>(kinds.map((kind) => [kind, { total: 0, processed: 0, failed: 0 }]));
+    const counts = new Map<DetectKind, IDetectCounts>(kinds.map((kind) => [kind, { total: 0, processed: 0, failed: 0 }]));
     if (!kinds.length) return { stopped: false, more: false, counts, message: 'Nothing to detect' };
+    const openings = kinds.includes('opening');
+    if (openings && kinds.length > 1) throw new Error('Openings are detected in a run of their own');
+    const what = openings ? 'Recaps and previews' : 'Intros and credits';
     // Only the fields detection uses: a full join repeats each show's TMDB JSON (and each file's
     // ffprobe JSON) on every episode row, which reached ~3 GB on a 9k-file library and ran the
     // server out of memory.
@@ -207,21 +218,25 @@ export class SegmentDetectService {
     // This run's batch: whole seasons (episodes are compared with each other), in title order,
     // up to `limit` files that still need a kind. Seasons that don't fit wait for the next run.
     const analyses = new Map((await this.analyses.find()).map((row) => [row.fileId, row]));
-    const needsOf = (file: MediaFile): SegmentKind[] => {
+    const needsOf = (file: MediaFile): DetectKind[] => {
       const row = analyses.get(file.id);
-      if (!row || row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) return kinds;
+      // The opening is looked for once the intro is decided (it ends where the intro starts).
+      if (!row || row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) {
+        return kinds.filter((kind) => kind !== 'opening');
+      }
       if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES) return [];
-      // "Detect intros" also decides the recap / preview before the intro (openingStatus).
-      return kinds.filter((kind) => (kind === 'intro'
-        ? row.introStatus == null || row.openingStatus == null
-        : row.creditsStatus == null));
+      return kinds.filter((kind) => {
+        if (kind === 'intro') return row.introStatus == null;
+        if (kind === 'credits') return row.creditsStatus == null;
+        return row.introStatus != null && row.openingStatus == null;
+      });
     };
     const plan: IPlannedSeason[] = [];
-    const needs = new Map<string, SegmentKind[]>();
+    const needs = new Map<string, DetectKind[]>();
     let more = false;
     for (const season of rows) {
       const files = this.seasonFiles(season);
-      const pending: Array<{ row: ISeasonFile; needs: SegmentKind[] }> = [];
+      const pending: Array<{ row: ISeasonFile; needs: DetectKind[] }> = [];
       let offline = 0;
       for (const row of files) {
         const fileNeeds = needsOf(row.file);
@@ -266,7 +281,7 @@ export class SegmentDetectService {
       for (let i = 1; i < list.length; i += 1) previousSeason.set(list[i].id, this.seasonFiles(list[i - 1]));
     }
     const laneText = [...lanes.entries()].map(([key, list]) => `${key} ${list.length}`).join(', ');
-    this.logger.log(`Detect ${kinds.join('+')}: ${needs.size} file${needs.size === 1 ? '' : 's'} in ${plan.length} season${plan.length === 1 ? '' : 's'}${more ? ', more next run' : ''} (${laneText || 'nothing to do'}; ${readsPerDrive()} reads per drive, ${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
+    this.logger.log(`Detect ${kinds.map((kind) => (kind === 'opening' ? 'recap/preview' : kind)).join('+')}: ${needs.size} file${needs.size === 1 ? '' : 's'} in ${plan.length} season${plan.length === 1 ? '' : 's'}${more ? ', more next run' : ''} (${laneText || 'nothing to do'}; ${driveLimitText()}, ${this.ffmpeg.gpuLimitText()}, ${this.ffmpeg.concurrencyGet()} ffmpeg at a time)`);
     let paused = false;
     try {
       const laneRun = async (list: IPlannedSeason[]) => {
@@ -278,10 +293,11 @@ export class SegmentDetectService {
             this.logger.log(`Paused before ${item.label}`);
             return;
           }
-          this.emitTask(`Intros and credits · ${item.label}`);
-          this.logger.log(`${item.label}: analyzing ${item.pending.length}/${item.files.length} files`);
+          this.emitTask(`${what} · ${item.label}`);
+          this.logger.log(`${item.label}: analyzing ${item.pending.length}/${item.files.length} files${openings ? ' for recaps / previews' : ''}`);
           try {
-            await this.seasonAnalyze(item.season, item.files, item.pending, kinds, { label: item.label }, previousSeason.get(item.season.id) || []);
+            if (openings) await this.seasonOpenings(item.files, item.pending, { label: item.label }, previousSeason.get(item.season.id) || []);
+            else await this.seasonAnalyze(item.season, item.files, item.pending, kinds as SegmentKind[], { label: item.label });
           } catch (err) {
             if (this.jobs.isCancelled()) throw err;
             this.logger.error(`Failed ${item.label}: ${err instanceof Error ? err.stack || err.message : err}`);
@@ -311,16 +327,19 @@ export class SegmentDetectService {
    * Episode files per kind: processed (decided for their current content), failed (the last try
    * couldn't read them) and pending (not tried yet, changed since, or on a drive that's offline).
    */
-  async libraryCounts(): Promise<Record<SegmentKind, ILibraryCounts>> {
+  async libraryCounts(): Promise<Record<DetectKind, ILibraryCounts>> {
     const fresh = `a.fileId IS NOT NULL AND a.size = f.size AND a.mtime = f.mtime AND a.version >= ${SEGMENT_ANALYSIS_VERSION}`;
-    const intro = `(${fresh} AND a.introStatus IS NOT NULL AND a.openingStatus IS NOT NULL)`;
+    const intro = `(${fresh} AND a.introStatus IS NOT NULL)`;
     const credits = `(${fresh} AND a.creditsStatus IS NOT NULL)`;
+    const opening = `(${fresh} AND a.openingStatus IS NOT NULL)`;
     const rows: Array<Record<string, unknown>> = await this.analyses.query(`
       SELECT
         SUM(CASE WHEN ${intro} THEN 1 ELSE 0 END) AS introDone,
         SUM(CASE WHEN NOT ${intro} AND ${fresh} AND a.failures > 0 THEN 1 ELSE 0 END) AS introFailed,
         SUM(CASE WHEN ${credits} THEN 1 ELSE 0 END) AS creditsDone,
         SUM(CASE WHEN NOT ${credits} AND ${fresh} AND a.failures > 0 THEN 1 ELSE 0 END) AS creditsFailed,
+        SUM(CASE WHEN ${opening} THEN 1 ELSE 0 END) AS openingDone,
+        SUM(CASE WHEN NOT ${opening} AND ${fresh} AND a.failures > 0 THEN 1 ELSE 0 END) AS openingFailed,
         COUNT(*) AS files
       FROM media_files f
       JOIN episodes e ON e.id = f.episodeId
@@ -333,7 +352,11 @@ export class SegmentDetectService {
       const failedCount = Number(failed || 0);
       return { processed, failed: failedCount, pending: Math.max(0, files - processed - failedCount) };
     };
-    return { intro: kind(row.introDone, row.introFailed), credits: kind(row.creditsDone, row.creditsFailed) };
+    return {
+      intro: kind(row.introDone, row.introFailed),
+      credits: kind(row.creditsDone, row.creditsFailed),
+      opening: kind(row.openingDone, row.openingFailed),
+    };
   }
 
   /** Progress for the task bar: files of this run done / in it. */
@@ -342,7 +365,7 @@ export class SegmentDetectService {
   }
 
   /** A file of the batch is through: `ok` are the kinds it now has an answer for. */
-  private fileReport(fileId: string, ok: SegmentKind[]) {
+  private fileReport(fileId: string, ok: DetectKind[]) {
     const batch = this.batch;
     const fileNeeds = batch?.needs.get(fileId);
     if (!batch || !fileNeeds) return;
@@ -374,7 +397,6 @@ export class SegmentDetectService {
     pending: ISeasonFile[],
     kinds: SegmentKind[],
     progress: { label: string },
-    previousSeason: ISeasonFile[],
   ) {
     const wantIntro = kinds.includes('intro');
     const wantCredits = kinds.includes('credits');
@@ -494,23 +516,10 @@ export class SegmentDetectService {
           || (kind === 'credits' && darkFailed)
         );
         const decided = missing.filter((kind) => !unknown(kind));
-
-        // Recap / preview before the intro: needs the intro's position, so only once it's decided.
-        let opening: IOpeningMatch | null = null;
-        let openingDecided = false;
-        if (wantIntro && decided.includes('intro')) {
-          try {
-            opening = await this.openingDetect(row, found.get('intro'), files, previousSeason, fileLabel);
-            openingDecided = true;
-          } catch (err) {
-            this.logger.warn(`${fileLabel}: recap check failed: ${err instanceof Error ? err.message : err}`);
-          }
-        }
-
-        const failed = decided.length < missing.length || (wantIntro && !openingDecided);
+        const failed = decided.length < missing.length;
         // Stopped from Settings: reads were cut off, not unreadable. The file waits for next run.
         if (failed && this.jobs.isCancelled()) return;
-        if (failed) this.logger.warn(`${fileLabel}: could not read ${[...missing.filter(unknown), ...(wantIntro && !openingDecided ? ['recap'] : [])].join(' + ')}, will retry next run`);
+        if (failed) this.logger.warn(`${fileLabel}: could not read ${missing.filter(unknown).join(' + ')}, will retry next run`);
 
         for (const kind of decided) {
           const hit = found.get(kind);
@@ -526,28 +535,11 @@ export class SegmentDetectService {
             }));
           }
         }
-        if (openingDecided) {
-          await this.segments.delete({ fileId: row.file.id, kind: 'recap' });
-          await this.segments.delete({ fileId: row.file.id, kind: 'preview' });
-          if (opening) {
-            await this.segments.save(this.segments.create({
-              fileId: row.file.id,
-              episodeId: row.episode.id,
-              kind: opening.kind,
-              startSeconds: opening.start,
-              endSeconds: opening.end,
-              source: 'frames',
-            }));
-          }
-        }
-        await this.analysisWrite(row.file, decided, found, failed, openingDecided ? (opening ? 'found' : 'none') : undefined);
-        this.fileReport(row.file.id, decided.filter((kind) => kind !== 'intro' || openingDecided));
+        await this.analysisWrite(row.file, decided, found, failed);
+        this.fileReport(row.file.id, decided);
         analyzed += 1;
         this.emitTask(`${fileLabel} · analyzed ${analyzed}/${pending.length}`);
-        const openingText = !openingDecided ? 'unknown' : opening
-          ? `${opening.kind} ${spanText(opening.start, opening.end)} (${Math.round(opening.coverage * 100)}% of ${opening.scored} frames)`
-          : 'none';
-        this.logger.log(`${fileLabel}: intro=${hitText(found.get('intro'))} credits=${hitText(found.get('credits'))} opening=${openingText}`);
+        this.logger.log(`${fileLabel}: intro=${hitText(found.get('intro'))} credits=${hitText(found.get('credits'))}`);
       } catch (err) {
         if (this.jobs.isCancelled()) return;
         this.logger.error(`${fileLabel} failed: ${err instanceof Error ? err.stack || err.message : err}`);
@@ -559,6 +551,79 @@ export class SegmentDetectService {
   }
 
   /**
+   * Recap / preview before the intro, for files whose intro is already decided (read back from
+   * the stored segments). Episodes without an intro, or with under OPENING_MIN_SECONDS before
+   * it, are decided as "none" without reading any video.
+   */
+  private async seasonOpenings(
+    files: ISeasonFile[],
+    pending: ISeasonFile[],
+    progress: { label: string },
+    previousSeason: ISeasonFile[],
+  ) {
+    let analyzed = 0;
+    await mapPool(pending, this.ffmpeg.concurrencyGet(), async (row) => {
+      // Stopped from Settings: files not started yet wait for the next run.
+      if (this.jobs.isCancelled()) return;
+      const fileLabel = `${progress.label} ${episodeLabel(row.episode)}`;
+      try {
+        this.emitTask(`${fileLabel} · recap check`);
+        const intro = await this.segments.findOne({ where: { fileId: row.file.id, kind: 'intro' } });
+        let opening: IOpeningMatch | null;
+        try {
+          opening = await this.openingDetect(row, intro ? { start: intro.startSeconds, end: intro.endSeconds } : undefined, files, previousSeason, fileLabel);
+        } catch (err) {
+          // Stopped from Settings: reads were cut off, not unreadable.
+          if (this.jobs.isCancelled()) return;
+          this.logger.warn(`${fileLabel}: could not read recap / preview, will retry next run: ${err instanceof Error ? err.message : err}`);
+          await this.openingWrite(row.file, null);
+          this.fileReport(row.file.id, []);
+          return;
+        }
+        await this.segments.delete({ fileId: row.file.id, kind: 'recap' });
+        await this.segments.delete({ fileId: row.file.id, kind: 'preview' });
+        if (opening) {
+          await this.segments.save(this.segments.create({
+            fileId: row.file.id,
+            episodeId: row.episode.id,
+            kind: opening.kind,
+            startSeconds: opening.start,
+            endSeconds: opening.end,
+            source: 'frames',
+          }));
+        }
+        await this.openingWrite(row.file, opening ? 'found' : 'none');
+        this.fileReport(row.file.id, ['opening']);
+        analyzed += 1;
+        this.emitTask(`${fileLabel} · analyzed ${analyzed}/${pending.length}`);
+        const text = opening
+          ? `${opening.kind} ${spanText(opening.start, opening.end)} (${Math.round(opening.coverage * 100)}% of ${opening.scored} frames)`
+          : 'none';
+        this.logger.log(`${fileLabel}: opening=${text}`);
+      } catch (err) {
+        if (this.jobs.isCancelled()) return;
+        this.logger.error(`${fileLabel} failed: ${err instanceof Error ? err.stack || err.message : err}`);
+        this.fileReport(row.file.id, []);
+        await this.openingWrite(row.file, null).catch(() => undefined);
+      }
+    });
+  }
+
+  /**
+   * Records the opening decision (null: it could not be read, which counts towards giving up on
+   * the file). Leaves the intro / credits results alone. A row for another version of the file
+   * is left alone too: the intro pass resets it first.
+   */
+  private async openingWrite(file: MediaFile, status: SegmentAnalysisStatus | null) {
+    const row = await this.analyses.findOne({ where: { fileId: file.id } });
+    if (!row || row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) return;
+    if (status) row.openingStatus = status;
+    else row.failures = (row.failures || 0) + 1;
+    row.analyzedAt = new Date();
+    await this.analyses.save(row);
+  }
+
+  /**
    * Records the kinds decided this run (`kinds`); `failed` means some kind could not be read and
    * stays unknown, which counts towards giving up on the file.
    */
@@ -567,7 +632,6 @@ export class SegmentDetectService {
     kinds: SegmentKind[],
     found: Map<SegmentKind, { start: number; end: number; source: SegmentSource }>,
     failed: boolean,
-    opening?: SegmentAnalysisStatus,
   ) {
     let row = await this.analyses.findOne({ where: { fileId: file.id } });
     if (!row) {
@@ -586,7 +650,6 @@ export class SegmentDetectService {
       row.openingStatus = null;
       row.failures = 0;
     }
-    if (opening) row.openingStatus = opening;
     row.size = file.size;
     row.mtime = file.mtime;
     row.version = SEGMENT_ANALYSIS_VERSION;
@@ -612,7 +675,7 @@ export class SegmentDetectService {
   ): Promise<IOpeningMatch | null> {
     if (!intro || intro.start < OPENING_MIN_SECONDS) return null;
     this.emitTask(`${label} · recap check`);
-    const openingRaw = await this.ffmpeg.frameThumbs(row.file.path, 0, Math.min(intro.start, OPENING_MAX_SECONDS), OPENING_FPS);
+    const openingRaw = await this.ffmpeg.frameThumbs(row.file.path, 0, Math.min(intro.start, OPENING_MAX_SECONDS), OPENING_FPS, driveWeightOf(row.file));
     const opening = frameHashes(openingRaw, 0, OPENING_FPS);
     const sources: IMatchSource[] = [{ hashes: await this.bodyFrames(row.file, label), from: intro.end, to: Infinity, kind: 'self' }];
     // The nearest earlier episodes (one file each, never another copy of this one).
@@ -670,7 +733,7 @@ export class SegmentDetectService {
     }
     if (!fs.existsSync(file.path)) throw new Error(`not reachable: ${file.path}`);
     const started = Date.now();
-    const hashes = frameHashes(await this.ffmpeg.frameThumbs(file.path, 0, null, BODY_FPS), 0, BODY_FPS);
+    const hashes = frameHashes(await this.ffmpeg.frameThumbs(file.path, 0, null, BODY_FPS, driveWeightOf(file)), 0, BODY_FPS);
     if (!hashes.hi.length) throw new Error(`no frames decoded from ${file.path}`);
     this.logger.log(`${label}: frames of ${path.basename(file.path)} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
     const buf = Buffer.alloc(hashes.hi.length * 8);
@@ -865,7 +928,7 @@ export class SegmentDetectService {
     } catch {
       /* rebuild below */
     }
-    const local = await this.ffmpeg.blackIntervals(file.path, windowStart, window);
+    const local = await this.ffmpeg.blackIntervals(file.path, windowStart, window, { driveWeight: driveWeightOf(file) });
     const intervals = local.map((item) => ({ start: windowStart + item.start, end: windowStart + item.end }));
     const cache: DarkCache = { size: file.size, mtime: file.mtime, version: DARK_SCAN_VERSION, start: windowStart, duration: window, intervals };
     try {
@@ -905,7 +968,7 @@ export class SegmentDetectService {
     try {
       if (!windowCovers(meta[part], wanted) || !fs.existsSync(paths[part])) {
         fs.mkdirSync(paths.dir, { recursive: true });
-        await this.ffmpeg.audioExtract(file.path, wanted.start, wanted.duration, paths[part]);
+        await this.ffmpeg.audioExtract(file.path, wanted.start, wanted.duration, paths[part], driveWeightOf(file));
         meta[part] = { ...wanted };
         fs.writeFileSync(paths.meta, JSON.stringify(meta));
       }

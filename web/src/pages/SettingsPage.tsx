@@ -49,8 +49,9 @@ const TASKS = [
   { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', freq: 'nightly' },
   { id: 'stills', name: 'Generate episode images', desc: 'Grabs a frame from the video for episodes TMDB has no image for', freq: 'nightly' },
   { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', freq: 'nightly' },
-  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro, and Skip recap / Skip preview, on TV episodes', freq: 'nightly' },
+  { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', freq: 'nightly' },
   { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', freq: 'nightly' },
+  { id: 'recaps', name: 'Detect recaps and previews', desc: 'Enables Skip recap / Skip preview. Reads whole episodes, so it runs after intros and credits', freq: 'nightly' },
   { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', freq: 'weekly' },
   { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', freq: 'weekly' },
   { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', freq: 'nightly' },
@@ -209,15 +210,15 @@ export const SettingsPage = () => {
   const [winStart, setWinStart] = useState(2);
   const [winEnd, setWinEnd] = useState(5);
   const [pauseOnStream, setPauseOnStream] = useState(true);
-  const [taskOn, setTaskOn] = useState<Record<string, boolean>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.id !== 'loudness'])));
+  const [taskOn, setTaskOn] = useState<Record<string, boolean>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.id !== 'loudness' && task.id !== 'recaps'])));
   const [taskFreq, setTaskFreq] = useState<Record<string, string>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.freq])));
   const [taskRows, setTaskRows] = useState<IScheduledTask[]>(() => TASKS.map((task) => ({
     id: task.id,
     name: task.name,
     desc: task.desc,
-    enabled: task.id !== 'loudness',
+    enabled: task.id !== 'loudness' && task.id !== 'recaps',
     cadence: task.freq,
-    implemented: task.id === 'intros' || task.id === 'credits' || task.id === 'stills',
+    implemented: task.id === 'intros' || task.id === 'credits' || task.id === 'recaps' || task.id === 'stills',
     lastRunAt: null,
     lastDurationMs: null,
     lastMessage: null,
@@ -832,7 +833,7 @@ export const SettingsPage = () => {
                           <span className="text-[13px] leading-[normal] text-text-3">{task.desc}</span>
                         </div>
                         {libraryBarShown(task.library, live) ? <LibraryBar library={task.library} /> : null}
-                        <div className="mt-2 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, winEnd, liveCounts)}</div>
+                        <div className="mt-2 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, winEnd, liveCounts, live && taskRunning ? progress?.message || '' : '')}</div>
                       </div>
                       <div className="hidden md:block"><RunTicks runs={task.runs} dim={!on} /></div>
                       <div className="flex items-center gap-2">
