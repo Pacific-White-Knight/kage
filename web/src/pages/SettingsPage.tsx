@@ -20,7 +20,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
   { id: 'unmatched', label: 'Unmatched' },
   { id: 'damaged', label: 'Damaged' },
-  { id: 'tasks', label: 'Scheduled tasks' },
+  { id: 'tasks', label: 'Scheduled' },
   { id: 'activity', label: 'Activity log' },
   { id: 'metadata', label: 'Metadata sources' },
   { id: 'downloader', label: 'Downloader' },
@@ -46,16 +46,13 @@ const KIND_META: Record<LibraryKind, { label: string; short: string; tint: strin
 };
 
 const TASKS = [
-  { id: 'thumbs', name: 'Generate seek thumbnails', desc: 'Preview frames shown when scrubbing', freq: 'nightly' },
   { id: 'stills', name: 'Generate episode images', desc: 'Grabs a frame from the video for episodes TMDB has no image for', freq: 'nightly' },
-  { id: 'chapters', name: 'Create chapter images', desc: 'Thumbnails for each chapter marker', freq: 'nightly' },
   { id: 'intros', name: 'Detect intros', desc: 'Enables Skip intro on TV episodes', freq: 'nightly' },
   { id: 'credits', name: 'Detect credits', desc: 'Starts Up next when credits roll', freq: 'nightly' },
   { id: 'recaps', name: 'Detect recaps and previews', desc: 'Enables Skip recap / Skip preview. Reads whole episodes, so it runs after intros and credits', freq: 'nightly' },
-  { id: 'loudness', name: 'Analyze audio loudness', desc: 'Evens out volume between titles', freq: 'weekly' },
-  { id: 'metadata', name: 'Refresh metadata', desc: 'Updates ratings, artwork and new episodes', freq: 'weekly' },
+  { id: 'metadata', name: 'Refresh metadata', desc: 'Airing shows weekly (new episode names and images), the rest every 6 months', freq: 'weekly' },
   { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', freq: 'nightly' },
-  { id: 'cleanup', name: 'Clean up cache', desc: 'Removes artwork and transcodes no longer used', freq: 'weekly' },
+  { id: 'cleanup', name: 'Clean up cache', desc: 'Off for now: turned on once intro and credits detection is settled, to trim its audio clip cache', freq: 'weekly' },
 ];
 
 type HealthLevel = 'ok' | 'warn' | 'fail' | 'skip';
@@ -210,15 +207,15 @@ export const SettingsPage = () => {
   const [winStart, setWinStart] = useState(2);
   const [winEnd, setWinEnd] = useState(5);
   const [pauseOnStream, setPauseOnStream] = useState(true);
-  const [taskOn, setTaskOn] = useState<Record<string, boolean>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.id !== 'loudness' && task.id !== 'recaps'])));
+  const [taskOn, setTaskOn] = useState<Record<string, boolean>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.id !== 'recaps' && task.id !== 'cleanup'])));
   const [taskFreq, setTaskFreq] = useState<Record<string, string>>(() => Object.fromEntries(TASKS.map((task) => [task.id, task.freq])));
   const [taskRows, setTaskRows] = useState<IScheduledTask[]>(() => TASKS.map((task) => ({
     id: task.id,
     name: task.name,
     desc: task.desc,
-    enabled: task.id !== 'loudness' && task.id !== 'recaps',
+    enabled: task.id !== 'recaps' && task.id !== 'cleanup',
     cadence: task.freq,
-    implemented: task.id === 'intros' || task.id === 'credits' || task.id === 'recaps' || task.id === 'stills',
+    implemented: task.id !== 'cleanup',
     lastRunAt: null,
     lastDurationMs: null,
     lastMessage: null,
@@ -826,7 +823,11 @@ export const SettingsPage = () => {
                   const liveCounts = live && !task.current && progress ? { done: progress.current, total: progress.total } : null;
                   return (
                     <div key={task.id} className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-5 px-5 py-4 md:grid-cols-[44px_minmax(0,1fr)_auto_auto]" style={{ borderTop: index === 0 ? '0' : '1px solid #2E2E36' }}>
-                      <Toggle on={on} onToggle={() => { void saveSchedule({ taskOn: { ...taskOn, [task.id]: !on } }); }} title={on ? 'Disable task' : 'Enable task'} />
+                      <Toggle
+                        on={on}
+                        onToggle={() => { if (task.implemented) void saveSchedule({ taskOn: { ...taskOn, [task.id]: !on } }); }}
+                        title={!task.implemented ? 'Not built yet' : on ? 'Disable task' : 'Enable task'}
+                      />
                       <div className="min-w-0" style={{ opacity: on ? 1 : 0.5 }}>
                         <div className="flex flex-wrap items-baseline gap-2.5">
                           <span className="text-[15px] font-medium leading-[normal]">{task.name}</span>
@@ -835,7 +836,7 @@ export const SettingsPage = () => {
                         {libraryBarShown(task.library, live) ? <LibraryBar library={task.library} /> : null}
                         <div className="mt-2 font-mono text-[12px] text-text-3">{taskStatusLine(task, on, winEnd, liveCounts, live && taskRunning ? progress?.message || '' : '')}</div>
                       </div>
-                      <div className="hidden md:block"><RunTicks runs={task.runs} dim={!on} /></div>
+                      <div className="hidden md:block"><RunTicks runs={task.runs} dim={!on} taskId={task.id} /></div>
                       <div className="flex items-center gap-2">
                         <select className="h-9 cursor-pointer rounded-lg border border-line bg-bg px-2.5 text-[13px]" value={taskFreq[task.id] ?? task.cadence} onChange={(event) => { void saveSchedule({ taskFreq: { ...taskFreq, [task.id]: event.target.value } }); }}>
                           <option value="nightly">Nightly</option>

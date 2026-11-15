@@ -18,6 +18,8 @@ export class Series {
   @Column('text', { nullable: true }) backdropPath: string | null;
   @Column('text', { nullable: true }) providerJson: string | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
+  /** Last TMDB refresh (Refresh button or the weekly Refresh metadata task); null = only the first match. */
+  @Column('datetime', { nullable: true }) metadataRefreshedAt: Date | null;
 
   // Small copies of fields inside providerJson (~270 KB per show: every season's credits), so the
   // TV grid, Home and "similar shows" never load or parse the full TMDB payload. Kept in sync by

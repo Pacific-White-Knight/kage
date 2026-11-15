@@ -30,6 +30,23 @@ const MATCH_CONCURRENCY = 36;
 const LINK_CONCURRENCY = 8;
 const MUSIC_CONCURRENCY = 2;
 const IMAGE_BACKFILL_CONCURRENCY = 16;
+/** TMDB's name for an episode it knows little about yet, and the scan's own fallback. */
+const PLACEHOLDER_TITLE = /^Episode \d+$/i;
+
+const artworkMissing = (relative: string | null) => (
+  !relative || !fs.existsSync(path.join(dataDirEnsure(), 'images', relative))
+);
+
+/** TMDB's new payload, keeping the rating-site scores cached inside the old one (see RatingsService). */
+const providerJsonKeepScores = (previous: string | null, raw: unknown): string => {
+  const next = { ...((raw || {}) as Record<string, unknown>) };
+  try {
+    const old = previous ? JSON.parse(previous) as Record<string, unknown> : {};
+    if (old.mnScores) next.mnScores = old.mnScores;
+    if (old.mnScoresCheckedAt) next.mnScoresCheckedAt = old.mnScoresCheckedAt;
+  } catch { /* unreadable old payload: nothing to keep */ }
+  return JSON.stringify(next);
+};
 // TMDB had no still / season poster: ask again after this long (new episodes get stills later).
 const IMAGE_RECHECK_DAYS = 14;
 const imageCheckedRecently = (at: Date | string | null | undefined) => (
@@ -326,6 +343,7 @@ export class MatchService {
     movie.posterPath = await this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`) || movie.posterPath;
     movie.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`) || movie.backdropPath;
     await this.tmdb.castImagesDownload(detail.raw);
+    movie.metadataRefreshedAt = new Date();
     return this.movies.save(movie);
   }
 
@@ -339,9 +357,87 @@ export class MatchService {
     series.posterPath = await this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`) || series.posterPath;
     series.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`) || series.backdropPath;
     await this.tmdb.castImagesDownload(detail.raw);
+    series.metadataRefreshedAt = new Date();
     await this.series.save(series);
     await this.seriesImagesBackfill(series);
     return series;
+  }
+
+  /**
+   * The scheduled refresh (Refresh metadata): newer TMDB data without undoing anything chosen by
+   * hand. Title and year stay as they are (they may have been edited), the overview is only
+   * filled when empty, artwork is only downloaded when missing (a picked or uploaded poster lives
+   * at the same path), and the cached IMDb / Rotten Tomatoes scores are kept.
+   */
+  async movieRefreshQuiet(movie: Movie): Promise<void> {
+    if (!movie.tmdbId) return;
+    const detail = await this.tmdb.movieGet(movie.tmdbId);
+    movie.providerJson = providerJsonKeepScores(movie.providerJson, detail.raw);
+    if (!movie.overview && detail.overview) movie.overview = detail.overview;
+    if (artworkMissing(movie.posterPath)) {
+      movie.posterPath = await this.tmdb.imageDownload(detail.posterPath, `movies/${movie.id}/poster.jpg`) || movie.posterPath;
+    }
+    if (artworkMissing(movie.backdropPath)) {
+      movie.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `movies/${movie.id}/backdrop.jpg`) || movie.backdropPath;
+    }
+    await this.tmdb.castImagesDownload(detail.raw);
+    movie.metadataRefreshedAt = new Date();
+    await this.movies.save(movie);
+  }
+
+  /** As movieRefreshQuiet, then episode details TMDB has added since the scan (returns how many episodes changed). */
+  async seriesRefreshQuiet(series: Series): Promise<number> {
+    if (!series.tmdbId) return 0;
+    const detail = await this.tmdb.seriesGet(series.tmdbId);
+    series.providerJson = providerJsonKeepScores(series.providerJson, detail.raw);
+    if (!series.overview && detail.overview) series.overview = detail.overview;
+    if (artworkMissing(series.posterPath)) {
+      series.posterPath = await this.tmdb.imageDownload(detail.posterPath, `series/${series.id}/poster.jpg`) || series.posterPath;
+    }
+    if (artworkMissing(series.backdropPath)) {
+      series.backdropPath = await this.tmdb.backdropDownload(detail.backdropPath, `series/${series.id}/backdrop.jpg`) || series.backdropPath;
+    }
+    await this.tmdb.castImagesDownload(detail.raw);
+    series.metadataRefreshedAt = new Date();
+    await this.series.save(series);
+    const filled = await this.seriesEpisodesFill(series);
+    await this.seriesImagesBackfill(series);
+    return filled;
+  }
+
+  /**
+   * Episodes scanned before TMDB had them in full (typical on air day): no TMDB entry yet, a
+   * placeholder name ("Episode 5"), or no overview / air date. Only those gaps are filled; names
+   * TMDB already gave, or edits, stay.
+   */
+  private async seriesEpisodesFill(series: Series): Promise<number> {
+    if (!series.tmdbId) return 0;
+    const seasons = await this.seasons.find({ where: { seriesId: series.id }, relations: ['episodes'] });
+    let filled = 0;
+    for (const season of seasons) {
+      const gaps = (season.episodes || []).filter((episode) => (
+        !episode.tmdbId || PLACEHOLDER_TITLE.test(episode.title) || !episode.overview || !episode.airDate
+      ));
+      if (!gaps.length) continue;
+      // Straight from TMDB: seasonLists caches for the whole process, and this wants today's list.
+      const detail = await this.tmdb.seasonGet(series.tmdbId, season.seasonNumber);
+      if (!detail) continue;
+      const byNumber = new Map(detail.episodes.map((row) => [row.episodeNumber, row]));
+      for (const episode of gaps) {
+        const row = byNumber.get(episode.episodeNumber);
+        if (!row) continue;
+        const patch: Partial<Episode> = {};
+        if (!episode.tmdbId && row.id) patch.tmdbId = row.id;
+        const realTitle = row.title && !PLACEHOLDER_TITLE.test(row.title) ? row.title : null;
+        if (realTitle && realTitle !== episode.title && (!episode.tmdbId || PLACEHOLDER_TITLE.test(episode.title))) patch.title = realTitle;
+        if (!episode.overview && row.overview) patch.overview = row.overview;
+        if (!episode.airDate && row.airDate) patch.airDate = row.airDate;
+        if (!Object.keys(patch).length) continue;
+        await this.episodes.update({ id: episode.id }, patch);
+        filled += 1;
+      }
+    }
+    return filled;
   }
 
   /**

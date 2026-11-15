@@ -5,7 +5,9 @@ import { PlaybackState, ScheduledTask, SchedulerSettings, TaskRun, TranscodeSess
 import { TaskRunStatus, TaskRunTrigger } from '../entities/task-run.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { isJobCancelled, LibraryJobService } from '../scan/library-job.service';
+import { DbBackupService } from './db-backup.service';
 import { EpisodeStillsService } from './episode-stills.service';
+import { MetadataRefreshService } from './metadata-refresh.service';
 import { DetectKind, IDetectCounts, IDetectRunResult, SegmentDetectService } from './segment-detect.service';
 import { RECAPS_TASK_ID, SEGMENT_TASK_IDS, TASK_CATALOG, TaskCadence, taskDefinition } from './task-catalog';
 
@@ -16,6 +18,16 @@ const RUN_HISTORY_KEEP = 60;
 const RUN_HISTORY_SHOWN = 10;
 /** Counts of a run in progress are written this often (so a crash still leaves them). */
 const RUN_SAVE_MS = 5_000;
+
+/** Tasks that are one call to one service (no batches across the night, unlike detection). */
+const SIMPLE_TASK_IDS = ['backup', 'metadata', 'stills'] as const;
+type SimpleTaskId = typeof SIMPLE_TASK_IDS[number];
+const isSimpleTask = (id: string): id is SimpleTaskId => (SIMPLE_TASK_IDS as readonly string[]).includes(id);
+
+interface IRunHooks {
+  onProgress: (counts: { total: number; processed: number; failed: number }) => void;
+  shouldPause?: () => Promise<boolean>;
+}
 
 const kindTask = (kind: DetectKind) => (kind === 'intro' ? 'intros' : kind === 'credits' ? 'credits' : RECAPS_TASK_ID);
 const taskKind = (id: string): DetectKind | null => (
@@ -56,9 +68,12 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly detect: SegmentDetectService,
     private readonly ffmpeg: FfmpegService,
     private readonly stills: EpisodeStillsService,
+    private readonly backup: DbBackupService,
+    private readonly metadata: MetadataRefreshService,
   ) {}
 
   async onModuleInit() {
+    await this.dropRetired();
     await this.seed();
     // Runs still "running" belong to a server that stopped (crash, restart, deploy) mid-run.
     await this.runs.update({ status: 'running' }, { status: 'interrupted', message: 'The server stopped during the run' });
@@ -146,7 +161,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
         if (!def) continue;
         let row = await this.tasks.findOne({ where: { id: patch.id } });
         if (!row) row = this.tasks.create({ id: patch.id });
-        row.enabled = Boolean(patch.enabled);
+        row.enabled = def.implemented && Boolean(patch.enabled);
         row.cadence = cadenceOf(patch.cadence);
         await this.tasks.save(row);
       }
@@ -159,8 +174,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     if (!def) return 'missing';
     if (!def.implemented || !def.runner) return 'stub';
     if (this.jobs.isRunning()) return 'busy';
-    if (def.runner === 'episode-stills') {
-      void this.startStills('manual');
+    if (isSimpleTask(def.id)) {
+      void this.startSimple(def.id, 'manual');
       return 'started';
     }
     if (def.runner === 'detect-recaps') {
@@ -194,9 +209,20 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (settings.pauseOnStream && await this.someoneWatching()) return;
-    // Episode images first: a quick pass, while intro / credits detection can fill the night.
-    if (await this.stillsDue()) {
-      await this.startStills('scheduled');
+    // The backup before anything else: a minute at most, and it then holds the night's starting point.
+    if (await this.taskDue('backup')) {
+      await this.startSimple('backup', 'scheduled');
+      return;
+    }
+    // Before episode images: TMDB's stills and names for new episodes, so frames are only grabbed
+    // for what TMDB still lacks.
+    if (await this.taskDue('metadata')) {
+      await this.startSimple('metadata', 'scheduled');
+      return;
+    }
+    // Episode images next: a quick pass, while intro / credits detection can fill the night.
+    if (await this.taskDue('stills')) {
+      await this.startSimple('stills', 'scheduled');
       return;
     }
     if (this.resumeKinds) {
@@ -319,22 +345,33 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async startStills(trigger: TaskRunTrigger) {
-    const scheduled = trigger === 'scheduled';
-    this.logger.log(`Starting episode images (${scheduled ? 'scheduled' : 'run now'})`);
-    const ok = await this.jobs.run(async () => {
-      this.jobs.emit('task', 0, 0, 'Making episode images');
-      const message = await this.stillsRun(trigger);
-      this.jobs.emit('done', 0, 0, message);
-    });
-    if (!ok) this.logger.warn('Episode images skipped; another library job is running');
+  /** The single-pass tasks: what Settings shows while one runs, and the service doing it. */
+  private simpleTask(id: SimpleTaskId): { label: string; work: (hooks: IRunHooks) => Promise<{ stopped?: boolean; message: string }> } {
+    if (id === 'backup') return { label: 'Backing up the database', work: () => this.backup.run() };
+    if (id === 'metadata') return { label: 'Refreshing metadata', work: (hooks) => this.metadata.run(hooks) };
+    return { label: 'Making episode images', work: (hooks) => this.stills.run(hooks) };
   }
 
-  /** One recorded run of the episode images task; scheduled runs stop when the window closes or someone watches. */
-  private async stillsRun(trigger: TaskRunTrigger): Promise<string> {
+  private async startSimple(id: SimpleTaskId, trigger: TaskRunTrigger) {
+    const { label, work } = this.simpleTask(id);
+    this.logger.log(`${label} (${trigger === 'scheduled' ? 'scheduled' : 'run now'})`);
+    const ok = await this.jobs.run(async () => {
+      this.jobs.emit('task', 0, 0, label);
+      const message = await this.simpleRun(id, trigger, work);
+      this.jobs.emit('done', 0, 0, message);
+    });
+    if (!ok) this.logger.warn(`${label} skipped; another library job is running`);
+  }
+
+  /** One recorded run of a single-pass task; scheduled runs stop when the window closes or someone watches. */
+  private async simpleRun(
+    taskId: SimpleTaskId,
+    trigger: TaskRunTrigger,
+    work: (hooks: IRunHooks) => Promise<{ stopped?: boolean; message: string }>,
+  ): Promise<string> {
     const started = new Date();
     const run = await this.runs.save(this.runs.create({
-      taskId: 'stills',
+      taskId,
       trigger,
       status: 'running',
       startedAt: started,
@@ -359,7 +396,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       await this.prune([run.taskId]);
     };
     try {
-      const result = await this.stills.run({
+      const result = await work({
         onProgress: (counts) => {
           run.total = counts.total;
           run.processed = counts.processed;
@@ -379,6 +416,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       const cancelled = this.jobs.isCancelled() || isJobCancelled(err);
       const message = cancelled ? 'Stopped from Settings' : (err instanceof Error ? err.message : String(err));
+      if (!cancelled) this.logger.error(`${this.simpleTask(taskId).label} failed: ${message}`);
       await finish(cancelled ? 'cancelled' : 'failed', message)
         .catch((saveErr) => this.logger.warn(`Could not record the run: ${saveErr instanceof Error ? saveErr.message : saveErr}`));
       throw err;
@@ -415,10 +453,11 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async stillsDue(): Promise<boolean> {
-    const row = await this.tasks.findOne({ where: { id: 'stills' } });
+  /** Enabled, and its cadence has passed since its last scheduled run (a "Run now" doesn't count). */
+  private async taskDue(id: string): Promise<boolean> {
+    const row = await this.tasks.findOne({ where: { id } });
     if (!row?.enabled) return false;
-    const last = await this.runs.findOne({ where: { taskId: 'stills', trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
+    const last = await this.runs.findOne({ where: { taskId: id, trigger: 'scheduled' }, order: { startedAt: 'DESC', id: 'DESC' } });
     return this.isDue(last ? last.startedAt : null, row.cadence as TaskCadence);
   }
 
@@ -512,6 +551,21 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       .where(`datetime(t.lastAccessAt) >= ${WATCH_IDLE_SQL}`)
       .getCount();
     return transcode > 0;
+  }
+
+  /**
+   * Tasks dropped from the catalog (seek thumbnails, chapter images, audio loudness) lose their
+   * rows and run history; tasks not built yet (Clean up cache) are switched off.
+   */
+  private async dropRetired() {
+    const ids = TASK_CATALOG.map((def) => def.id);
+    const marks = ids.map(() => '?').join(', ');
+    await this.tasks.query(`DELETE FROM scheduled_tasks WHERE id NOT IN (${marks})`, ids);
+    await this.runs.query(`DELETE FROM task_runs WHERE taskId NOT IN (${marks})`, ids);
+    const stubs = TASK_CATALOG.filter((def) => !def.implemented).map((def) => def.id);
+    if (stubs.length) {
+      await this.tasks.query(`UPDATE scheduled_tasks SET enabled = 0 WHERE id IN (${stubs.map(() => '?').join(', ')})`, stubs);
+    }
   }
 
   private async seed() {

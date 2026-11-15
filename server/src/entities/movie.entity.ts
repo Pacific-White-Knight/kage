@@ -17,6 +17,8 @@ export class Movie {
   @Column('text', { nullable: true }) backdropPath: string | null;
   @Column('text', { nullable: true }) providerJson: string | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
+  /** Last TMDB refresh (Refresh button or the weekly Refresh metadata task); null = only the first match. */
+  @Column('datetime', { nullable: true }) metadataRefreshedAt: Date | null;
 
   // Small copies of fields inside providerJson (~60 KB per movie), so browsing, filtering and
   // sorting the library never has to load or parse the full TMDB payload. Kept in sync by

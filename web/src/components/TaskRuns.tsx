@@ -11,7 +11,9 @@ const TONE = {
 } as const;
 
 const n = (value: number) => value.toLocaleString();
-const files = (count: number) => `${n(count)} file${count === 1 ? '' : 's'}`;
+/** What a task counts: files for most, titles for Refresh metadata. */
+const UNITS: Record<string, string> = { metadata: 'title' };
+const countOf = (count: number, unit = 'file') => `${n(count)} ${unit}${count === 1 ? '' : 's'}`;
 
 const clock = (date: Date) => {
   const hour = date.getHours();
@@ -51,7 +53,8 @@ const runTone = (run: ITaskRun) => {
   return run.failed ? TONE.warn : TONE.ok;
 };
 
-const runTitle = (run: ITaskRun) => {
+const runTitle = (run: ITaskRun, unit?: string) => {
+  const files = (count: number) => countOf(count, unit);
   const head = `${whenLabel(run.startedAt)}${run.trigger === 'manual' ? ' (Run now)' : ''}`;
   const dur = runDuration(run);
   const parts = [head];
@@ -61,6 +64,7 @@ const runTitle = (run: ITaskRun) => {
   if (run.status === 'interrupted') parts.push('Interrupted: the server stopped');
   if (run.status === 'failed') parts.push(`Failed: ${run.message || 'error'}`);
   if (run.total) parts.push(run.status === 'finished' ? files(runDone(run)) : `${n(runDone(run))} of ${files(run.total)}`);
+  else if (run.status === 'finished' && run.message) parts.push(run.message);
   if (run.failed) parts.push(`${n(run.failed)} failed`);
   if (dur) parts.push(dur);
   return parts.join(' · ');
@@ -78,6 +82,7 @@ export const taskStatusLine = (
   step = '',
 ) => {
   if (!on) return 'Disabled';
+  const files = (count: number) => countOf(count, UNITS[task.id]);
   const current = task.current;
   const now = step ? ` · ${step}` : '';
   if (current) {
@@ -97,7 +102,8 @@ export const taskStatusLine = (
   if (last.status === 'interrupted') return `Interrupted ${whenLabel(last.startedAt)}, the server stopped${of} · rest continues next run`;
   if (last.status === 'failed') return `Failed ${whenLabel(last.startedAt)} · ${last.message || 'error'}`;
   const dur = runDuration(last);
-  const done = last.total ? ` · ${files(runDone(last))}` : task.library ? ' · nothing new' : '';
+  // No file counts (e.g. the database backup): its own summary, like "240 MB · 7 backups kept".
+  const done = last.total ? ` · ${files(runDone(last))}` : task.library ? ' · nothing new' : last.message ? ` · ${last.message}` : '';
   return `Last ran ${whenLabel(last.startedAt)}${dur ? ` · ${dur}` : ''}${done}${failedText(last)}`;
 };
 
@@ -123,7 +129,7 @@ export const LibraryBar = ({ library }: { library: ITaskLibrary }) => {
 };
 
 /** The task's latest runs, oldest left; empty slots before its first runs. */
-export const RunTicks = ({ runs, dim }: { runs: ITaskRun[] | undefined; dim: boolean }) => {
+export const RunTicks = ({ runs, dim, taskId }: { runs: ITaskRun[] | undefined; dim: boolean; taskId?: string }) => {
   const shown = (runs || []).slice(-RUN_TICKS);
   const empty = RUN_TICKS - shown.length;
   return (
@@ -132,7 +138,7 @@ export const RunTicks = ({ runs, dim }: { runs: ITaskRun[] | undefined; dim: boo
         <span key={`empty-${index}`} className="h-6 w-[6px] rounded-[2px]" style={{ background: TONE.empty }} title="No run" />
       ))}
       {shown.map((run) => (
-        <span key={run.id} className="h-6 w-[6px] rounded-[2px]" style={{ background: runTone(run) }} title={runTitle(run)} />
+        <span key={run.id} className="h-6 w-[6px] rounded-[2px]" style={{ background: runTone(run) }} title={runTitle(run, UNITS[taskId || ''])} />
       ))}
     </div>
   );
