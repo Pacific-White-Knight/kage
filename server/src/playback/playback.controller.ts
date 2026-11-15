@@ -39,15 +39,20 @@ export class PlaybackController {
   async playback(
     @Param('fileId') fileId: string,
     @CurrentUser() user: IAuthUser,
-    @Query('profile') profile: 'browser' | 'remote' | 'native' = 'browser',
+    @Query('profile') profile: 'browser' | 'remote' | 'native' | 'mobile' = 'browser',
     @Query('start') start = '0',
     @Query('hevc') hevc = '0',
     @Query('quality') qualityRaw = 'original',
     @Query('audio') audioRaw = '0',
+    @Query('codecs') codecsRaw = '',
+    @Query('hdr') hdrRaw = '',
   ) {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file) throw new NotFoundException('File not found');
     const startSeconds = Number(start) || 0;
+    if (profile === 'mobile') {
+      return this.mobilePlayback(file, user, startSeconds, qualityRaw, audioRaw, codecsRaw, hdrRaw);
+    }
     if (profile === 'native') {
       // Native players (the Qt app's mpv) play anything: always direct, never HLS. They open the
       // local `file.path` when it exists on their machine, else the stream URL, and seek and pick
@@ -97,6 +102,64 @@ export class PlaybackController {
       maxHeight: quality.height ?? undefined,
       canHevc,
       forceEncode: Boolean(quality.height),
+      videoBitrateKbps: quality.bitrateKbps,
+      audioIndex,
+    });
+    return {
+      mode: 'hls',
+      url: `/api/hls/${session.id}/index.m3u8`,
+      sessionId: session.id,
+      duration: file.duration,
+      startSeconds: session.startSeconds,
+      file: this.library.filePublic(file, true),
+      ...extras,
+    };
+  }
+
+  /**
+   * The mobile app (Media3): it plays the original whenever the device decodes the video (`codecs`,
+   * `hdr`: what it reported), seeking and switching audio itself; otherwise, or for a lower
+   * quality, the server converts to H.264 HLS from `start`, with audio track `audio`.
+   */
+  private async mobilePlayback(
+    file: MediaFile,
+    user: IAuthUser,
+    startSeconds: number,
+    qualityRaw: string,
+    audioRaw: string,
+    codecsRaw: string,
+    hdrRaw: string,
+  ) {
+    const caps = this.transcode.deviceCapsParse(codecsRaw, hdrRaw);
+    const canDirect = this.transcode.deviceCanDecode(file, caps);
+    const quality = this.transcode.qualityParse(qualityRaw);
+    const audioTracks = await this.audioTracksFor(file);
+    const audioIndex = Math.min(Math.max(0, Number(audioRaw) || 0), Math.max(0, audioTracks.length - 1));
+    const extras = {
+      ...await this.playbackExtras(file),
+      canDirect,
+      qualities: this.transcode.qualityOptions(file, canDirect, 'converted by server'),
+      quality: quality.id,
+      audioTracks,
+      audioIndex,
+    };
+    if (quality.id === 'original' && canDirect) {
+      return {
+        mode: 'direct',
+        url: `/api/stream/${file.id}`,
+        duration: file.duration,
+        startSeconds,
+        file: this.library.filePublic(file, true),
+        ...extras,
+      };
+    }
+    const session = await this.transcode.hlsStart({
+      userId: user.id,
+      file,
+      startSeconds,
+      maxHeight: quality.height ?? undefined,
+      // The device can't decode the original: always a new H.264 picture, never a copy.
+      forceEncode: Boolean(quality.height) || !canDirect,
       videoBitrateKbps: quality.bitrateKbps,
       audioIndex,
     });

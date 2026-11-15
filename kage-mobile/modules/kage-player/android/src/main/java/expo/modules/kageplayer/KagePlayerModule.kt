@@ -149,6 +149,9 @@ class KagePlayerModule : Module() {
 
     AsyncFunction("networkState") { networkState(context.getSystemService(ConnectivityManager::class.java)) }
 
+    /** The video codecs this device decodes and the HDR its screen shows ([KageCodecs]). */
+    AsyncFunction("videoCapabilities") { KageCodecs.capabilities(context) }
+
     View(KagePlayerView::class) {
       Events("onPlaybackState", "onProgress", "onTracks", "onPlaybackError")
 

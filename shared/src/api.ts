@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IMovieBrowsePage, IMovieCard, ISearchQuickResult, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, MovieBrowseStatus,
+  IMovieBrowsePage, IMovieCard, ISearchQuickResult, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -58,12 +58,12 @@ export const serverUrlNormalize = (raw: string): string => {
 export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClientOptions) => {
   const base = baseUrl.replace(/\/+$/, '');
 
-  const request = async <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> => {
+  const request = async <T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> => {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (init.body !== undefined) headers['Content-Type'] = 'application/json';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? timeoutMs);
     let res: Response;
     try {
       res = await fetch(`${base}${path}`, {
@@ -172,9 +172,25 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     /** A show with its seasons, episodes and their files. */
     show: (id: string) => request<ISeriesCard>(`/api/series/${encodeURIComponent(id)}`),
     /** Native players get the original file (direct play), never a transcode. */
-    videoPlayback: (fileId: string, startSeconds = 0) => request<IVideoPlayback>(
-      `/api/playback/${encodeURIComponent(fileId)}${queryString({ profile: 'native', start: Math.floor(startSeconds) || undefined })}`,
-    ),
+    /**
+     * How to play a file. With `caps` (what the device decodes) the server plays the original when
+     * it can, else transcodes to HLS (also for a lower `quality`); without, always the original.
+     */
+    videoPlayback: (fileId: string, options: IVideoPlaybackRequest = {}) => {
+      const { startSeconds = 0, caps, quality, audioIndex } = options;
+      const query = caps
+        ? {
+          profile: 'mobile',
+          start: startSeconds > 0 ? startSeconds.toFixed(2) : undefined,
+          codecs: caps.decoders.map((d) => `${d.codec}:${d.width}x${d.height}${d.tenBit ? ':10' : ''}`).join(','),
+          hdr: caps.hdr.join(','),
+          quality,
+          audio: audioIndex || undefined,
+        }
+        : { profile: 'native', start: Math.floor(startSeconds) || undefined };
+      // A transcode can take a while to write its first segment.
+      return request<IVideoPlayback>(`/api/playback/${encodeURIComponent(fileId)}${queryString(query)}`, { timeoutMs: caps ? 60_000 : undefined });
+    },
     /** Resume point; the server marks it watched near the end (or as `watched` says). */
     progressSave: (body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number; watched?: boolean }) =>
       request<unknown>('/api/progress', { method: 'PUT', body }),

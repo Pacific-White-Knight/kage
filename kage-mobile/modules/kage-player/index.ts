@@ -84,6 +84,12 @@ export interface IStorageInfo {
   totalBytes: number;
 }
 
+/** The video codecs this device decodes (ffprobe names) and the HDR its screen shows. */
+export interface INativeVideoCaps {
+  decoders: { codec: string; width: number; height: number; tenBit: boolean }[];
+  hdr: string[];
+}
+
 export interface INetworkState {
   connected: boolean;
   unmetered: boolean;
@@ -110,6 +116,7 @@ declare class KagePlayerModule extends NativeModule<KagePlayerEvents> {
   storageInfo(): Promise<IStorageInfo>;
   setWifiOnly(on: boolean): Promise<void>;
   networkState(): Promise<INetworkState>;
+  videoCapabilities(): Promise<INativeVideoCaps>;
 }
 
 const native = requireOptionalNativeModule<KagePlayerModule>('KagePlayer');
@@ -135,6 +142,8 @@ export const KageNative = {
   storageInfo: (): Promise<IStorageInfo | null> => (native ? native.storageInfo().catch(() => null) : Promise.resolve(null)),
   setWifiOnly: (on: boolean) => quiet(native?.setWifiOnly(on)),
   networkState: (): Promise<INetworkState | null> => (native ? native.networkState().catch(() => null) : Promise.resolve(null)),
+  /** null without the module (iOS for now). */
+  videoCapabilities: (): Promise<INativeVideoCaps | null> => (native ? native.videoCapabilities().catch(() => null) : Promise.resolve(null)),
   onDownloadsChanged: (listener: KagePlayerEvents['onDownloadsChanged']): EventSubscription | null =>
     native?.addListener('onDownloadsChanged', listener) ?? null,
   onNetworkChanged: (listener: KagePlayerEvents['onNetworkChanged']): EventSubscription | null =>

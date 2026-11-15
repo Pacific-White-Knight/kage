@@ -1,5 +1,5 @@
-import type { IEpisode, IMovieCard, ISeriesCard } from '@media-ninja/shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { IAudioTrack, IEpisode, IMovieCard, ISeriesCard } from '@media-ninja/shared';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -14,14 +14,15 @@ import { SavedMark } from '@/components/icons';
 import { ListSheet, SheetRow } from '@/components/ListSheet';
 import { useToast, useToastsAtTop } from '@/components/Toast';
 import { useOffline } from '@/lib/connectivity';
+import { deviceCodecFailed, deviceVideoCaps } from '@/lib/device-video';
 import { useDownloads } from '@/lib/downloads';
 import { downloadedTitles, movieLocalFile, similarAmong } from '@/lib/offline-library';
 import { storedMovie, storedPlayback, storedShow, useOfflineIndex } from '@/lib/offline-store';
 import { progressSave, watchedSave } from '@/lib/pending-sync';
 import { useApi } from '@/lib/session';
 import {
-  codecLabel, episodeMinutes, hdrLabel, mimeCodec, qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
-  trackLabel, trackSub,
+  codecLabel, episodeMinutes, hdrLabel, mimeCodec, qualityFromHeight, qualityMeta, runtimeLabel, serverTrackLabel, serverTrackSub,
+  similarByGenre, timeLabel, trackLabel, trackSub,
 } from '@/player/format';
 import {
   Back10Icon, BackIcon, EpisodesIcon, Fwd30Icon, LockIcon, PauseIcon, PlayIcon, SettingsIcon, SkipIcon, TracksIcon,
@@ -35,9 +36,12 @@ import { fonts } from '@/theme';
 
 /**
  * The tablet design's player (KageMobile.dc.html): top bar, centre transport, seek track, sheets,
- * lock, double-tap skips; the desktop's post-play screen at the end. Direct play: the device
- * streams the original file, or plays the downloaded copy ("On this tablet"). Offline it uses the
- * playback info saved with the download and queues resume points until the server is back.
+ * lock, double-tap skips; the desktop's post-play screen at the end. Direct play when the device
+ * decodes the video: it streams the original file, or plays the downloaded copy ("On this tablet").
+ * Otherwise (or for a lower quality) the server converts it to HLS from the current spot; that
+ * stream starts at `info.startSeconds`, so its clock is offset, and a seek outside what's converted
+ * starts a new conversion there. Offline it uses the playback info saved with the download and
+ * queues resume points until the server is back.
  */
 type Sheet = 'tracks' | 'settings' | 'episodes' | null;
 type Side = 'L' | 'R' | 'C';
@@ -57,6 +61,22 @@ const RIPPLE_MS = 700;
 /** Leaving after this much of the title marks it watched. */
 const WATCHED_AT = 0.9;
 const NOT_HERE = 'Not on this tablet · needs a connection to your server';
+/** Decoder failures: the device claimed the codec but couldn't play it. */
+const DECODER_ERRORS = new Set([
+  'ERROR_CODE_DECODER_INIT_FAILED', 'ERROR_CODE_DECODER_QUERY_FAILED', 'ERROR_CODE_DECODING_FAILED',
+  'ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES', 'ERROR_CODE_DECODING_FORMAT_UNSUPPORTED',
+]);
+/** A converted stream that broke (session reaped while paused, server restarted) restarts at most this often. */
+const HLS_RETRY_MS = 15_000;
+
+/** What the server is asked for: where to start, at which quality, with which audio (for a conversion). */
+interface IPlayRequest {
+  start: number;
+  quality: string;
+  audioIndex: number;
+  /** Bumped on every restart, so asking again from the same spot is a new request. */
+  attempt: number;
+}
 
 const episodeFileId = (episode?: IEpisode | null) => episode?.files[0]?.id || '';
 
@@ -81,11 +101,23 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const local = Boolean(items[fileId]?.done);
   const here = (id: string | null | undefined) => Boolean(id && items[id]?.done);
 
-  const { data: fetchedInfo, error: loadError } = useQuery({
-    queryKey: ['playback', fileId],
-    queryFn: () => api.videoPlayback(fileId),
-    staleTime: 0,
+  const [req, setReq] = useState<IPlayRequest>({ start, quality: 'original', audioIndex: 0, attempt: 0 });
+  const { data: fetchedInfo, error: loadError, isPlaceholderData: switching } = useQuery({
+    queryKey: ['playback', fileId, req],
+    queryFn: async () => api.videoPlayback(fileId, {
+      startSeconds: req.start,
+      caps: (await deviceVideoCaps()) ?? undefined,
+      quality: req.quality,
+      audioIndex: req.audioIndex,
+    }),
+    // While a new quality / spot loads, the screen keeps the last answer (the picture stops).
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
     gcTime: 0,
+    retry: 1,
+    // A refetch would start a new conversion back at req.start.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   // Offline (or when the server fails): the info saved with the download.
   const storedInfo = storedPlayback(index, fileId);
@@ -177,14 +209,45 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
 
   useEffect(() => () => { if (ripTimer.current) clearTimeout(ripTimer.current); }, []);
 
-  const streamUrl = info?.url;
+  const streamUrl = switching ? undefined : info?.url;
+  const hls = info?.mode === 'hls';
+  /** A conversion's time 0 is this far into the file. */
+  const offset = hls ? info.startSeconds || 0 : 0;
+  /** How much of the current conversion the playlist has (its own clock). */
+  const sessionLen = useRef(0);
   const source = useMemo(() => (streamUrl ? {
     uri: api.absolute(streamUrl),
     headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined,
-    startSeconds: start,
+    // A conversion already starts at the spot.
+    startSeconds: hls ? 0 : req.start,
+    hls,
     // A downloaded copy plays from the device.
-    cacheKey: fileId,
-  } : null), [streamUrl, api, start, fileId]);
+    cacheKey: hls ? undefined : fileId,
+  } : null), [streamUrl, api, hls, req.start, fileId]);
+
+  /** Ask the server again from the current spot (new quality, audio track, or a seek outside the conversion). */
+  const restartAt = (patch: Partial<IPlayRequest>) => {
+    sessionLen.current = 0;
+    setStarted(false);
+    setReq((value) => ({ ...value, start: clock.current.position, ...patch, attempt: value.attempt + 1 }));
+  };
+
+  /**
+   * Direct play failed to decode the video (the device claimed a codec it can't do): remember that
+   * codec and let the server convert, from here. Once per player.
+   */
+  const fellBack = useRef(false);
+  const fallBackToServer = () => {
+    if (fellBack.current || offline || hls || !info) return false;
+    fellBack.current = true;
+    const codec = info.file.videoCodec || '';
+    setError('');
+    toast(`This device can’t play ${codecLabel(codec) || 'this video'} · converting on your server`);
+    // Asked again once the codec is off the list, so the server converts.
+    void (codec ? deviceCodecFailed(codec) : Promise.resolve()).then(() => restartAt({}));
+    return true;
+  };
+  const hlsRetryAt = useRef(0);
 
   // ---- controls: tap toggles them; they hide 4 s after the last touch while playing ----
   const playing = started && !paused && !postPlay;
@@ -202,7 +265,14 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
     const target = Math.min(Math.max(0, absolute), duration || absolute);
     clock.current.position = target;
     setCurrent(target);
-    void surface.current?.seekTo(target);
+    if (!hls) {
+      void surface.current?.seekTo(target);
+      return;
+    }
+    // Inside what's converted: seek the stream; anywhere else: convert again from there.
+    const local = target - offset;
+    if (local >= 0 && local <= sessionLen.current - 1) void surface.current?.seekTo(local);
+    else restartAt({ start: target });
   };
   const skipBy = (seconds: number) => {
     touch();
@@ -225,6 +295,15 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
     else if (info?.seriesId) router.replace({ pathname: '/show/[id]', params: { id: info.seriesId } });
     else if (info?.file.movieId) router.replace({ pathname: '/movie/[id]', params: { id: info.file.movieId } });
     else router.replace('/');
+  };
+  const serverAudioSet = (track: IAudioTrack) => {
+    touch();
+    if (track.index !== (info?.audioIndex ?? 0)) restartAt({ audioIndex: track.index });
+  };
+  const qualitySet = (id: string) => {
+    touch();
+    closeSheet();
+    if (id !== (info?.quality || 'original')) restartAt({ quality: id });
   };
   const audioSet = (track: IVideoTrack) => {
     touch();
@@ -294,7 +373,14 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const showMovieCredits = inCredits && suggestMode;
   const heading = info?.title || (info ? info.file.basename.replace(/\.[^.]+$/, '') : 'Loading');
   const sourceQuality = qualityFromHeight(info?.file.height);
-  const badges = local ? ['Original'] : [sourceQuality, hdrLabel(info?.file.hdrKind)].filter((label): label is string => Boolean(label));
+  /** The downloaded copy is what plays (a conversion streams from the server instead). */
+  const playingLocal = local && !hls;
+  const playingQuality = info?.quality && info.quality !== 'original'
+    ? info.qualities?.find((row) => row.id === info.quality)?.label
+    : sourceQuality;
+  const badges = playingLocal ? ['Original']
+    : hls ? [playingQuality, 'Converted'].filter((label): label is string => Boolean(label))
+      : [sourceQuality, hdrLabel(info?.file.hdrKind)].filter((label): label is string => Boolean(label));
   const currentSeason = currentLoc?.season
     || series?.seasons?.find((season) => season.seasonNumber === info?.seasonNumber)
     || series?.seasons?.[0];
@@ -507,12 +593,19 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   };
 
   // ---- sheets ----
+  // A conversion carries one audio track: the server's list picks which (a new conversion).
+  const serverAudio = hls ? info?.audioTracks || [] : [];
   const tracksRows: SheetRow[] = [
-    ...(audioTracks.length ? [{ kind: 'header', label: 'Audio' } as const] : []),
-    ...audioTracks.map((track, index): SheetRow => ({
-      key: track.id, label: trackLabel(track, index), sub: trackSub(track) || undefined, radio: true, on: track.selected, dim: !track.supported,
-      onPress: () => audioSet(track),
-    })),
+    ...(audioTracks.length || serverAudio.length ? [{ kind: 'header', label: 'Audio' } as const] : []),
+    ...(hls
+      ? serverAudio.map((track, index): SheetRow => ({
+        key: `server-${track.index}`, label: serverTrackLabel(track, index), sub: serverTrackSub(track) || undefined, radio: true,
+        on: track.index === (info?.audioIndex ?? 0), onPress: () => serverAudioSet(track),
+      }))
+      : audioTracks.map((track, index): SheetRow => ({
+        key: track.id, label: trackLabel(track, index), sub: trackSub(track) || undefined, radio: true, on: track.selected, dim: !track.supported,
+        onPress: () => audioSet(track),
+      }))),
     { kind: 'header', label: 'Subtitles' },
     { key: 'off', label: 'Off', radio: true, on: !subtitleOn, onPress: () => subtitleSet(null) },
     ...textTracks.map((track, index): SheetRow => ({
@@ -523,10 +616,19 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const codec = codecLabel(info?.file.videoCodec);
   const settingsRows: SheetRow[] = [
     { kind: 'header', label: 'Quality' },
-    // Direct play: the native player always plays the original file (or its downloaded copy).
-    local
-      ? { key: 'local', label: 'Downloaded · Original', radio: true, on: true, onPress: touch }
-      : { key: 'original', label: sourceQuality ? `Original · ${sourceQuality}` : 'Original', sub: codec ? `Direct play · ${codec}` : 'Direct play', radio: true, on: true, onPress: touch },
+    // Original: direct play when the device decodes it, else the server converts it at full size.
+    // The lower ones are always the server's conversions. Offline (stored info): only Original.
+    ...(playingLocal
+      ? [{ key: 'local', label: 'Downloaded · Original', radio: true, on: true, onPress: touch } as SheetRow]
+      : info?.qualities?.length && !offline
+        ? info.qualities.map((row): SheetRow => ({
+          key: row.id, label: row.id === 'original' && codec ? `${row.label} · ${codec}` : row.label, sub: row.sub, radio: true,
+          on: row.id === (info.quality || 'original'), onPress: () => qualitySet(row.id),
+        }))
+        : [{
+          key: 'original', label: sourceQuality ? `Original · ${sourceQuality}` : 'Original', sub: codec ? `Direct play · ${codec}` : 'Direct play',
+          radio: true, on: true, onPress: touch,
+        } as SheetRow]),
     { kind: 'header', label: 'Speed' },
     ...SPEEDS.map((value): SheetRow => ({
       key: String(value), label: `${value}×`, radio: true, on: speed === value, onPress: () => { touch(); setSpeed(value); },
@@ -693,24 +795,41 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
           if (status === 'ready' && !playWhenReady && !paused && !postPlayRef.current) setPaused(true);
         }}
         onProgress={(progress) => {
-          if (scrub === null) setCurrent(progress.positionSeconds);
-          clock.current.position = progress.positionSeconds;
-          if (progress.durationSeconds) {
-            clock.current.duration = progress.durationSeconds;
-            setDuration(progress.durationSeconds);
+          if (switching) return;
+          // A conversion's clock starts at `offset`; its "duration" is how much is converted so far.
+          const position = offset + progress.positionSeconds;
+          if (hls) sessionLen.current = progress.durationSeconds;
+          const total = hls ? (info?.duration || offset + progress.durationSeconds) : progress.durationSeconds;
+          if (scrub === null) setCurrent(position);
+          clock.current.position = position;
+          if (total) {
+            clock.current.duration = total;
+            setDuration(total);
           }
-          setBuffered(progress.bufferedSeconds);
+          setBuffered(offset + progress.bufferedSeconds);
           void save();
-          if (progress.durationSeconds && progress.positionSeconds >= progress.durationSeconds - 0.35) openPostPlay();
+          if (total && position >= total - 0.35) openPostPlay();
         }}
         onTracks={(list) => {
           setTracks(list);
+          // Nothing here decodes the picture (it would play sound only): the server converts it.
+          const video = list.filter((track) => track.type === 'video');
+          if (video.length && !video.some((track) => track.supported) && fallBackToServer()) return;
           const audio = list.filter((track) => track.type === 'audio');
           if (audio.length && !audio.some((track) => track.supported)) {
             setNotice(`This file’s audio (${mimeCodec(audio[0].mimeType) || 'format'}) can’t play on this device yet, so there’s no sound.`);
           }
         }}
-        onError={(message) => setError(message)}
+        onError={(message, code) => {
+          if (DECODER_ERRORS.has(code) && /video/i.test(message) && fallBackToServer()) return;
+          // A broken conversion (reaped while paused, server restarted): convert again from here.
+          if (hls && !offline && Date.now() - hlsRetryAt.current > HLS_RETRY_MS) {
+            hlsRetryAt.current = Date.now();
+            restartAt({});
+            return;
+          }
+          setError(message);
+        }}
       />
 
       {/* Tap / double-tap layer under the controls. */}
@@ -744,7 +863,7 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
                   {info?.subtitle ? <Text style={styles.subText}>{info.subtitle}</Text> : null}
                   {info?.subtitle && badges.length ? <Text style={styles.dot}>·</Text> : null}
                   {badges.map((label) => <Text key={label} style={styles.badge}>{label}</Text>)}
-                  {local ? (
+                  {playingLocal ? (
                     <View style={styles.localTag}>
                       <SavedMark size={12} />
                       <Text style={styles.localText}>On this tablet</Text>
@@ -887,7 +1006,7 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
       <ListSheet
         visible={sheet !== null && !postPlay}
         title={sheetTitle}
-        sub={sheet === 'settings' && local ? 'Playing the copy on this tablet' : undefined}
+        sub={sheet === 'settings' && playingLocal ? 'Playing the copy on this tablet' : undefined}
         rows={sheetRows}
         onClose={closeSheet}
       />

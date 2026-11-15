@@ -23,6 +23,22 @@ export interface IQualityOption {
   sub: string;
 }
 
+/** One video codec a device can decode: the largest picture and whether 10-bit works. */
+export interface IDeviceDecoder {
+  width: number;
+  height: number;
+  tenBit: boolean;
+}
+
+/**
+ * What a phone or tablet says it can decode (the mobile app's `codecs` / `hdr` query): keyed by
+ * ffprobe codec name (h264, hevc, mpeg4, vc1, …), plus the HDR kinds its screen shows.
+ */
+export interface IDeviceCaps {
+  decoders: Map<string, IDeviceDecoder>;
+  hdr: Set<string>;
+}
+
 interface IHlsOptions {
   userId: string;
   file: MediaFile;
@@ -81,7 +97,8 @@ export class TranscodeService implements OnModuleDestroy {
     return VIDEO_QUALITY.find((row) => row.id === id) || VIDEO_QUALITY[0];
   }
 
-  qualityOptions(file: MediaFile, canDirect: boolean): IQualityOption[] {
+  /** `convertedLabel`: what Original says when the server has to convert it (the mobile app). */
+  qualityOptions(file: MediaFile, canDirect: boolean, convertedLabel?: string): IQualityOption[] {
     const source = this.sourceLabel(file);
     return VIDEO_QUALITY
       .filter((row) => !row.height || !file.height || row.height <= file.height + 16)
@@ -89,7 +106,7 @@ export class TranscodeService implements OnModuleDestroy {
         id: row.id,
         label: row.label,
         sub: row.id === 'original'
-          ? (canDirect ? `${source} · direct play` : source)
+          ? (canDirect ? `${source} · direct play` : convertedLabel ? `${source} · ${convertedLabel}` : source)
           : this.mbpsLabel(row.bitrateKbps || 0),
       }));
   }
@@ -115,6 +132,51 @@ export class TranscodeService implements OnModuleDestroy {
     if (audio.length && !audio.some((codec) => DIRECT_AUDIO.has(codec.toLowerCase()))) return false;
     if (profile === 'remote' && (file.height || 0) > 720) return false;
     return true;
+  }
+
+  /** `codecs`: "h264:1920x1088:10,mpeg4:2048x1088" (`:10` = 10-bit too); `hdr`: "hdr10,hlg,dolby_vision". */
+  deviceCapsParse(codecsRaw?: string, hdrRaw?: string): IDeviceCaps {
+    const decoders = new Map<string, IDeviceDecoder>();
+    for (const entry of (codecsRaw || '').split(',')) {
+      const [name, size, depth] = entry.trim().toLowerCase().split(':');
+      if (!name) continue;
+      const [width, height] = (size || '').split('x').map((n) => Number(n) || 0);
+      decoders.set(name, { width, height, tenBit: depth === '10' });
+    }
+    const hdr = new Set((hdrRaw || '').split(',').map((kind) => kind.trim().toLowerCase()).filter(Boolean));
+    return { decoders, hdr };
+  }
+
+  /**
+   * The device decodes this file's video itself: it has a decoder for the codec that is big enough
+   * (either orientation), does 10-bit when the file is, and its screen shows the file's HDR.
+   * Audio never decides: the app's FFmpeg plays every audio codec.
+   */
+  deviceCanDecode(file: MediaFile, caps: IDeviceCaps): boolean {
+    const decoder = caps.decoders.get((file.videoCodec || '').toLowerCase());
+    if (!decoder) return false;
+    if (file.hdrKind && file.hdrKind !== HdrKind.NONE && !caps.hdr.has(file.hdrKind)) return false;
+    const w = file.width || 0;
+    const h = file.height || 0;
+    if (decoder.width && decoder.height) {
+      const fits = Math.max(w, h) <= Math.max(decoder.width, decoder.height)
+        && Math.min(w, h) <= Math.min(decoder.width, decoder.height);
+      if (!fits) return false;
+    }
+    if (!decoder.tenBit && this.videoHighBitDepth(file)) return false;
+    return true;
+  }
+
+  /** 10- or 12-bit video (pix_fmt yuv420p10le and the like), from the stored ffprobe output. */
+  private videoHighBitDepth(file: MediaFile): boolean {
+    if (!file.ffprobeJson) return false;
+    try {
+      const probe = JSON.parse(file.ffprobeJson) as { streams?: { codec_type?: string; pix_fmt?: string }[] };
+      const video = probe.streams?.find((stream) => stream.codec_type === 'video');
+      return /p(10|12)/.test(video?.pix_fmt || '');
+    } catch {
+      return false;
+    }
   }
 
   needsVideoEncode(file: MediaFile, profile: 'browser' | 'remote', canHevc = false): boolean {

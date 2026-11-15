@@ -86,8 +86,16 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
     val item = MediaItem.Builder()
       .setUri(source.uri)
       .apply {
-        if (source.hls) setMimeType(MimeTypes.APPLICATION_M3U8)
-        source.cacheKey?.takeIf { it.isNotEmpty() }?.let { setCustomCacheKey(it) }
+        if (source.hls) {
+          setMimeType(MimeTypes.APPLICATION_M3U8)
+          // The server's transcode is an EVENT playlist that grows while it converts, which Media3
+          // treats as live: keep normal speed instead of speeding up toward the "live edge".
+          setLiveConfiguration(
+            MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build(),
+          )
+        } else {
+          source.cacheKey?.takeIf { it.isNotEmpty() }?.let { setCustomCacheKey(it) }
+        }
       }
       .build()
     exo.setMediaItem(item, (source.startSeconds * 1000).toLong().coerceAtLeast(0))

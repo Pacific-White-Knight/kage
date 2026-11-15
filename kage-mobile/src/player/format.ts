@@ -1,4 +1,4 @@
-import type { IEpisode, ISeriesCard } from '@media-ninja/shared';
+import type { IAudioTrack, IEpisode, ISeriesCard } from '@media-ninja/shared';
 
 import type { IVideoTrack } from './types';
 
@@ -98,7 +98,29 @@ export const trackSub = (track: IVideoTrack) => {
   return parts.join(' · ');
 };
 
-export const episodeMinutes = (episode?: IEpisode | null) => {
+const languageName = (code: string | null) => {
+  if (!code || code === 'und') return '';
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
+};
+
+/** The server's audio track (a conversion's audio choice): language, else its title. */
+export const serverTrackLabel = (track: IAudioTrack, index: number) =>
+  languageName(track.language) || track.title || `Audio ${index + 1}`;
+
+export const serverTrackSub = (track: IAudioTrack) => {
+  const parts: string[] = [];
+  if (track.title && track.title !== serverTrackLabel(track, 0)) parts.push(track.title);
+  const channels = channelLabel(track.channels);
+  if (channels) parts.push(channels);
+  if (track.codec) parts.push(track.codec.toUpperCase());
+  return parts.join(' · ');
+};
+
+export const episodeMinutes =(episode?: IEpisode | null) => {
   const duration = episode?.files[0]?.duration;
   return duration ? Math.max(1, Math.round(duration / 60)) : null;
 };

@@ -795,4 +795,39 @@ export interface IVideoPlayback {
   audioTracks: IAudioTrack[];
   /** Intro / credits / recap / preview, from the nightly detection. */
   segments: IMediaSegment[];
+  /** HLS: the transcode session. */
+  sessionId?: string;
+  /** Mobile profile: the device decodes the original itself (Original = direct play). */
+  canDirect?: boolean;
+  /** Quality choices (Original, 1080p, …) and the one this answer plays. */
+  qualities?: IVideoQualityOption[];
+  quality?: string;
+  /** HLS: the audio track (IAudioTrack.index) the server put in the stream. */
+  audioIndex?: number;
+}
+
+export interface IVideoQualityOption {
+  id: string;
+  label: string;
+  /** "1080p · direct play", "8 Mbps", … */
+  sub: string;
+}
+
+/**
+ * What a phone or tablet decodes (mobile profile): ffprobe codec name → largest picture and 10-bit,
+ * plus the HDR kinds (hdr10, hlg, dolby_vision) its screen shows.
+ */
+export interface IDeviceVideoCaps {
+  decoders: { codec: string; width: number; height: number; tenBit: boolean }[];
+  hdr: string[];
+}
+
+export interface IVideoPlaybackRequest {
+  startSeconds?: number;
+  /** Without it the answer is always the original file (direct), and nothing is transcoded. */
+  caps?: IDeviceVideoCaps;
+  /** 'original' | '1080' | '720' | '480'. */
+  quality?: string;
+  /** IAudioTrack.index, for a transcode. */
+  audioIndex?: number;
 }
