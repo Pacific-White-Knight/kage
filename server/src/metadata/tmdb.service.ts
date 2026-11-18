@@ -60,6 +60,37 @@ export interface ITmdbSeason {
   episodes: ITmdbEpisode[];
 }
 
+/** One entry of /person/{id}/combined_credits (cast or crew). */
+export interface ITmdbPersonCredit {
+  id: number;
+  media_type: 'movie' | 'tv';
+  title?: string;
+  name?: string;
+  release_date?: string;
+  first_air_date?: string;
+  poster_path?: string | null;
+  character?: string;
+  job?: string;
+  episode_count?: number;
+  genre_ids?: number[];
+  vote_count?: number;
+}
+
+export interface ITmdbPerson {
+  id: number;
+  name: string;
+  biography: string;
+  birthday: string | null;
+  deathday: string | null;
+  placeOfBirth: string | null;
+  knownFor: string | null;
+  alsoKnownAs: string[];
+  imdbId: string | null;
+  profilePath: string | null;
+  cast: ITmdbPersonCredit[];
+  crew: ITmdbPersonCredit[];
+}
+
 export interface ITmdbArtwork {
   path: string;
   url: string;
@@ -206,6 +237,30 @@ export class TmdbService {
    */
   async backdropDownload(tmdbPath: string | null, destRelative: string): Promise<string | null> {
     return this.imageDownload(tmdbPath, destRelative, BACKDROP_SIZE);
+  }
+
+  /** Profile and full movie + TV filmography (every cast and crew credit) of one person. */
+  async personGet(id: number): Promise<ITmdbPerson> {
+    const row = await this.get<any>(`/person/${id}?append_to_response=combined_credits`);
+    return {
+      id: row.id,
+      name: row.name || '',
+      biography: row.biography || '',
+      birthday: row.birthday || null,
+      deathday: row.deathday || null,
+      placeOfBirth: row.place_of_birth || null,
+      knownFor: row.known_for_department || null,
+      alsoKnownAs: Array.isArray(row.also_known_as) ? row.also_known_as.filter((n: unknown) => typeof n === 'string') : [],
+      imdbId: row.imdb_id || null,
+      profilePath: row.profile_path || null,
+      cast: row.combined_credits?.cast || [],
+      crew: row.combined_credits?.crew || [],
+    };
+  }
+
+  /** Person page photo: bigger than the w185 cast thumbnail. */
+  personImagePath(personId: number): string {
+    return `people/${personId}/profile.jpg`;
   }
 
   castImagePath(personId: number): string {

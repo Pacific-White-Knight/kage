@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { posterTone } from '../lib/format';
 import { ICastMember } from '../types';
 import { Carousel } from './Carousel';
@@ -6,6 +7,18 @@ import { Bone } from './Skeleton';
 import { artSized } from '../lib/art';
 
 const SIDE_COL = 'min(calc((100% - 42px) / 4), 108px)';
+
+/** Opens the person page when we know their TMDB id; otherwise just the content. */
+const PersonLink = ({ member, className, style, children }: {
+  member: ICastMember;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) => (member.id ? (
+  <Link to={`/people/${member.id}`} className={`text-text-1 hover:text-text-1 ${className || ''}`} style={style}>{children}</Link>
+) : (
+  <div className={className} style={style}>{children}</div>
+));
 
 const CastPhoto = ({ member }: { member: ICastMember }) => {
   const [ready, setReady] = useState(!member.photoUrl);
@@ -31,7 +44,7 @@ const CastPhoto = ({ member }: { member: ICastMember }) => {
 };
 
 const CastPortrait = ({ member }: { member: ICastMember }) => (
-  <div className="group flex min-w-0 cursor-pointer flex-col gap-2" style={{ scrollSnapAlign: 'start' }}>
+  <PersonLink member={member} className="group flex min-w-0 flex-col gap-2" style={{ scrollSnapAlign: 'start' }}>
     {/* Ring lives on this wrapper so overflow / filter on the still cannot clip it. Faces are
         dimmed until hovered; nothing is laid over the face (the character shows below). */}
     <div className="rounded-lg transition-[box-shadow] duration-150 group-hover:shadow-[0_0_0_2px_#E8BC5A]">
@@ -51,7 +64,7 @@ const CastPortrait = ({ member }: { member: ICastMember }) => (
         {member.role || ' '}
       </span>
     </div>
-  </div>
+  </PersonLink>
 );
 
 const sideNav = [
@@ -148,11 +161,11 @@ export const CastRow = ({ cast }: { cast?: ICastMember[] | null }) => {
     <div className="min-[1400px]:hidden">
       <Carousel title="Cast" gapClass="gap-6" headerClass="mb-5">
         {cast.map((member) => (
-          <div key={`${member.name}:${member.role}`} className="w-[136px] shrink-0 text-center">
+          <PersonLink key={`${member.name}:${member.role}`} member={member} className="block w-[136px] shrink-0 text-center">
             <CastPhoto member={member} />
             <div className="line-clamp-2 min-h-10 text-sm font-medium leading-snug">{member.name}</div>
             <div className="mt-0.5 line-clamp-2 min-h-8 text-xs leading-snug text-text-3">{member.role}</div>
-          </div>
+          </PersonLink>
         ))}
       </Carousel>
     </div>

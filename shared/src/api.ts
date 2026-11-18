@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IMovieBrowsePage, IMovieCard, ISearchQuickResult, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IMovieBrowsePage, IMovieCard, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -214,6 +214,10 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     /** Titles a person directed, created or played in (a People search result). */
     searchPerson: (name: string) =>
       request<{ name: string; movies: IMovieCard[]; series: ISeriesCard[] }>(`/api/search/person${queryString({ name })}`),
+    /** A movie that isn't in the library, from TMDB (or its library id when it is). */
+    tmdbMovie: (tmdbId: number) => request<ITmdbMovieDetail>(`/api/tmdb/movies/${tmdbId}`),
+    /** Person page: TMDB profile and the person's titles in the library. */
+    person: (tmdbId: number) => request<IPersonDetail>(`/api/people/${tmdbId}`),
     /** Removes one playback state (a Continue watching entry) by its history id. */
     historyRemove: (id: string) => request<{ ok: boolean }>(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     /** Admin: fetch the title's metadata again. */

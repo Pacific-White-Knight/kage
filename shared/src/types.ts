@@ -71,9 +71,67 @@ export interface IPlayVersion {
 }
 
 export interface ICastMember {
+  /** TMDB person id: links to the person page (/people/:id). */
+  id?: number | null;
   name: string;
   role: string;
   photoUrl?: string | null;
+}
+
+/** /api/tmdb/movies/:id: a movie page from TMDB, or where it is when it's in the library. */
+export type ITmdbMovieDetail = { libraryId: string } | (IMovieCard & { libraryId: null });
+
+/** What one person did in one title. */
+export interface IPersonRole {
+  /** Character name(s), e.g. "Neo" or "Maya / Mentor"; '' for crew-only or unnamed parts. */
+  character: string;
+  /** Crew jobs, e.g. ["Director", "Writer"]. */
+  jobs: string[];
+  /** TV: episodes they're credited in (0 = unknown / movie). */
+  episodes: number;
+}
+
+/** A library title one person worked on. */
+export interface IPersonLibraryTitle extends IPersonRole {
+  kind: 'movie' | 'show';
+  id: string;
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+  watched: boolean;
+  progress: number;
+  unwatchedCount: number;
+}
+
+/** One title of the person's TMDB filmography; libraryId is set when it's in the library. */
+export interface IPersonCredit extends IPersonRole {
+  kind: 'movie' | 'show';
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  /** Our poster when in the library, else a TMDB URL. */
+  posterUrl: string | null;
+  libraryId: string | null;
+}
+
+/** Person page: TMDB profile, their titles in the library, and their full filmography. */
+export interface IPersonDetail {
+  tmdbId: number;
+  name: string;
+  photoUrl: string | null;
+  knownFor: string | null;
+  alsoKnownAs: string[];
+  biography: string;
+  birthday: string | null;
+  deathday: string | null;
+  placeOfBirth: string | null;
+  imdbId: string | null;
+  /** In the library, newest first. */
+  titles: IPersonLibraryTitle[];
+  /** Every credit (talk-show style appearances left out), newest first. */
+  filmography: IPersonCredit[];
+  /** TMDB was unreachable: built from the library's stored credits only. */
+  offline?: boolean;
 }
 
 export interface ITitleScore {

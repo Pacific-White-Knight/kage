@@ -1,4 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -14,7 +16,7 @@ import {
   Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { TmdbService } from '../metadata/tmdb.service';
+import { ITmdbPerson, TmdbService } from '../metadata/tmdb.service';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { RatingsService, RatingsUnavailableError } from '../metadata/ratings.service';
 import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cache';
@@ -25,6 +27,7 @@ import { AudioIndexService } from '../audio/audio-index.service';
 import { autostartStatus, productionMode } from './autostart-status';
 import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
+import { alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
 import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
 } from './global-search';
@@ -55,6 +58,9 @@ interface ISeriesIndexRow {
   unwatchedCount: number;
 }
 
+/** Person pages and TMDB-only movie pages keep TMDB's answer this long (it changes rarely). */
+const PERSON_CACHE_MS = 12 * 3600_000;
+const PERSON_CACHE_MAX = 200;
 /** How long an incomplete ratings lookup (e.g. no IMDb rating found) is trusted before retrying. */
 const RATINGS_RECHECK_MS = 30 * 24 * 3600_000;
 /** Ratings backfill: first run after startup, then daily; one title per step (2-3 web requests). */
@@ -638,6 +644,226 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       .map((row) => this.seriesCard(row));
     return { name, movies, series };
   }
+
+  /**
+   * Person page: TMDB profile plus the person's titles in the library, matched by TMDB id against
+   * their full filmography (every role, not just the top billing kept for search). Without TMDB
+   * (no key, offline) it falls back to the credits stored with each title.
+   */
+  async personGet(rawId: string, userId: string) {
+    const tmdbId = Number(rawId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad person id');
+    let person: ITmdbPerson | null = null;
+    try {
+      person = await this.tmdbPersonCached(tmdbId);
+    } catch (err) {
+      this.logger.warn(`Person ${tmdbId} from TMDB failed, using library credits: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return person ? this.personFromTmdb(person, userId) : this.personFromLibrary(tmdbId, userId);
+  }
+
+  private readonly personCache = new Map<number, { at: number; person: ITmdbPerson }>();
+
+  private async tmdbPersonCached(tmdbId: number): Promise<ITmdbPerson> {
+    const hit = this.personCache.get(tmdbId);
+    if (hit && Date.now() - hit.at < PERSON_CACHE_MS) return hit.person;
+    const person = await this.tmdb.personGet(tmdbId);
+    this.personCache.delete(tmdbId);
+    this.personCache.set(tmdbId, { at: Date.now(), person });
+    while (this.personCache.size > PERSON_CACHE_MAX) this.personCache.delete(this.personCache.keys().next().value as number);
+    return person;
+  }
+
+  private async personFromTmdb(person: ITmdbPerson, userId: string) {
+    const credits = personCreditsGroup(person.cast, person.crew);
+    const creditByKey = new Map(credits.map((row) => [`${row.kind}:${row.tmdbId}`, row]));
+    const [movieIds, seriesIds]: Array<Array<{ id: string; tmdbId: number }>> = await Promise.all([
+      this.movies.query(`SELECT id, tmdbId FROM movies WHERE tmdbId IS NOT NULL`),
+      this.series.query(`SELECT id, tmdbId FROM series WHERE tmdbId IS NOT NULL`),
+    ]);
+    const roles = new Map<string, IPersonRole>();
+    /** "movie:603" → library id. */
+    const libraryIdByKey = new Map<string, string>();
+    for (const [kind, rows] of [['movie', movieIds], ['show', seriesIds]] as const) {
+      for (const row of rows) {
+        const credit = creditByKey.get(`${kind}:${row.tmdbId}`);
+        if (!credit) continue;
+        roles.set(row.id, credit);
+        libraryIdByKey.set(`${kind}:${row.tmdbId}`, row.id);
+      }
+    }
+    const titles = await this.personLibraryTitles(roles, userId);
+    const titleById = new Map(titles.map((row) => [row.id, row]));
+
+    let photoUrl: string | null = null;
+    if (person.profilePath) {
+      const relative = this.tmdb.personImagePath(person.id);
+      if (!fs.existsSync(path.join(dataDirEnsure(), 'images', relative))) {
+        await this.tmdb.imageDownload(person.profilePath, relative, 'h632').catch(() => null);
+      }
+      photoUrl = this.imageUrlIfExists(relative);
+    }
+    photoUrl ||= this.imageUrlIfExists(this.tmdb.castImagePath(person.id));
+
+    const filmography = creditsByDate(credits.filter((row) => {
+      const key = `${row.kind}:${row.tmdbId}`;
+      return !row.appearance || libraryIdByKey.has(key);
+    })).map((row) => {
+      const libraryId = libraryIdByKey.get(`${row.kind}:${row.tmdbId}`) || null;
+      const local = libraryId ? titleById.get(libraryId) : undefined;
+      return {
+        kind: row.kind,
+        tmdbId: row.tmdbId,
+        title: local?.title || row.title,
+        year: row.year,
+        posterUrl: local?.posterUrl || (row.posterPath ? `https://image.tmdb.org/t/p/w342${row.posterPath}` : null),
+        character: row.character,
+        jobs: row.jobs,
+        episodes: row.episodes,
+        libraryId,
+      };
+    });
+
+    return {
+      tmdbId: person.id,
+      name: person.name,
+      photoUrl,
+      knownFor: person.knownFor,
+      alsoKnownAs: alsoKnownAsPick(person.alsoKnownAs, person.name),
+      biography: person.biography,
+      birthday: person.birthday,
+      deathday: person.deathday,
+      placeOfBirth: person.placeOfBirth,
+      imdbId: person.imdbId,
+      titles,
+      filmography,
+    };
+  }
+
+  private async personFromLibrary(tmdbId: number, userId: string) {
+    // Person objects in TMDB payloads serialize as {...,"id":123,...}; parsing rules out other ids.
+    const like = `%"id":${tmdbId},%`;
+    const [movieRows, seriesRows]: Array<Array<{ id: string; providerJson: string | null }>> = await Promise.all([
+      this.movies.query(`SELECT id, providerJson FROM movies WHERE providerJson LIKE ?`, [like]),
+      this.series.query(`SELECT id, providerJson FROM series WHERE providerJson LIKE ?`, [like]),
+    ]);
+    const roles = new Map<string, IPersonRole>();
+    const tmdbIds = new Map<string, number>();
+    let name = '';
+    for (const row of [...movieRows, ...seriesRows]) {
+      let raw: Record<string, any> = {};
+      try { raw = row.providerJson ? JSON.parse(row.providerJson) : {}; } catch { continue; }
+      const credit = personLocalCredit(raw, tmdbId);
+      if (!credit) continue;
+      name ||= credit.name;
+      roles.set(row.id, credit);
+      tmdbIds.set(row.id, Number(raw.id) || 0);
+    }
+    if (!name) throw new NotFoundException('Person not found');
+    const titles = await this.personLibraryTitles(roles, userId);
+    return {
+      tmdbId,
+      name,
+      photoUrl: this.imageUrlIfExists(this.tmdb.personImagePath(tmdbId)) || this.imageUrlIfExists(this.tmdb.castImagePath(tmdbId)),
+      knownFor: null,
+      alsoKnownAs: [],
+      biography: '',
+      birthday: null,
+      deathday: null,
+      placeOfBirth: null,
+      imdbId: null,
+      titles,
+      filmography: titles.map((row) => ({
+        kind: row.kind,
+        tmdbId: tmdbIds.get(row.id) || 0,
+        title: row.title,
+        year: row.year,
+        posterUrl: row.posterUrl,
+        character: row.character,
+        jobs: row.jobs,
+        episodes: row.episodes,
+        libraryId: row.id,
+      })),
+      offline: true,
+    };
+  }
+
+  /** Library cards (movies and shows) for the given title ids, newest first, with the person's role. */
+  private async personLibraryTitles(roles: Map<string, IPersonRole>, userId: string) {
+    if (!roles.size) return [];
+    const [movies, shows] = await Promise.all([this.movieIndex(userId), this.seriesIndex(userId)]);
+    const roleOf = (id: string) => {
+      const role = roles.get(id);
+      return { character: role?.character || '', jobs: role?.jobs || [], episodes: role?.episodes || 0 };
+    };
+    const titles = [
+      ...movies.filter((row) => roles.has(row.id)).map((row) => ({
+        kind: 'movie' as const,
+        id: row.id,
+        title: row.title,
+        year: row.year,
+        posterUrl: this.imageUrl(row.posterPath),
+        ...roleOf(row.id),
+        watched: row.watched,
+        progress: row.durationSeconds > 0 ? row.positionSeconds / row.durationSeconds : 0,
+        unwatchedCount: 0,
+      })),
+      ...shows.filter((row) => roles.has(row.id)).map((row) => {
+        const card = this.seriesListCard(row);
+        return {
+          kind: 'show' as const,
+          id: card.id,
+          title: card.title,
+          year: card.year,
+          posterUrl: card.posterUrl,
+          ...roleOf(row.id),
+          watched: false,
+          progress: 0,
+          unwatchedCount: card.unwatchedCount,
+        };
+      }),
+    ];
+    return titles.sort((a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
+  }
+
+  /**
+   * A movie that isn't in the library, straight from TMDB (person filmography links here). Shaped
+   * like the library movie page; returns only { libraryId } when we do have it.
+   */
+  async tmdbMovieGet(rawId: string) {
+    const tmdbId = Number(rawId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad TMDB id');
+    const existing = await this.movies.findOne({ where: { tmdbId }, select: ['id'] });
+    if (existing) return { libraryId: existing.id };
+    const hit = this.tmdbMovieCache.get(tmdbId);
+    if (hit && Date.now() - hit.at < PERSON_CACHE_MS) return hit.movie;
+    let detail: Awaited<ReturnType<TmdbService['movieGet']>>;
+    try {
+      detail = await this.tmdb.movieGet(tmdbId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.startsWith('TMDB 404')) throw new NotFoundException('Movie not found on TMDB');
+      throw new ServiceUnavailableException(`TMDB couldn't be reached: ${message}`);
+    }
+    const tmdbImage = (pathname: string | null, size: string) => (pathname ? `https://image.tmdb.org/t/p/${size}${pathname}` : null);
+    const movie = {
+      libraryId: null,
+      id: `tmdb-${tmdbId}`,
+      tmdbId,
+      title: detail.title,
+      year: detail.year,
+      overview: detail.overview,
+      posterUrl: tmdbImage(detail.posterPath, 'w500'),
+      backdropUrl: tmdbImage(detail.backdropPath, 'w1280'),
+      ...this.providerPublic(JSON.stringify(detail.raw), { remoteImages: true }),
+    };
+    this.tmdbMovieCache.delete(tmdbId);
+    this.tmdbMovieCache.set(tmdbId, { at: Date.now(), movie });
+    while (this.tmdbMovieCache.size > PERSON_CACHE_MAX) this.tmdbMovieCache.delete(this.tmdbMovieCache.keys().next().value as number);
+    return movie;
+  }
+
+  private readonly tmdbMovieCache = new Map<number, { at: number; movie: Record<string, unknown> }>();
 
   async moviesList(userId: string, unwatched?: boolean) {
     const movies = await this.movies.find({ relations: ['files'], order: { title: 'ASC' } });
@@ -1695,7 +1921,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return row.hdrKind;
   }
 
-  private providerPublic(json: string | null | undefined) {
+  /** remoteImages: cast photos as TMDB URLs (a title we haven't downloaded art for). */
+  private providerPublic(json: string | null | undefined, { remoteImages = false } = {}) {
     const empty = {
       genres: [] as string[],
       runtime: null as number | null,
@@ -1707,7 +1934,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       directors: [] as string[],
       creators: [] as string[],
       writers: [] as string[],
-      cast: [] as Array<{ name: string; role: string; photoUrl: string | null }>,
+      cast: [] as Array<{ id: number | null; name: string; role: string; photoUrl: string | null }>,
       trailerKey: null as string | null,
       status: null as string | null,
       endYear: null as number | null,
@@ -1726,9 +1953,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       const cast = castSrc.slice(0, 12).map((row: { id?: number; name?: string; character?: string; profile_path?: string | null; roles?: Array<{ character?: string }> }) => {
         const personId = Number(row.id) || 0;
         return {
+          id: personId || null,
           name: row.name || '',
           role: row.character || row.roles?.[0]?.character || '',
-          photoUrl: personId ? this.imageUrlIfExists(this.tmdb.castImagePath(personId)) : null,
+          photoUrl: remoteImages
+            ? (row.profile_path ? `https://image.tmdb.org/t/p/w185${row.profile_path}` : null)
+            : personId ? this.imageUrlIfExists(this.tmdb.castImagePath(personId)) : null,
         };
       }).filter((row: { name: string }) => row.name);
       const unique = (rows: string[]) => [...new Set(rows.filter(Boolean))];

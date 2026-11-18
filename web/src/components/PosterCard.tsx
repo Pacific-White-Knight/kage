@@ -5,7 +5,8 @@ import { AnchoredMenu } from './AnchoredMenu';
 import { ArtImage } from './ArtImage';
 
 interface IPosterCardProps {
-  to: string;
+  /** Left out: the card isn't a link (e.g. a filmography title that's not in the library). */
+  to?: string;
   title: string;
   subtitle?: string;
   imageUrl?: string | null;
@@ -26,7 +27,21 @@ interface IPosterCardProps {
   onOpen?: () => void;
   /** Shown on hover over an unmatched card. */
   openHint?: string;
+  /** Gold ✓ badge, top right: the title is in the library (person filmography). */
+  inLibrary?: boolean;
 }
+
+/** The card's link, or a plain block when it has nowhere to go. */
+const CardLink = ({ to, className, onClick, children }: {
+  to?: string;
+  className: string;
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  children: ReactNode;
+}) => (to ? (
+  <Link to={to} className={className} onClick={onClick}>{children}</Link>
+) : (
+  <div className={className}>{children}</div>
+));
 
 /** Height of a full-width card in a grid: 2:3 poster, title and subtitle lines. */
 export const posterRowHeight = (width: number) => Math.round(width * 1.5) + 49;
@@ -54,13 +69,14 @@ export const PosterCard = ({
   unmatched,
   onOpen,
   openHint,
+  inLibrary,
 }: IPosterCardProps) => {
   const moreRef = useRef<HTMLButtonElement>(null);
   const hoverActions = Boolean(onEdit || onMore);
   const shown = menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
   return (
     <div className={`group relative min-w-0 shrink-0 ${widthClass} ${menuOpen ? 'z-[6]' : 'hover:z-[5] focus-within:z-[5]'}`}>
-      <Link
+      <CardLink
         to={to}
         className="block text-text-1 hover:text-text-1"
         onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}
@@ -98,6 +114,14 @@ export const PosterCard = ({
               ✓
             </div>
           ) : null}
+          {inLibrary ? (
+            <div
+              title="In your library"
+              className="absolute right-2 top-2 flex h-[22px] items-center rounded-full bg-accent px-2 text-[11px] font-semibold text-accent-on"
+            >
+              ✓
+            </div>
+          ) : null}
           {unwatchedCount ? (
             <div
               title="Unwatched episodes"
@@ -119,7 +143,7 @@ export const PosterCard = ({
         </div>
         <div className={`mt-2.5 truncate text-sm font-medium ${unmatched ? 'text-text-3' : ''}`}>{title}</div>
         {subtitle ? <div className="mt-0.5 truncate font-mono text-[11px] text-text-3">{subtitle}</div> : null}
-      </Link>
+      </CardLink>
       {hoverActions ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 aspect-[2/3]">
           <div

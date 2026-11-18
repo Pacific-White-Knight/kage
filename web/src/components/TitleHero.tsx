@@ -179,6 +179,8 @@ export const TitleHero = ({
               ))}
             </div>
           ) : null}
+          {/* No actions (e.g. a person page): skip the row and its margin. */}
+          {playTo || restartTo || trailerUrl || onToggleWatched || more ? (
           <div className="mb-6 flex flex-wrap items-center gap-3">
             {playTo ? (
               <PlayVersionButton
@@ -222,6 +224,7 @@ export const TitleHero = ({
             ) : null}
             {more}
           </div>
+          ) : null}
           <div className="min-h-[104px] max-w-[680px]">
             {syn ? (
               <>

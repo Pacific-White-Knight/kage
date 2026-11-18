@@ -282,15 +282,6 @@ export const VideoPlayerPage = () => {
     return () => window.clearTimeout(hideTimer.current);
   }, [showChrome, waiting, paused]);
 
-  const toggleChrome = () => {
-    if (!chromeOn) {
-      showChrome();
-      return;
-    }
-    window.clearTimeout(hideTimer.current);
-    setChromeOn(false);
-  };
-
   const itemKind = info?.file.movieId ? 'movie' : info?.file.episodeId ? 'episode' : 'track';
   const itemId = info?.file.movieId || info?.file.episodeId || info?.file.trackId || '';
 
@@ -481,6 +472,9 @@ export const VideoPlayerPage = () => {
   }, [liftSubtitles, fullscreen]);
   useEffect(() => () => { void window.mediaNinja?.player?.setSubtitleLift?.(0); }, []);
   const showPause = waiting || !paused;
+  // −10 · play · +30 sit in the bottom bar, so hovering doesn't bring up the big centre play
+  // button; it only shows while paused (a click on the picture pauses / resumes).
+  const centreVisible = !postPlay && chromeVisible && paused && !waiting;
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
   const hdrKindLabel = hdrLabel(info?.file.hdrKind);
   const sourceQuality = qualityFromHeight(info?.file.height);
@@ -906,9 +900,9 @@ export const VideoPlayerPage = () => {
         ref={freezeCanvasRef}
         className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${waiting && hasFreeze ? 'opacity-100' : 'opacity-0'}`}
       />
-      {/* Click the picture to show / hide the controls, as a tap does on the phone app. */}
+      {/* Click the picture to pause / resume. */}
       {!postPlay ? (
-        <div className="absolute inset-0" onClick={toggleChrome} />
+        <div className="absolute inset-0" onClick={() => { showChrome(); togglePlay(); }} />
       ) : null}
       {/* Desktop apps: the player has no header, so its top strip is the window's title bar
           (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
@@ -959,38 +953,20 @@ export const VideoPlayerPage = () => {
           </div>
         </div>
 
-        {/* Centre row, as on the phone app: −10 s · play / pause · +30 s. */}
-        <div className="absolute inset-0 flex items-center justify-center gap-14">
-          <button
-            type="button"
-            title="Back 10s (←)"
-            className={`relative flex h-16 w-16 items-center justify-center rounded-full hover:bg-white/[0.12] ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
-            onClick={() => { showChrome(); seekTo(currentRef.current - 10, '−10s'); }}
-          >
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5h11a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3h-1" /><path d="M7.5 2.5L5 5l2.5 2.5" /></svg>
-            <span className="absolute left-[22px] top-[38px] -translate-x-1/2 -translate-y-1/2 text-xs font-semibold tabular-nums leading-none">10</span>
-          </button>
+        {/* Centre play / pause, shown while paused (−10 s / +30 s live in the bottom bar). */}
+        <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${centreVisible ? 'opacity-100' : 'opacity-0'}`}>
           <button
             type="button"
             title={waiting ? 'Starting playback' : showPause ? 'Pause (Space)' : 'Play (Space)'}
             disabled={waiting}
-            className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#F2F0EB] text-[#0B0B0D] hover:bg-white disabled:opacity-50 disabled:hover:bg-[#F2F0EB] ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
+            className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#F2F0EB] text-[#0B0B0D] hover:bg-white disabled:opacity-50 disabled:hover:bg-[#F2F0EB] ${centreVisible ? 'pointer-events-auto' : ''}`}
             onClick={() => { showChrome(); togglePlay(); }}
           >
             {showPause ? (
               <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
             ) : (
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" className="ml-1"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
             )}
-          </button>
-          <button
-            type="button"
-            title="Forward 30s (→)"
-            className={`relative flex h-16 w-16 items-center justify-center rounded-full hover:bg-white/[0.12] ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}
-            onClick={() => { showChrome(); seekTo(currentRef.current + 30, '+30s'); }}
-          >
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 5H8a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1" /><path d="M16.5 2.5L19 5l-2.5 2.5" /></svg>
-            <span className="absolute right-[22px] top-[38px] translate-x-1/2 -translate-y-1/2 text-xs font-semibold tabular-nums leading-none">30</span>
           </button>
         </div>
 
@@ -1056,7 +1032,39 @@ export const VideoPlayerPage = () => {
           </div>
 
           <div className="mt-1.5 flex items-center gap-1">
-            <div className="ml-1 whitespace-nowrap font-mono text-sm">
+            {/* −10 · play / pause · +30 live here; the centre row only appears while paused. */}
+            <button
+              type="button"
+              title="Back 10s (←)"
+              className="relative flex h-12 w-12 items-center justify-center rounded-full hover:bg-white/[0.12]"
+              onClick={() => seekTo(currentRef.current - 10, '−10s')}
+            >
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5h11a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3h-1" /><path d="M7.5 2.5L5 5l2.5 2.5" /></svg>
+              <span className="absolute left-4 top-[29px] -translate-x-1/2 -translate-y-1/2 text-[10px] font-semibold tabular-nums leading-none">10</span>
+            </button>
+            <button
+              type="button"
+              title={waiting ? 'Starting playback' : showPause ? 'Pause (Space)' : 'Play (Space)'}
+              disabled={waiting}
+              className="mx-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F2F0EB] text-[#0B0B0D] hover:bg-white disabled:opacity-50 disabled:hover:bg-[#F2F0EB]"
+              onClick={togglePlay}
+            >
+              {showPause ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+              )}
+            </button>
+            <button
+              type="button"
+              title="Forward 30s (→)"
+              className="relative flex h-12 w-12 items-center justify-center rounded-full hover:bg-white/[0.12]"
+              onClick={() => seekTo(currentRef.current + 30, '+30s')}
+            >
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 5H8a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1" /><path d="M16.5 2.5L19 5l-2.5 2.5" /></svg>
+              <span className="absolute right-4 top-[29px] translate-x-1/2 -translate-y-1/2 text-[10px] font-semibold tabular-nums leading-none">30</span>
+            </button>
+            <div className="ml-4 whitespace-nowrap font-mono text-sm">
               <span>{timeLabel(shown)}</span>
               <span className="text-text-3"> / {timeLabel(duration)}</span>
             </div>

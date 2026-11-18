@@ -11,7 +11,9 @@ import { LoginPage } from './pages/LoginPage';
 import { WhoIsWatchingPage } from './pages/WhoIsWatchingPage';
 import { MovieDetailPage } from './pages/MovieDetailPage';
 import { MoviesPage } from './pages/MoviesPage';
+import { TmdbMovieDetailPage } from './pages/TmdbMovieDetailPage';
 import { MusicPage } from './pages/MusicPage';
+import { PersonPage } from './pages/PersonPage';
 import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
 import { SeriesDetailPage } from './pages/SeriesDetailPage';
@@ -42,6 +44,7 @@ export const App = () => {
         <Route path="/" element={<HomePage />} />
         <Route path="/movies" element={<MoviesPage />} />
         <Route path="/movies/:id" element={<MovieDetailPage />} />
+        <Route path="/movies/tmdb/:tmdbId" element={<TmdbMovieDetailPage />} />
         <Route path="/tv" element={<TvPage />} />
         <Route path="/tv/:id" element={<SeriesDetailPage />} />
         <Route path="/music" element={<MusicPage />} />
@@ -50,6 +53,7 @@ export const App = () => {
         <Route path="/audio" element={<AudioPage />} />
         <Route path="/audio/:id" element={<AudioCollectionPage />} />
         <Route path="/search" element={<SearchPage />} />
+        <Route path="/people/:id" element={<PersonPage />} />
         <Route path="/play/:fileId" element={<VideoPlayerPage />} />
         {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}
         {admin ? <Route path="/downloads" element={<DownloadsPage />} /> : null}

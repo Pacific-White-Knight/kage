@@ -185,6 +185,18 @@ export class LibraryController {
     return this.library.searchPerson(name, user.id);
   }
 
+  /** A movie not in the library, from TMDB ({ libraryId } when it is in the library). */
+  @Get('tmdb/movies/:id')
+  tmdbMovie(@Param('id') id: string) {
+    return this.library.tmdbMovieGet(id);
+  }
+
+  /** Person page: TMDB profile and the person's titles in the library. */
+  @Get('people/:id')
+  person(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.personGet(id, user.id);
+  }
+
   @Delete('history/:id')
   historyClear(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
     return this.library.historyClear(user.id, id);
