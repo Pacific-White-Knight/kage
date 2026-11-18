@@ -8,6 +8,7 @@ import { EqBars } from './EqBars';
 const kindBadge = (kind?: AlbumKind) => {
   if (kind === 'single') return 'SINGLE';
   if (kind === 'compilation') return 'COMP';
+  if (kind === 'soundtrack') return 'OST';
   return '';
 };
 

@@ -13,6 +13,8 @@ export interface IMbReleaseHit {
   artist: string;
   year: number | null;
   releaseGroupId: string | null;
+  /** Release group lists "Soundtrack" as a secondary type; undefined when MusicBrainz didn't say. */
+  soundtrack?: boolean;
 }
 
 @Injectable()
@@ -106,7 +108,10 @@ export class MusicBrainzService {
   }
 
   private releaseHit(row: any, fallbackArtist: string): IMbReleaseHit {
+    const group = row['release-group'];
+    const secondary: unknown[] = Array.isArray(group?.['secondary-types']) ? group['secondary-types'] : [];
     return {
+      soundtrack: group ? secondary.includes('Soundtrack') : undefined,
       id: row.id,
       title: row.title,
       artist: row['artist-credit']?.[0]?.name || fallbackArtist,

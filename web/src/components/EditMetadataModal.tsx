@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getJson, postForm, postJson, putJson } from '../api';
 import { BusyLabel } from './BusyLabel';
+import { ALBUM_KIND_LABELS } from '../lib/album-kind';
+import { AlbumKind } from '../types';
 
 type ItemKind = 'movie' | 'series' | 'album';
 type ArtSlot = 'poster' | 'backdrop' | 'cover';
@@ -49,6 +51,8 @@ export const EditMetadataModal = ({
   year: initialYear,
   overview: initialOverview,
   artistName: initialArtist,
+  albumKindDetected,
+  albumKindOverride,
   rating: initialRating,
   posterUrl,
   backdropUrl,
@@ -61,6 +65,9 @@ export const EditMetadataModal = ({
   year: number | null;
   overview?: string;
   artistName?: string;
+  /** Albums: the detected type and the one set by hand (null = detected). */
+  albumKindDetected?: AlbumKind;
+  albumKindOverride?: AlbumKind | null;
   rating?: string | null;
   posterUrl: string | null;
   backdropUrl?: string | null;
@@ -74,6 +81,7 @@ export const EditMetadataModal = ({
   const [year, setYear] = useState(initialYear ? String(initialYear) : '');
   const [overview, setOverview] = useState(initialOverview || '');
   const [artistName, setArtistName] = useState(initialArtist || '');
+  const [albumType, setAlbumType] = useState<AlbumKind | 'auto'>(albumKindOverride || 'auto');
   const [artwork, setArtwork] = useState<IArtworkList | null>(null);
   const [pickedPoster, setPickedPoster] = useState<IArtHit | null>(null);
   const [pickedBackdrop, setPickedBackdrop] = useState<IArtHit | null>(null);
@@ -128,6 +136,7 @@ export const EditMetadataModal = ({
         year: year ? Number(year) : null,
         overview: isAlbum ? undefined : overview,
         artistName: isAlbum ? artistName : undefined,
+        albumKind: isAlbum ? (albumType === 'auto' ? null : albumType) : undefined,
       });
       if (pickedPoster) {
         await postJson(`${base}/artwork/pick`, isAlbum
@@ -262,6 +271,21 @@ export const EditMetadataModal = ({
                 Year
                 <input className={fieldClass} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
               </label>
+              {isAlbum ? (
+                <label className={labelClass}>
+                  Type
+                  <select
+                    className={`${fieldClass} cursor-pointer`}
+                    value={albumType}
+                    onChange={(e) => setAlbumType(e.target.value as AlbumKind | 'auto')}
+                  >
+                    <option value="auto">Automatic ({ALBUM_KIND_LABELS[albumKindDetected || 'album']})</option>
+                    {(Object.keys(ALBUM_KIND_LABELS) as AlbumKind[]).map((key) => (
+                      <option key={key} value={key}>{ALBUM_KIND_LABELS[key]}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               {!isAlbum ? (
                 <label className={labelClass}>
                   Content rating

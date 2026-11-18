@@ -43,6 +43,8 @@ export interface IMusicAlbumRow {
   year: number | null;
   coverPath: string | null;
   coverColor: string | null;
+  kind: string | null;
+  kindOverride: string | null;
   createdAt: string | null;
   artistId: string;
   artistName: string;
@@ -76,7 +78,7 @@ export const musicAlbumsWhere = (query: IMusicAlbumsQuery): { where: string; par
 export const musicAlbumsSql = (query: IMusicAlbumsQuery) => {
   const { where, params } = musicAlbumsWhere(query);
   return {
-    page: `SELECT a.id, a.title, a.year, a.coverPath, a.coverColor, a.createdAt, a.artistId, ar.name AS artistName,
+    page: `SELECT a.id, a.title, a.year, a.coverPath, a.coverColor, a.kind, a.kindOverride, a.createdAt, a.artistId, ar.name AS artistName,
                   COALESCE(tc.n, 0) AS trackCount
              FROM albums a
              JOIN artists ar ON ar.id = a.artistId

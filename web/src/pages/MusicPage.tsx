@@ -49,11 +49,13 @@ const TYPES: Array<[AlbumKind, string]> = [
   ['album', 'Albums'],
   ['single', 'Singles & EPs'],
   ['compilation', 'Compilations'],
+  ['soundtrack', 'Soundtracks'],
 ];
 const TRACK_TYPES: Array<[AlbumKind, string]> = [
   ['album', 'From albums'],
   ['single', 'From singles'],
   ['compilation', 'From compilations'],
+  ['soundtrack', 'From soundtracks'],
 ];
 
 // Albums, artists and tracks sort by sort title ("The Beatles" under B), like movies and TV.

@@ -15,6 +15,12 @@ export class Album {
   @Column('text', { nullable: true }) coverLookupError: string | null;
   /** Dominant cover colour (#rrggbb) for tinting the app's Now Playing; '' when there's no cover. */
   @Column('text', { nullable: true }) coverColor: string | null;
+  /** Detected type: album / single / compilation / soundtrack (music/album-kind.ts); null until computed. */
+  @Column('text', { nullable: true }) kind: string | null;
+  /** Type set by hand in Edit metadata; wins over the detected one. */
+  @Column('text', { nullable: true }) kindOverride: string | null;
+  /** The matched MusicBrainz release group is a soundtrack; null when not looked up. */
+  @Column('boolean', { nullable: true }) mbSoundtrack: boolean | null;
   @Column('datetime', { default: () => "datetime('now')" }) createdAt: Date;
 
   @ManyToOne(() => Artist, (artist) => artist.albums, { onDelete: 'CASCADE' })

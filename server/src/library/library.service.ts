@@ -33,6 +33,10 @@ import { SERIES_LIST_FIELDS_VERSION } from '../entities/series.entity';
 import { folderPickNative } from './folder-picker';
 import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
 import { MusicService } from '../music/music.service';
+import { AlbumKind, albumKindInfer, albumKindsRefresh, isAlbumKind } from '../music/album-kind';
+import {
+  ISoundtrackCandidate, soundtrackDiscGroups, soundtrackFit, soundtrackMoviesFor, yearGap,
+} from '../music/soundtrack-link';
 
 /** One show in the list index (SQL row). */
 interface ISeriesIndexRow {
@@ -657,7 +661,53 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       backdropUrl: this.imageUrl(movie.backdropPath),
       files: (movie.files || []).map((file) => this.filePublic(file, true)),
       ...this.providerPublic(movie.providerJson),
+      soundtracks: await this.movieSoundtracks(movie),
     };
+  }
+
+  /** A soundtrack album's movies in the library (the reverse of movieSoundtracks), for its page. */
+  private async albumMovies(album: Album) {
+    if (this.albumKindOf(album, album.artist?.name || '') !== 'soundtrack') return [];
+    const movies: Array<{ id: string; title: string; year: number | null; posterPath: string | null }> = await this.movies.query(
+      'SELECT id, title, year, posterPath FROM movies',
+    );
+    return soundtrackMoviesFor({ id: album.id, title: album.title, year: album.year }, movies)
+      .slice(0, 3)
+      .map((movie) => ({ id: movie.id, title: movie.title, year: movie.year, posterUrl: this.imageUrl(movie.posterPath) }));
+  }
+
+  /**
+   * Soundtrack albums whose title names this movie (music/soundtrack-link.ts). With a remake in
+   * the library under the same title, each album goes to the movie nearest its year. Albums in
+   * the result are the ones whose page links back here (albumMovies).
+   */
+  private async movieSoundtracks(movie: Movie) {
+    const rows: ISoundtrackCandidate[] = await this.albums.query(
+      `SELECT id, title, year FROM albums WHERE COALESCE(kindOverride, kind) = 'soundtrack'`,
+    );
+    const fits = rows
+      .map((album) => ({ album, fit: soundtrackFit(album, movie.title, movie.year) }))
+      .filter((row) => row.fit > 0);
+    if (!fits.length) return [];
+    // Same rule as the album page's link back (remakes: the movie nearest the album's year).
+    const all: Array<{ id: string; title: string; year: number | null }> = await this.movies.query(
+      'SELECT id, title, year FROM movies',
+    );
+    const mine = fits
+      .filter(({ album }) => soundtrackMoviesFor(album, all).some((row) => row.id === movie.id))
+      .sort((a, b) => b.fit - a.fit || yearGap(a.album.year, movie.year) - yearGap(b.album.year, movie.year))
+      .slice(0, 12);
+    if (!mine.length) return [];
+    const ids = mine.map((row) => row.album.id);
+    const albums = await this.albums.find({ where: { id: In(ids) }, relations: ['artist'] });
+    const counts = await this.albumTrackCounts(ids);
+    const byId = new Map(albums.map((album) => [album.id, album]));
+    const cards = ids
+      .map((albumId) => byId.get(albumId))
+      .filter((album): album is Album => Boolean(album))
+      .map((album) => this.albumCard(album, counts.get(album.id) || 0));
+    // "… CD1" / "… CD2" stored as separate albums show as one soundtrack.
+    return soundtrackDiscGroups(cards).slice(0, 4);
   }
 
   /** GET /api/series: every show as a lean card (see seriesIndex). */
@@ -724,6 +774,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       year: row.year,
       coverPath: row.coverPath,
       coverColor: row.coverColor,
+      kind: row.kind,
+      kindOverride: row.kindOverride,
       artistId: row.artistId,
       createdAt: sqliteDate(row.createdAt),
       artist: { name: row.artistName },
@@ -751,6 +803,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     album.coverColor = await this.music.coverColorEnsure(album.id, album.coverPath, album.coverColor);
     return {
       ...this.albumCard(album, tracks.length),
+      albumKindDetected: this.albumKindDetected(album, album.artist?.name || ''),
+      albumKindOverride: isAlbumKind(album.kindOverride) ? album.kindOverride : null,
+      movies: await this.albumMovies(album),
       audioSummary: this.albumAudioSummary(firstFile),
       moreBy: siblings.map((row) => this.albumCard(row, siblingCounts.get(row.id) || 0)),
       tracks: tracks.map((track) => ({
@@ -1191,6 +1246,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     year?: number | null;
     overview?: string;
     artistName?: string;
+    /** Albums: a type set by hand; null goes back to the detected one. */
+    albumKind?: AlbumKind | null;
   }) {
     if (kind === 'movie') {
       const movie = await this.movies.findOne({ where: { id } });
@@ -1221,7 +1278,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       }
       album.artistId = artist.id;
     }
-    return this.albums.save(album);
+    if (body.albumKind !== undefined) {
+      if (body.albumKind !== null && !isAlbumKind(body.albumKind)) throw new BadRequestException('Unknown album type');
+      album.kindOverride = body.albumKind;
+    }
+    const saved = await this.albums.save(album);
+    // A new title or artist can change the detected type.
+    await albumKindsRefresh(this.albums, [album.id]);
+    return saved;
   }
 
   async artworkList(kind: 'movie' | 'series' | 'album', id: string) {
@@ -1713,9 +1777,18 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       coverUrl: this.imageUrl(album.coverPath),
       coverColor: album.coverColor || null,
       trackCount,
-      albumKind: albumKindInfer(album.title, artistName, trackCount),
+      albumKind: this.albumKindOf(album, artistName),
       createdAt: album.createdAt ? new Date(album.createdAt).toISOString() : undefined,
     };
+  }
+
+  /** Detected type (albums.kind), falling back to title / artist rules until the refresh has run. */
+  private albumKindDetected(album: Album, artistName: string): AlbumKind {
+    return isAlbumKind(album.kind) ? album.kind : albumKindInfer({ title: album.title, artistName });
+  }
+
+  private albumKindOf(album: Album, artistName: string): AlbumKind {
+    return isAlbumKind(album.kindOverride) ? album.kindOverride : this.albumKindDetected(album, artistName);
   }
 
   private albumAudioSummary(file?: MediaFile | null) {
@@ -1862,11 +1935,3 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-const albumKindInfer = (title: string, artist: string, _trackCount: number): 'album' | 'single' | 'compilation' => {
-  const who = artist.trim().toLowerCase();
-  const name = title.toLowerCase();
-  if (who === 'various' || who === 'various artists' || who.startsWith('various artists')) return 'compilation';
-  if (/\b(compilation|greatest hits|best of|anthology)\b/.test(name)) return 'compilation';
-  if (/^\(cdm\)|\b(single|promo)\b|\b e\.?p\.?\b|\bep\b/.test(name)) return 'single';
-  return 'album';
-};

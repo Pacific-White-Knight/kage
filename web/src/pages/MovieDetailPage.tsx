@@ -7,6 +7,7 @@ import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
+import { SoundtrackChip, SoundtrackSection } from '../components/SoundtrackSection';
 import { TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
@@ -29,6 +30,7 @@ export const MovieDetailPage = () => {
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const idRef = useRef(id);
   idRef.current = id;
+  const soundtrackRef = useRef<HTMLElement>(null);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -64,6 +66,7 @@ export const MovieDetailPage = () => {
   if (!movie) return <TitleDetailSkeleton kind="movie" />;
   const switching = Boolean(id && movie.id !== id);
 
+  const soundtracks = movie.soundtracks || [];
   const versions = filesByQuality(movie.files).map(playVersionFromFile);
   const file = movie.files?.find((row) => row.id === fileId) || filesByQuality(movie.files)[0];
   const resume = Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
@@ -84,6 +87,9 @@ export const MovieDetailPage = () => {
         posterUrl={movie.posterUrl}
         credit={movie.directors?.length ? `Directed by ${movie.directors.join(', ')}` : ''}
         meta={meta}
+        metaExtra={soundtracks.length ? (
+          <SoundtrackChip onClick={() => soundtrackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+        ) : null}
         rating={movie.rating}
         scores={movie.scores?.length ? movie.scores : titleScoreChips(movie.score)}
         ratingKey={`movie:${movie.id}`}
@@ -146,6 +152,8 @@ export const MovieDetailPage = () => {
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
+
+        <SoundtrackSection ref={soundtrackRef} soundtracks={soundtracks} movie={movie} />
 
         {similar.length ? (
           <Row title="More like this">

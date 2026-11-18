@@ -12,6 +12,8 @@ import {
 } from '../entities';
 import { dataDirEnsure } from '../config/data-dir';
 import { isGenericFile, mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
+import { albumKindsRefresh } from '../music/album-kind';
+import { albumsSplitMerge } from '../music/album-merge';
 import { trackArtStore } from '../music/cover-art';
 import { tagsFromFolder } from '../music/folder-tags';
 import { genreForTrack, isGameSoundtrackPath } from '../music/genre';
@@ -157,6 +159,13 @@ export class MatchService {
       }
     });
     this.jobs.throwIfCancelled();
+    if (musicFiles.length) {
+      // Files without an album-artist tag land in one album per track artist: rejoin by folder.
+      const merged = await albumsSplitMerge(this.albums);
+      if (merged) this.logger.log(`Rejoined ${merged} album(s) split by track artist`);
+      // New tracks can change an album's type (genre tags, folder): one query over all albums.
+      await albumKindsRefresh(this.albums);
+    }
     await this.episodeStillsBackfill(undefined, opts.rootIds);
     const leftover = files.length - matched;
     this.jobs.emit('done', files.length, files.length, `Matched ${matched} file(s), ${leftover} still unmatched`);
@@ -610,7 +619,10 @@ export class MatchService {
         if (!album.musicbrainzId && hits[0]) album.musicbrainzId = hits[0].id;
         album.coverLookupError = ordered.length ? 'No cover after trying releases' : 'No MusicBrainz release';
       }
+      const chosen = hits.find((hit) => hit.id === album.musicbrainzId);
+      if (chosen?.soundtrack !== undefined) album.mbSoundtrack = chosen.soundtrack;
       await this.albums.save(album);
+      await albumKindsRefresh(this.albums, [album.id]);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(`MusicBrainz ${album.title}: ${message}`);
@@ -732,6 +744,7 @@ export class MatchService {
         title: hit.title,
         year: hit.year,
         musicbrainzId: hit.id,
+        mbSoundtrack: hit.soundtrack ?? null,
       });
       await this.albums.save(album);
       const cover = await this.musicbrainz.coverDownloadBest([hit], `albums/${album.id}/cover.jpg`);
@@ -748,6 +761,7 @@ export class MatchService {
     file.movieId = null;
     file.episodeId = null;
     await this.files.save(file);
+    await albumKindsRefresh(this.albums, [album.id]);
     return track;
   }
 

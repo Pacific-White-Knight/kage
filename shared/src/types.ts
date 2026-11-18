@@ -161,6 +161,16 @@ export interface IMovieCard {
   writers?: string[];
   cast?: ICastMember[];
   trailerKey?: string | null;
+  /** Movie detail only: soundtracks in the music library that name this movie. */
+  soundtracks?: IMovieSoundtrack[];
+}
+
+/** One soundtrack on a movie page; a multi-disc one stored as "… CD1" / "… CD2" albums is one entry. */
+export interface IMovieSoundtrack {
+  /** Album title, without the disc marker when discs were combined. */
+  title: string;
+  /** Its albums, in disc order (usually one). */
+  albums: IAlbumCard[];
 }
 
 export interface ISeriesCard {
@@ -211,7 +221,7 @@ export interface IEpisode {
   playback: IPlayback;
 }
 
-export type AlbumKind = 'album' | 'single' | 'compilation';
+export type AlbumKind = 'album' | 'single' | 'compilation' | 'soundtrack';
 
 export interface IAlbumCard {
   id: string;
@@ -224,6 +234,11 @@ export interface IAlbumCard {
   coverColor?: string | null;
   trackCount?: number;
   albumKind?: AlbumKind;
+  /** Album detail only: the detected type, and the one set by hand (null = use detected). */
+  albumKindDetected?: AlbumKind;
+  albumKindOverride?: AlbumKind | null;
+  /** Album detail only: for a soundtrack, the movies in the library it belongs to. */
+  movies?: Array<{ id: string; title: string; year: number | null; posterUrl: string | null }>;
   createdAt?: string;
   audioSummary?: string | null;
   moreBy?: IAlbumCard[];

@@ -16,6 +16,7 @@ export const TitleHero = ({
   posterUrl,
   credit,
   meta,
+  metaExtra,
   rating,
   scores,
   ratingKey,
@@ -44,6 +45,8 @@ export const TitleHero = ({
   posterUrl?: string | null;
   credit?: string;
   meta: string[];
+  /** After the rating badge in the meta row (e.g. the movie's "♪ Soundtrack" chip). */
+  metaExtra?: ReactNode;
   rating?: string | null;
   scores?: Array<{ src: string; value: string; tip: string }>;
   ratingKey?: string;
@@ -147,6 +150,7 @@ export const TitleHero = ({
             {rating ? (
               <span className="whitespace-nowrap rounded border border-[#4A4943] px-1.5 py-px text-text-1">{rating}</span>
             ) : null}
+            {metaExtra}
           </div>
           {chips.length || ratingKey ? (
             <div className="mb-[18px] flex flex-wrap items-center gap-x-5 gap-y-2.5">

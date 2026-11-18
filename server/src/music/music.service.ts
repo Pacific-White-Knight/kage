@@ -8,6 +8,8 @@ import { DataSource } from 'typeorm';
 import { mapPool } from '../common/limit';
 import { dataDirEnsure } from '../config/data-dir';
 import { likePattern, searchNeedle } from '../library/global-search';
+import { albumKindsRefresh } from './album-kind';
+import { albumsSplitMerge } from './album-merge';
 import { imageTint, trackArtStore } from './cover-art';
 import { albumFromFolder } from './folder-tags';
 import { genreClean, genreForTrack, RARE_GENRE_MAX } from './genre';
@@ -760,6 +762,8 @@ export class MusicService implements OnModuleInit {
 
   private async backfill() {
     await this.folderAlbumBackfill();
+    const rejoined = await albumsSplitMerge(this.db);
+    if (rejoined) this.logger.log(`music backfill: rejoined ${rejoined} album(s) split by track artist`);
     await this.genreNormalizeBackfill();
     await this.rareGenreBackfill();
     const albums: Array<{ id: string; coverPath: string | null }> = await this.db.query(
@@ -791,6 +795,9 @@ export class MusicService implements OnModuleInit {
       await this.genreNormalizeBackfill();
       await this.rareGenreBackfill();
     }
+    // Album types (soundtrack etc.) for albums added before albums.kind existed, after genres are in.
+    const kinds = await albumKindsRefresh(this.db);
+    if (kinds) this.logger.log(`music backfill: ${kinds} album type(s) updated`);
     // Each track's own embedded picture (when it differs from the album cover).
     const arts: Array<{ id: string; path: string | null; albumCover: string | null }> = await this.db.query(`
       SELECT t.id, (SELECT f.path FROM media_files f WHERE f.trackId = t.id LIMIT 1) AS path, a.coverPath AS albumCover

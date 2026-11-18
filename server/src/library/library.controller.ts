@@ -18,6 +18,7 @@ import { IAuthUser } from '../auth/auth.types';
 import { LibraryService } from './library.service';
 import { movieBrowseQueryParse } from './movie-browse';
 import { musicAlbumsQueryParse } from './music-browse';
+import { AlbumKind } from '../music/album-kind';
 import { imageResized, imageWidthPick } from './image-resize';
 import { LibraryJobService } from '../scan/library-job.service';
 import { MatchKind, MatchService } from '../scan/match.service';
@@ -333,7 +334,7 @@ export class LibraryController {
 
   @Put('albums/:id')
   @UseGuards(AdminGuard)
-  updateAlbum(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; artistName?: string }) {
+  updateAlbum(@Param('id') id: string, @Body() body: { title?: string; year?: number | null; artistName?: string; albumKind?: AlbumKind | null }) {
     return this.library.itemUpdate('album', id, body);
   }
 

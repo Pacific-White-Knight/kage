@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
 import { EditMetadataModal } from '../components/EditMetadataModal';
@@ -14,18 +14,15 @@ import { useAuth } from '../store/auth';
 import { IQueueItem, useMusic } from '../store/music';
 import { IAlbumCard, IMusicPlaylist } from '../types';
 import { artSized } from '../lib/art';
-
-const kindLabel = (kind?: IAlbumCard['albumKind']) => {
-  if (kind === 'single') return 'SINGLE';
-  if (kind === 'compilation') return 'COMPILATION';
-  return 'ALBUM';
-};
+import { albumKindLabel } from '../lib/album-kind';
 
 const queued = (album: IAlbumCard): IQueueItem[] => (album.tracks || []).map((track) => ({ track, album }));
 
 export const AlbumDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  // Opened from a movie's Soundtrack section: the back link returns there.
+  const back = (useLocation().state as { back?: { to: string; label: string } } | null)?.back;
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [album, setAlbum] = useState<IAlbumCard | null>(null);
   const [editing, setEditing] = useState(false);
@@ -82,11 +79,11 @@ export const AlbumDetailPage = () => {
     <div aria-busy={switching || undefined} aria-label={switching ? 'Loading' : undefined}>
       <PageShell>
         <div className="flex flex-col gap-10">
-          <Link to="/music" className="flex w-fit items-center gap-1.5 text-sm text-text-2 hover:text-text-1">
+          <Link to={back?.to || '/music'} className="flex w-fit items-center gap-1.5 text-sm text-text-2 hover:text-text-1">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M15 5l-7 7 7 7" />
             </svg>
-            Music
+            {back?.label || 'Music'}
           </Link>
 
           <div className="flex flex-wrap items-end gap-10">
@@ -100,7 +97,7 @@ export const AlbumDetailPage = () => {
             </div>
             <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-5">
               <div className="flex flex-col gap-3">
-                <span className="font-mono text-xs tracking-[0.08em] text-accent">{kindLabel(album.albumKind)}</span>
+                <span className="font-mono text-xs tracking-[0.08em] text-accent">{albumKindLabel(album.albumKind).toUpperCase()}</span>
                 <h1 className="font-display text-[clamp(36px,5vw,56px)] font-bold leading-none tracking-[-0.03em] [text-wrap:balance]">{album.title}</h1>
                 <div className="flex flex-wrap items-center gap-2 text-[15px]">
                   <button type="button" className="font-semibold text-text-1 hover:underline" onClick={goArtist}>{album.artistName}</button>
@@ -108,6 +105,30 @@ export const AlbumDetailPage = () => {
                     {['·', album.year, '·', `${tracks.length} ${tracks.length === 1 ? 'track' : 'tracks'}`, total ? `· ${Math.max(1, Math.round(total / 60))} min` : ''].filter(Boolean).join(' ')}
                   </span>
                 </div>
+                {album.movies?.length ? (
+                  <div className="flex flex-wrap gap-2.5">
+                    {album.movies.map((movie) => (
+                      <Link
+                        key={movie.id}
+                        to={`/movies/${movie.id}`}
+                        className="flex items-center gap-3 rounded-lg bg-surface-1 py-1.5 pl-1.5 pr-4 text-text-1 hover:bg-surface-2 hover:text-text-1"
+                      >
+                        <span
+                          className="art-edge relative h-[48px] w-8 shrink-0 overflow-hidden rounded"
+                          style={{ background: posterTone(movie.title) }}
+                        >
+                          {movie.posterUrl ? <img src={artSized(movie.posterUrl, 64)} alt="" className="absolute inset-0 h-full w-full object-cover" /> : null}
+                        </span>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-text-3">From the movie</span>
+                          <span className="truncate text-sm font-semibold">
+                            {movie.title}{movie.year ? <span className="font-normal text-text-3"> · {movie.year}</span> : null}
+                          </span>
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                ) : null}
               </div>
               <div className="relative flex flex-wrap items-center gap-2.5">
                 <button
@@ -238,7 +259,7 @@ export const AlbumDetailPage = () => {
                     key={row.id}
                     to={`/music/albums/${row.id}`}
                     title={row.title}
-                    artist={[row.year, row.albumKind === 'single' ? 'Single' : row.albumKind === 'compilation' ? 'Compilation' : 'Album'].filter(Boolean).join(' · ')}
+                    artist={[row.year, albumKindLabel(row.albumKind)].filter(Boolean).join(' · ')}
                     imageUrl={row.coverUrl}
                     albumKind={row.albumKind}
                     trackCount={row.trackCount}
@@ -266,6 +287,8 @@ export const AlbumDetailPage = () => {
           title={album.title}
           year={album.year}
           artistName={album.artistName}
+          albumKindDetected={album.albumKindDetected}
+          albumKindOverride={album.albumKindOverride}
           posterUrl={album.coverUrl}
           onClose={() => setEditing(false)}
           onDone={load}
