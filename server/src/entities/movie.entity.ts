@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
 import { BeforeInsert, BeforeUpdate, Column, Entity, OneToMany, PrimaryColumn } from 'typeorm';
 import { providerListFields } from '../library/provider-fields';
+import { relatedFieldsJson } from '../library/related';
 import { MediaFile } from './media-file.entity';
 
 /** Bump when the list-field derivation changes so existing rows are recomputed at startup. */
-export const MOVIE_LIST_FIELDS_VERSION = 2;
+export const MOVIE_LIST_FIELDS_VERSION = 4;
 
 @Entity('movies')
 export class Movie {
@@ -29,6 +30,8 @@ export class Movie {
   @Column('real', { nullable: true }) listScore: number | null;
   /** JSON [{ name, job }] of directors and top cast, for people search. */
   @Column('text', { nullable: true }) listPeople: string | null;
+  /** JSON IRelatedFields (library/related.ts): collection, TMDB recommendations and keywords. */
+  @Column('text', { nullable: true }) listRelated: string | null;
   @Column('integer', { default: 0 }) listVersion: number;
 
   @OneToMany(() => MediaFile, (file) => file.movie) files: MediaFile[];
@@ -48,6 +51,7 @@ export class Movie {
     this.listRating = fields.rating;
     this.listScore = fields.score;
     this.listPeople = JSON.stringify(fields.people);
+    this.listRelated = relatedFieldsJson(this.providerJson, this.listRelated);
     this.listVersion = MOVIE_LIST_FIELDS_VERSION;
   }
 }

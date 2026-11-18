@@ -64,7 +64,9 @@ export const Carousel = ({
 
   return (
     <section>
-      <div className={`flex items-center gap-4 ${headerClass}`}>
+      {/* min-h-9: as tall as the ‹ › buttons, which only appear once the row is measured as
+          overflowing; without it the header grows then and everything below jumps. */}
+      <div className={`flex min-h-9 items-center gap-4 ${headerClass}`}>
         <h2 className="m-0 font-display text-[22px] font-medium">{title}</h2>
         {count != null ? <span className="font-mono text-xs text-text-3">{count}</span> : null}
         {actions || showNav ? (

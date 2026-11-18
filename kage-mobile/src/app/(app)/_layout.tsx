@@ -34,6 +34,7 @@ const Shell = () => {
       <Stack screenOptions={{ headerShown: false, contentStyle: page }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="movie/[id]" />
+        <Stack.Screen name="movie/tmdb/[tmdbId]" />
         <Stack.Screen name="show/[id]" />
         <Stack.Screen name="settings" />
         {/* Full screen, no slide-in: the player rotates to landscape as it opens. */}

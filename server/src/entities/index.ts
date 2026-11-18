@@ -22,3 +22,4 @@ export { DownloadPart } from './download-part.entity';
 export { DownloadIntake } from './download-intake.entity';
 export { AudioCollection } from './audio-collection.entity';
 export { AudioPart } from './audio-part.entity';
+export { TmdbCollection } from './tmdb-collection.entity';

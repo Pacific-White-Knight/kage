@@ -9,7 +9,7 @@ import { dataDirEnsure } from './config/data-dir';
 import {
   Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
-  Session, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User,
+  Session, TmdbCollection, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User,
 } from './entities';
 import { DownloadModule } from './download/download.module';
 import { LibraryModule } from './library/library.module';
@@ -33,7 +33,7 @@ import { TaskModule } from './tasks/task.module';
             MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings, TaskRun,
             TrackLike, TrackRating, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
-            AudioCollection, AudioPart,
+            AudioCollection, AudioPart, TmdbCollection,
           ],
           synchronize: true,
           enableWAL: true,

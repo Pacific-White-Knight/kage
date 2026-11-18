@@ -31,6 +31,7 @@ export const SetupPage = () => {
         <label className="block text-sm text-text-2">
           Password
           <input type="password" className="mt-1 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-text-1" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <span className="mt-1 block text-xs text-text-3">At least 12 characters.</span>
         </label>
         {error ? <p className="text-sm text-danger">{error}</p> : null}
         <button type="submit" className="h-12 w-full rounded-lg bg-accent text-[15px] font-semibold text-accent-on hover:bg-accent-hover">Create admin</button>

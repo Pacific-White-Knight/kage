@@ -43,7 +43,8 @@ interface IAuthState {
   hydrate: () => Promise<void>;
   setup: (username: string, password: string) => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
-  switchProfile: (userId: string) => Promise<void>;
+  /** `password` is required when the target is an admin profile. */
+  switchProfile: (userId: string, password?: string) => Promise<void>;
   pickProfile: () => void;
   clearProfile: () => void;
   logout: () => Promise<void>;
@@ -93,8 +94,8 @@ export const useAuth = create<IAuthState>((set, get) => ({
     if (profilePicked) rememberUser(result.user);
     set({ user: result.user, profilePicked });
   },
-  switchProfile: async (userId) => {
-    const result = await postJson<{ user: IUser }>('/api/auth/switch', { userId });
+  switchProfile: async (userId, password) => {
+    const result = await postJson<{ user: IUser }>('/api/auth/switch', password ? { userId, password } : { userId });
     rememberUser(result.user);
     set({ user: result.user });
   },

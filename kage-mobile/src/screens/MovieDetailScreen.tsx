@@ -6,7 +6,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, 
 
 import { AdminMenu } from '@/components/AdminMenu';
 import {
-  ActionButton, CastRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, SimilarRow, Synopsis,
+  ActionButton, CastRow, CollectionRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, SimilarRow, Synopsis,
 } from '@/components/detail';
 import { DownloadButton } from '@/components/DownloadButton';
 import { CheckGlyph, PlayGlyph } from '@/components/icons';
@@ -27,8 +27,9 @@ import { colors } from '@/theme';
 type Sheet = null | 'versions' | 'menu';
 
 /**
- * A movie: header, Play / Resume with versions, watched, trailer, download, cast and more like this.
- * Offline it shows the copy saved with the download, and only downloaded titles in "More like this".
+ * A movie: header, Play / Resume with versions, watched, trailer, download, cast, its collection and
+ * more like this. Offline it shows the copy saved with the download, no collection row, and only
+ * downloaded titles in "More like this".
  */
 export const MovieDetailScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -47,7 +48,8 @@ export const MovieDetailScreen = () => {
       return row;
     }),
   });
-  const similar = useQuery({ queryKey: ['movie', id, 'similar'], queryFn: () => api.movieSimilar(id) });
+  const similar = useQuery({ queryKey: ['movie', id, 'similar'], queryFn: () => api.movieSimilar(id), enabled: !offline });
+  const collection = useQuery({ queryKey: ['movie', id, 'collection'], queryFn: () => api.movieCollection(id), enabled: !offline });
   const movie = offline ? storedMovie(index, id) ?? fetched : fetched;
   const [fileId, setFileId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -115,7 +117,9 @@ export const MovieDetailScreen = () => {
     );
   };
 
-  const similarCards = (offline ? similarAmong(movie, downloadedTitles(index, items).movies) : similar.data || []).slice(0, 12).map(movieCard);
+  // null while "More like this" loads (the row shows placeholders).
+  const similarRows = offline ? similarAmong(movie, downloadedTitles(index, items).movies) : similar.data ?? (similar.isPending ? null : []);
+  const similarCards = similarRows ? similarRows.slice(0, 12).map(movieCard) : null;
 
   const belowPoster = resumable ? (
     <View style={detailStyles.progressBox}>
@@ -186,8 +190,11 @@ export const MovieDetailScreen = () => {
           <Synopsis text={movie.overview} />
         </DetailHero>
         <CastRow cast={movie.cast || []} />
+        {offline ? null : (
+          <CollectionRow collection={collection.isPending ? undefined : collection.data ?? null} name={movie.collection?.name} />
+        )}
         <SimilarRow cards={similarCards} />
-        {!similarCards.length ? <View style={styles.bottom} /> : null}
+        {similarCards && !similarCards.length ? <View style={styles.bottom} /> : null}
       </ScrollView>
       <DetailChrome onMore={admin ? () => setSheet('menu') : undefined} />
 

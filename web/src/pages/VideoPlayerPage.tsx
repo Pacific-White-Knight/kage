@@ -6,7 +6,7 @@ import { PlayerSwitch } from '../components/PlayerSwitch';
 import { IPostPlayRow, PostPlayScreen } from '../components/PostPlayScreen';
 import {
   audioLabel, audioTrackLabel, audioTrackSub, codecLabel, hdrLabel, posterTone, preferredFileId,
-  qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLabel,
+  qualityFromHeight, qualityMeta, runtimeLabel, timeLabel,
 } from '../lib/format';
 import { IEpisode, IMediaFile, IMovieCard, ISeriesCard } from '../types';
 import { artSized } from '../lib/art';
@@ -636,7 +636,7 @@ export const VideoPlayerPage = () => {
     const movieId = info?.file.movieId;
     if (!movieId || !suggestMode) return;
     let cancelled = false;
-    void getJson<IMovieCard[]>(`/api/movies/${movieId}/similar`).then((rows) => {
+    void getJson<IMovieCard[]>(`/api/movies/${movieId}/similar?next=1`).then((rows) => {
       if (cancelled) return;
       setSimilarMovies(rows);
       const first = rows[0];
@@ -652,9 +652,9 @@ export const VideoPlayerPage = () => {
   useEffect(() => {
     if (!seriesFinale || !series) return;
     let cancelled = false;
-    void getJson<ISeriesCard[]>('/api/series').then((rows) => {
+    void getJson<ISeriesCard[]>(`/api/series/${series.id}/similar`).then((rows) => {
       if (cancelled) return;
-      const picks = similarByGenre(series, rows, 8);
+      const picks = rows.slice(0, 8);
       setSimilarShows(picks);
       const first = picks[0];
       if (first) {
@@ -711,7 +711,8 @@ export const VideoPlayerPage = () => {
 
   if (isMovie) {
     ppFinishedLabel = [info?.title || heading, info?.subtitle?.split(' · ')[0]].filter(Boolean).join(' · ');
-    ppKicker = `BECAUSE YOU WATCHED ${(info?.title || heading).toUpperCase()}`;
+    const nextInCollection = Boolean(featuredMoviePick && similarMovies.find((row) => row.id === featuredMoviePick.id)?.reason === 'Next in collection');
+    ppKicker = nextInCollection ? 'NEXT IN THE COLLECTION' : `BECAUSE YOU WATCHED ${(info?.title || heading).toUpperCase()}`;
     ppTitle = featuredMoviePick?.title || 'More like this';
     ppMeta = [
       featuredMoviePick?.year,
@@ -727,7 +728,7 @@ export const VideoPlayerPage = () => {
     ppRows = similarMovies.filter((row) => row.id !== featuredMoviePick?.id).slice(0, 5).map((row) => ({
       id: row.id,
       title: row.title,
-      meta: row.year ? String(row.year) : '',
+      meta: [row.year, row.reason].filter(Boolean).join(' · '),
       imageUrl: row.posterUrl,
       to: `/movies/${row.id}`,
       onPick: () => navigate(`/movies/${row.id}`),

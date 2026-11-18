@@ -18,8 +18,12 @@ export const useImageSource = (url: string | null | undefined, width: number) =>
   const offline = useOffline();
   const local = useOfflineIndex().images;
   if (offline) return url && local[url] ? { uri: local[url] } : null;
-  const uri = api?.imageUrl(url, Math.round(width * Math.min(PixelRatio.get(), 3))) ?? null;
-  if (!uri || !api) return null;
+  if (!url || !api) return null;
+  // Another site's image (TMDB's poster for a film that isn't in the library): as is, and never
+  // with the session token.
+  if (/^https?:\/\//i.test(url) && !(api.baseUrl && url.startsWith(api.baseUrl))) return { uri: url };
+  const uri = api.imageUrl(url, Math.round(width * Math.min(PixelRatio.get(), 3)));
+  if (!uri) return null;
   return { uri, headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined };
 };
 

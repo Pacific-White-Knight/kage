@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
@@ -64,6 +64,8 @@ export const AlbumDetailPage = () => {
   const onThis = current?.album.id === album.id;
   const playLabel = onThis && playing ? 'Pause' : onThis ? 'Resume' : 'Play';
   const compilation = album.albumKind === 'compilation';
+  // "Disc 1" / "Disc 2" headers when the album spans discs (track numbers restart per disc).
+  const multiDisc = new Set(tracks.map((track) => track.discNumber || 1)).size > 1;
   const moreBy = (album.moreBy || []).filter((row) => row.id !== album.id);
   const switching = Boolean(id && album.id !== id);
 
@@ -204,9 +206,15 @@ export const AlbumDetailPage = () => {
               const on = current?.track.id === track.id;
               const heart = Boolean(liked[track.id]);
               const showArtist = compilation || Boolean(track.artistName && track.artistName !== album.artistName);
+              const discStart = multiDisc && (index === 0 || tracks[index - 1].discNumber !== track.discNumber);
               return (
+                <Fragment key={track.id}>
+                {discStart ? (
+                  <div className="px-3 pb-1.5 pt-5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">
+                    Disc {track.discNumber || 1}
+                  </div>
+                ) : null}
                 <div
-                  key={track.id}
                   className="grid min-h-14 cursor-pointer grid-cols-[48px_minmax(0,1fr)_44px_100px_44px_64px] items-center gap-3 rounded-lg px-3 py-1.5 hover:bg-surface-1"
                   style={{ background: on ? '#141417' : undefined }}
                   onClick={() => { if (on) setPlaying(!playing); else playFrom(index, false); }}
@@ -245,6 +253,7 @@ export const AlbumDetailPage = () => {
                   </button>
                   <span className="text-right font-mono text-[13px] text-text-3">{track.duration ? timeLabel(track.duration) : ''}</span>
                 </div>
+                </Fragment>
               );
             })}
             <div className="px-3 pt-4 font-mono text-xs text-text-3">{album.audioSummary || `${tracks.length} tracks`}</div>

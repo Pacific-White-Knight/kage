@@ -66,7 +66,7 @@ export const ShowDetailScreen = () => {
       return row;
     }),
   });
-  const allShows = useQuery({ queryKey: ['shows'], queryFn: () => api.shows() });
+  const similarOnline = useQuery({ queryKey: ['show', id, 'similar'], queryFn: () => api.seriesSimilar(id), enabled: !offline });
   const show = offline ? storedShow(index, id) ?? fetched : fetched;
   const [picked, setPicked] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
@@ -152,7 +152,8 @@ export const ShowDetailScreen = () => {
   const request = (targets: IEpisode[], label: string): IEnqueue => ({
     kind: 'show', detail: show, label, fileIds: targets.flatMap((episode) => (episode.files[0] ? [episode.files[0].id] : [])),
   });
-  const similar = offline ? similarAmong(show, downloadedTitles(index, items).shows) : similarAmong(show, allShows.data || []);
+  // null while "More like this" loads (the row shows placeholders).
+  const similar = offline ? similarAmong(show, downloadedTitles(index, items).shows) : similarOnline.data ?? (similarOnline.isPending ? null : []);
 
   const belowPoster = !done && seen > 0 ? (
     <View style={detailStyles.progressBox}>
@@ -271,8 +272,8 @@ export const ShowDetailScreen = () => {
         </View>
 
         <CastRow cast={show.cast || []} />
-        <SimilarRow cards={similar.map(showCard)} />
-        {!similar.length ? <View style={styles.bottom} /> : null}
+        <SimilarRow cards={similar ? similar.map(showCard) : null} />
+        {similar && !similar.length ? <View style={styles.bottom} /> : null}
       </ScrollView>
       <DetailChrome onMore={admin ? () => setMenu(true) : undefined} />
       {admin ? (

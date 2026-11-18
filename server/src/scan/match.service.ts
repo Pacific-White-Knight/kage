@@ -13,9 +13,9 @@ import {
 import { dataDirEnsure } from '../config/data-dir';
 import { isGenericFile, mediaPathParse, showContextFromAncestors, titleNormalize } from '../metadata/filename-parser';
 import { albumKindsRefresh } from '../music/album-kind';
-import { albumsSplitMerge } from '../music/album-merge';
+import { albumDiscsMerge, albumsSplitMerge } from '../music/album-merge';
 import { trackArtStore } from '../music/cover-art';
-import { tagsFromFolder } from '../music/folder-tags';
+import { discFromFolder, discSplit, tagsFromFolder } from '../music/folder-tags';
 import { genreForTrack, isGameSoundtrackPath } from '../music/genre';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { ITmdbSeason, TmdbService } from '../metadata/tmdb.service';
@@ -160,11 +160,15 @@ export class MatchService {
     });
     this.jobs.throwIfCancelled();
     if (musicFiles.length) {
+      // Albums stored per disc before the scanner knew "… CD1" (new files are filed right).
+      await albumDiscsMerge(this.albums);
       // Files without an album-artist tag land in one album per track artist: rejoin by folder.
       const merged = await albumsSplitMerge(this.albums);
       if (merged) this.logger.log(`Rejoined ${merged} album(s) split by track artist`);
       // New tracks can change an album's type (genre tags, folder): one query over all albums.
       await albumKindsRefresh(this.albums);
+      // Then one MusicBrainz cover lookup per new album (after the merges, so once per real album).
+      await this.albumCoversFetch(musicFiles.map((file) => file.id));
     }
     await this.episodeStillsBackfill(undefined, opts.rootIds);
     const leftover = files.length - matched;
@@ -490,7 +494,13 @@ export class MatchService {
     if (file.damageError) return;
     const tags = await this.musicTagsRead(file);
     if (!tags) return;
-    const { title, artistName, albumTitle, year, trackNumber, discNumber, duration, picture, genre } = tags;
+    const { title, artistName, year, trackNumber, duration, picture, genre } = tags;
+    // "Masters of the Universe CD1" is disc 1 of "Masters of the Universe", not its own album. The
+    // disc in the album name wins over the disc tag (rips of each CD are often tagged "1/1"); a
+    // "CD2" / "Disc 2" folder says which disc when neither does.
+    const disc = discSplit(tags.albumTitle);
+    const albumTitle = disc?.base || tags.albumTitle;
+    const discNumber = disc?.disc ?? tags.discNumber ?? discFromFolder(file.path);
 
     let artist = await this.artists.findOne({ where: { name: artistName } });
     if (!artist) {
@@ -510,9 +520,9 @@ export class MatchService {
       album.coverPath = destRelative;
       album.coverLookupError = null;
       await this.albums.save(album);
-    } else if (!album.coverPath) {
-      await this.albumCoverLookup(album, artistName);
     }
+    // No embedded picture: MusicBrainz is asked once per album after all files are read
+    // (albumCoversFetch), not once per track.
     let track = await this.tracks.findOne({ where: { albumId: album.id, title } });
     if (!track) {
       track = this.tracks.create({
@@ -585,7 +595,7 @@ export class MatchService {
     for (const album of unique) {
       this.jobs.throwIfCancelled();
       done += 1;
-      this.jobs.emit('matching', done, unique.length, `Cover ${album.title}`);
+      this.jobs.emit('covers', done, unique.length, `Cover ${album.title}`);
       const artistName = album.artist?.name || '';
       const before = album.coverPath;
       await this.albumCoverLookup(album, artistName);
@@ -594,6 +604,32 @@ export class MatchService {
     this.jobs.emit('done', unique.length, unique.length, recovered
       ? `Fetched covers for ${recovered} album${recovered === 1 ? '' : 's'}`
       : `Tried ${unique.length} album${unique.length === 1 ? '' : 's'}, no new covers`);
+  }
+
+  /**
+   * After a music match run: one MusicBrainz lookup per album of these files that still has no
+   * cover and was never looked up. Albums whose lookup fails keep the error; the "Retry covers"
+   * task (coverRetryRun) tries those again later.
+   */
+  private async albumCoversFetch(fileIds: string[]) {
+    const albumIds = new Set<string>();
+    for (let i = 0; i < fileIds.length; i += 400) {
+      const chunk = fileIds.slice(i, i + 400);
+      const rows: Array<{ albumId: string }> = await this.albums.query(`
+        SELECT DISTINCT t.albumId FROM media_files f JOIN tracks t ON t.id = f.trackId
+         WHERE f.id IN (${chunk.map(() => '?').join(', ')})`, chunk);
+      rows.forEach((row) => albumIds.add(row.albumId));
+    }
+    if (!albumIds.size) return;
+    const albums = (await this.albums.find({ where: { id: In([...albumIds]) }, relations: ['artist'] }))
+      .filter((album) => !album.coverPath && album.coverLookupError == null);
+    let done = 0;
+    for (const album of albums) {
+      this.jobs.throwIfCancelled();
+      done += 1;
+      this.jobs.emit('covers', done, albums.length, `Cover ${album.title}`);
+      await this.albumCoverLookup(album, album.artist?.name || '');
+    }
   }
 
   private async albumCoverLookup(album: Album, artistName: string) {
@@ -688,15 +724,15 @@ export class MatchService {
   private async musicTagsRead(file: MediaFile) {
     const fallbackTitle = path.parse(file.path).name;
     try {
-      const meta = await parseFile(file.path, { duration: false, skipCovers: true });
-      const tags = this.applyAudioMeta(meta, fallbackTitle, file.path, file.libraryRoot?.path);
+      // One read for tags and picture; only when that fails (a broken picture frame can fail the
+      // whole parse) read again without the picture, so the tags still come through.
+      let meta: IAudioMetadata;
       try {
-        const art = await parseFile(file.path, { duration: false, skipCovers: false });
-        const pic = art.common.picture?.[0];
-        if (pic?.data) tags.picture = Buffer.from(pic.data);
+        meta = await parseFile(file.path, { duration: false, skipCovers: false });
       } catch {
-        /* cover frame is optional */
+        meta = await parseFile(file.path, { duration: false, skipCovers: true });
       }
+      const tags = this.applyAudioMeta(meta, fallbackTitle, file.path, file.libraryRoot?.path);
       return tags;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

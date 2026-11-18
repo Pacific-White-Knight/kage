@@ -156,8 +156,12 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
             <Bone quiet className="mt-1.5 h-3.5 w-10" />
           </div>
         </div>
+        {/* Same boxes as CastSide (CastRow.tsx): it's often the hero's tallest column, so any
+            difference moves everything below the hero when the page arrives. */}
         <aside className="ml-auto hidden min-w-[380px] max-w-[474px] flex-1 basis-[420px] flex-col gap-3.5 min-[1400px]:flex">
-          <Bone className="h-3 w-20" />
+          <div className="flex min-h-9 items-center">
+            <Bone className="h-3 w-20" />
+          </div>
           <div
             className="grid"
             style={{
@@ -170,7 +174,14 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
             {range(8).map((index) => (
               <div key={index} className="flex min-w-0 flex-col gap-2">
                 <Bone className="aspect-[2/3] w-full rounded-lg" />
-                <Bone className="h-3 w-[72%]" />
+                <div className="flex min-w-0 flex-col">
+                  {/* A space in the name's / role's text style keeps each line's real height. */}
+                  <span className="relative text-[13px] font-medium leading-snug">
+                    {' '}
+                    <Bone className="absolute left-0 top-1/2 h-3 w-[72%] -translate-y-1/2" />
+                  </span>
+                  <span className="text-xs leading-snug">{' '}</span>
+                </div>
               </div>
             ))}
           </div>
@@ -222,20 +233,57 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
           ))}
         </Carousel>
       </div>
-      <Row title="More like this">
-        {range(7).map((index) => (
-          <div key={index} className="w-[180px] shrink-0">
-            <Bone className="aspect-[2/3] w-full rounded-lg" />
-            <div className="mt-2.5 h-5">
-              <Bone className="h-3.5" style={{ width: POSTER_WIDTHS[index % POSTER_WIDTHS.length] }} />
-            </div>
-            <div className="mt-0.5 h-[14px]">
-              <Bone quiet className="h-[11px] w-[36%]" />
-            </div>
-          </div>
-        ))}
-      </Row>
+      {/* A movie's first row may be its collection or "More like this": unknown until it loads,
+          so the title is a bone rather than a name that then changes. */}
+      <PosterRowSkeleton title={kind === 'tv' ? 'More like this' : null} />
     </main>
+  </div>
+);
+
+/**
+ * Poster cards as a detail page's rows lay them out (180 px, title line, sub line). The two lines
+ * use PosterCard's own text classes around a space, so they're exactly as tall as the real lines
+ * (the mono sub line's height comes from the font, not a fixed value).
+ */
+const DetailPosterBones = ({ count }: { count: number }) => (
+  <>
+    {range(count).map((index) => (
+      <div key={index} className="skeleton-fade w-[180px] shrink-0" style={{ animationDelay: `${index * 0.03}s` }}>
+        <Bone className="aspect-[2/3] w-full rounded-lg" />
+        <div className="relative mt-2.5 text-sm font-medium">
+          {' '}
+          <Bone className="absolute left-0 top-1/2 h-3.5 -translate-y-1/2" style={{ width: POSTER_WIDTHS[index % POSTER_WIDTHS.length] }} />
+        </div>
+        <div className="relative mt-0.5 font-mono text-[11px]">
+          {' '}
+          <Bone quiet className="absolute left-0 top-1/2 h-[11px] w-[36%] -translate-y-1/2" />
+        </div>
+      </div>
+    ))}
+  </>
+);
+
+/**
+ * A detail page's poster row while it loads (More like this, the collection), at the real row's
+ * height so nothing below it moves when the cards arrive.
+ */
+export const PosterRowSkeleton = ({ title, count = 7 }: { title: string | null; count?: number }) => (
+  <div aria-busy="true" aria-label={title ? `Loading ${title}` : 'Loading'}>
+    {title ? (
+      <Carousel title={title}>
+        <DetailPosterBones count={count} />
+      </Carousel>
+    ) : (
+      // Carousel's header and track boxes, with a bone where the title goes.
+      <section>
+        <div className="mb-4 flex min-h-9 items-center gap-4">
+          <Bone className="h-[22px] w-48 rounded-md" />
+        </div>
+        <div className="-m-1 flex gap-4 overflow-hidden p-1">
+          <DetailPosterBones count={count} />
+        </div>
+      </section>
+    )}
   </div>
 );
 

@@ -12,6 +12,20 @@ Decided 2026-11-17:
 
 ## Phase 0: security fixes (do first, needed even on the home network)
 
+**Status 2026-11-18:** items 1–5 implemented (6 left as is, by decision). Tests: `npm test -w server`
+(`test/security.test.ts`: encoded traversal, private-address and origin checks). What was done:
+1. `library/image-path.ts`: `kind` whitelist, id/file limited to `[A-Za-z0-9._-]` (no leading dot, no
+   `..`, no Windows device names), resolved path must stay under `<data>/images/`; else 404.
+2. `POST /api/auth/switch`: an admin target needs `password`; app sessions (Bearer, `client: 'app'`)
+   can't switch into admin at all (sign in as the admin instead). Web "Who is watching?" asks for it.
+3. `auth/auth-throttle.ts`: 5 per minute per address and per account (username / target profile) on
+   login, setup and switch; failed sign-ins, failed admin switches and rate-limit hits go to the
+   activity log (source `Auth`). Admin passwords need 12+ characters when set (existing ones are
+   not forced to change).
+4. CORS: credentials only for the request's own host and `localhost`/`127.0.0.1`/`[::1]` origins;
+   everything else gets `*` without credentials.
+5. Setup only from loopback, RFC 1918, link-local, Tailscale (100.64.0.0/10, fd7a:…) or IPv6 ULA.
+
 Ordered by severity. Each one is a real problem today for anyone on the network who has (or
 guesses) a login.
 
@@ -42,8 +56,14 @@ guesses) a login.
 Also:
 - Check Windows Firewall: port 18470 allowed on the **Private** profile and the Tailscale
   interface only, not Public. Confirm the home network is marked Private.
+  **Checked 2026-11-18: not done.** The Ethernet network is categorized **Public**, and every
+  installed `node.exe` (nvm v16–v24, HTTP Toolkit) has an inbound allow rule on Public, all ports.
 - Reserve the server PC's IP in the router (DHCP reservation) so the TV's saved address stays valid.
 - `npm audit` for server dependencies; keep backups of `%APPDATA%\media-ninja`.
+  **Ran 2026-11-18** (`--omit=dev`): multer DoS (high, fixed in `@nestjs/platform-express` ≥ 11.2.9;
+  `npm install` hit an npm internal error, retry), music-metadata infinite loops on crafted files
+  (high, needs 8 → 12 major), tar via bcrypt's installer (install time only; bcrypt 6 drops it),
+  typeorm/glob/minimatch (moderate, typeorm 1.x major).
 
 ## Phase 1: Tailscale for the tablet at the remote location
 

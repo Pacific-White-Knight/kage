@@ -133,9 +133,16 @@ export class LibraryController {
     return this.library.moviesBrowse(user.id, movieBrowseQueryParse(query));
   }
 
+  /** "More like this", each with its reason. ?next=1 (post-play): the collection's next film first. */
   @Get('movies/:id/similar')
-  moviesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.moviesSimilar(id, user.id);
+  moviesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser, @Query('next') next?: string) {
+    return this.library.moviesSimilar(id, user.id, { next: next === '1' || next === 'true' });
+  }
+
+  /** The movie's TMDB collection in release order, films not in the library included; null when none. */
+  @Get('movies/:id/collection')
+  moviesCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.moviesCollection(id, user.id);
   }
 
   @Get('movies/:id')
@@ -146,6 +153,17 @@ export class LibraryController {
   @Get('series')
   series(@CurrentUser() user: IAuthUser) {
     return this.library.seriesList(user.id);
+  }
+
+  /** Episode page: the episode, its guest stars and crew, and the rest of its season. */
+  @Get('episodes/:id')
+  episode(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.episodeDetailGet(id, user.id);
+  }
+
+  @Get('series/:id/similar')
+  seriesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.seriesSimilar(id, user.id);
   }
 
   @Get('series/:id')
@@ -433,7 +451,7 @@ export class LibraryController {
     @Query('v') version: string | undefined,
     @Res() res: Response,
   ) {
-    const dest = this.library.imagePath(`${kind}/${id}/${file}`);
+    const dest = this.library.imagePath(kind, id, file);
     const width = imageWidthPick(widthRaw);
     const format = formatRaw === 'webp' ? 'webp' : 'jpeg';
     const cache = version ? 'private, max-age=31536000, immutable' : 'private, max-age=86400';

@@ -49,12 +49,8 @@ const kindLabel = (row: IPersonCredit) => {
   if (row.kind === 'movie') return 'Movie';
   return row.episodes ? `TV · ${row.episodes} episode${row.episodes === 1 ? '' : 's'}` : 'TV';
 };
-/** Library page; a movie we don't have opens its TMDB-filled page; other TV isn't a link (yet). */
-const titlePath = (row: IPersonCredit) => {
-  if (row.libraryId) return `${row.kind === 'movie' ? '/movies' : '/tv'}/${row.libraryId}`;
-  if (row.kind === 'movie' && row.tmdbId) return `/movies/tmdb/${row.tmdbId}`;
-  return undefined;
-};
+/** A movie we don't have opens its TMDB-filled page; TV we don't have isn't a link (yet). */
+const titlePath = (row: IPersonCredit) => (row.kind === 'movie' && row.tmdbId ? `/movies/tmdb/${row.tmdbId}` : undefined);
 
 const HERO_FADE = 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)';
 
@@ -107,7 +103,7 @@ const FilmographyList = ({ rows }: { rows: IPersonCredit[] }) => (
   <div className="flex flex-col border-t border-surface-2">
     {rows.map((row) => {
       const to = titlePath(row);
-      const className = `-mx-3 grid grid-cols-[56px_36px_minmax(0,1.4fr)_minmax(0,1fr)_120px] items-center gap-4 rounded-lg border-b border-surface-2 px-3 py-2.5 text-text-1 hover:bg-surface-1 hover:text-text-1 ${to ? 'cursor-pointer' : 'cursor-default'}`;
+      const className = `-mx-3 grid grid-cols-[56px_36px_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 rounded-lg border-b border-surface-2 px-3 py-2.5 text-text-1 hover:bg-surface-1 hover:text-text-1 ${to ? 'cursor-pointer' : 'cursor-default'}`;
       const cells = (
         <>
           <span className="font-mono text-xs text-text-2">{row.year || '—'}</span>
@@ -122,14 +118,9 @@ const FilmographyList = ({ rows }: { rows: IPersonCredit[] }) => (
             <div className="mt-[3px] font-mono text-[11px] text-text-3">{kindLabel(row)}</div>
           </div>
           <span className="truncate text-sm text-text-2">{roleColumn(row)}</span>
-          <div className="flex justify-end">
-            {row.libraryId ? (
-              <span className="flex h-6 items-center gap-1.5 rounded-full bg-accent/[0.12] px-2.5 text-xs font-medium text-accent">✓ In library</span>
-            ) : null}
-          </div>
         </>
       );
-      const key = `${row.kind}:${row.tmdbId}:${row.libraryId || ''}`;
+      const key = `${row.kind}:${row.tmdbId}`;
       return to ? <Link key={key} to={to} className={className}>{cells}</Link> : <div key={key} className={className}>{cells}</div>;
     })}
   </div>
@@ -207,12 +198,14 @@ export const PersonPage = () => {
     { k: 'Credits', v: `${person.filmography.length} · ${person.titles.length} in your library` },
   ].filter((fact) => fact.v);
 
+  // Library titles are already in "In your library": the filmography lists only the rest.
+  const others = person.filmography.filter((row) => !row.libraryId);
   const counts: Record<KindFilter, number> = {
-    all: person.filmography.length,
-    movie: person.filmography.filter((row) => row.kind === 'movie').length,
-    show: person.filmography.filter((row) => row.kind === 'show').length,
+    all: others.length,
+    movie: others.filter((row) => row.kind === 'movie').length,
+    show: others.filter((row) => row.kind === 'show').length,
   };
-  const shown = person.filmography.filter((row) => filter === 'all' || row.kind === filter);
+  const shown = others.filter((row) => filter === 'all' || row.kind === filter);
   const label = (person.knownFor && KNOWN_FOR_LABEL[person.knownFor]) || person.knownFor || 'Person';
 
   return (
@@ -305,10 +298,10 @@ export const PersonPage = () => {
           <div className="pb-12 text-sm text-text-2">Nothing in your library features {person.name}.</div>
         )}
 
-        {person.filmography.length ? (
+        {others.length ? (
           <section>
             <div className="mb-4 flex flex-wrap items-center gap-4">
-              <SectionTitle title="Filmography" count={person.filmography.length} />
+              <SectionTitle title="Filmography" count={others.length} />
               <div className="ml-auto">
                 <SegmentedControl<KindFilter>
                   value={filter}
@@ -336,12 +329,11 @@ export const PersonPage = () => {
               <div className="grid gap-x-4 gap-y-5" style={POSTER_GRID}>
                 {shown.map((row) => (
                   <PosterCard
-                    key={`${row.kind}:${row.tmdbId}:${row.libraryId || ''}`}
+                    key={`${row.kind}:${row.tmdbId}`}
                     to={titlePath(row)}
                     title={row.title}
                     subtitle={subtitleOf(row)}
                     imageUrl={row.posterUrl}
-                    inLibrary={Boolean(row.libraryId)}
                   />
                 ))}
               </div>

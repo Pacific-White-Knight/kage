@@ -164,6 +164,8 @@ const scannedLabel = (iso?: string | null) => {
 
 const scanProgressLabel = (progress: IScanProgress) => {
   if (progress.total > 0) {
+    // Music matching ends with one MusicBrainz cover lookup per new album.
+    if (progress.stage === 'covers') return `Fetching covers · ${progress.current} / ${progress.total} albums`;
     const verb = progress.stage === 'matching' ? 'Matching' : 'Scanning';
     return `${verb} · ${progress.current} / ${progress.total} files`;
   }
@@ -444,7 +446,7 @@ export const SettingsPage = () => {
   const unmatchedTotal = roots.reduce((sum, root) => sum + (root.unmatchedCount || 0), 0);
   const damagedTotal = roots.reduce((sum, root) => sum + (root.damagedCount || 0), 0);
   const running = Boolean(progress?.running);
-  const scanLike = progress?.stage === 'starting' || progress?.stage === 'scanning' || progress?.stage === 'probing' || progress?.stage === 'matching';
+  const scanLike = progress?.stage === 'starting' || progress?.stage === 'scanning' || progress?.stage === 'probing' || progress?.stage === 'matching' || progress?.stage === 'covers';
   const libraryScanning = Boolean(running && (scanScope || scanLike));
   const taskRunning = Boolean(running && progress?.stage === 'task');
   const canAdd = path.trim().length > 1;

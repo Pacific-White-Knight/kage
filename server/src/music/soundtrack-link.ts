@@ -4,6 +4,8 @@
  * albums), so it follows renames, Fix match and album type edits with nothing stored.
  */
 
+import { discSplit } from './folder-tags';
+
 /** Roman numerals as sequel numbers ("Ghostbusters II" = "Ghostbusters 2"). */
 const ROMAN: Record<string, string> = {
   ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10',
@@ -71,16 +73,6 @@ export const soundtrackFit = (album: ISoundtrackCandidate, movieTitle: string, m
   const head = core.split(/:|\s[-–—]\s/)[0];
   if (head !== core && close && normLoose(head) === normLoose(movieTitle)) return 1;
   return 0;
-};
-
-/** Trailing disc marker: "Masters of the Universe CD1", "Straight Outta Compton (CD2)", "… [Disc 3]". */
-const DISC_MARKER = /\s*[([{]?\s*(?:cd|disc|disk)\s*(\d+)\s*[)\]}]?\s*$/i;
-
-/** The title without its disc marker, and the disc number; null when the title names no disc. */
-export const discSplit = (title: string): { base: string; disc: number } | null => {
-  const match = title.match(DISC_MARKER);
-  if (!match || match.index === undefined || match.index === 0) return null;
-  return { base: title.slice(0, match.index).trim(), disc: Number(match[1]) };
 };
 
 /**

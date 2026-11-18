@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { UserRole } from '../common/enums';
+import { addressIsPrivate } from '../common/network';
 import { AdminGuard } from './admin.guard';
+import { AuthThrottlerGuard, requestAddress } from './auth-throttle';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './current-user.decorator';
@@ -31,21 +33,29 @@ export class AuthController {
     return { setupRequired, users };
   }
 
+  /** First-run admin account. Only from this PC, the home network or Tailscale, never the internet. */
   @Post('setup')
+  @UseGuards(AuthThrottlerGuard)
   async setup(
     @Body() body: IAuthBody,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    if (!addressIsPrivate(requestAddress(req))) {
+      throw new ForbiddenException('Setup is only allowed from the home network');
+    }
     const result = await this.authService.setup(body.username, body.password, appDeviceName(body));
     return this.authRespond(body, res, result);
   }
 
   @Post('login')
+  @UseGuards(AuthThrottlerGuard)
   async login(
     @Body() body: IAuthBody,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.authService.login(body.username, body.password, appDeviceName(body));
+    const result = await this.authService.login(body?.username, body?.password, appDeviceName(body), requestAddress(req));
     return this.authRespond(body, res, result);
   }
 
@@ -78,11 +88,12 @@ export class AuthController {
     return { user };
   }
 
+  /** `password` is needed only when the target is an admin profile. */
   @Post('switch')
-  @UseGuards(AuthGuard)
-  async switchProfile(@Req() req: Request, @Body() body: { userId?: string }) {
+  @UseGuards(AuthThrottlerGuard, AuthGuard)
+  async switchProfile(@Req() req: Request, @Body() body: { userId?: string; password?: string }) {
     const token = this.authService.tokenFromRequest(req.cookies, req.headers.authorization);
-    const user = await this.authService.switchProfile(token, body?.userId || '');
+    const user = await this.authService.switchProfile(token, body?.userId || '', body?.password, requestAddress(req));
     return { user };
   }
 

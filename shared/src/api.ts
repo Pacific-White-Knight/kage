@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IMovieBrowsePage, IMovieCard, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IEpisodeDetail, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -166,7 +166,11 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     // Video (kage-mobile)
     home: () => request<IVideoHome>('/api/home'),
     movie: (id: string) => request<IMovieCard>(`/api/movies/${encodeURIComponent(id)}`),
-    movieSimilar: (id: string) => request<IMovieCard[]>(`/api/movies/${encodeURIComponent(id)}/similar`),
+    /** "More like this", each with a `reason`; `next`: the collection's next film in the library first (post-play). */
+    movieSimilar: (id: string, next = false) => request<IMovieCard[]>(`/api/movies/${encodeURIComponent(id)}/similar${next ? '?next=1' : ''}`),
+    /** The movie's collection in release order (films not in the library included), or null. */
+    movieCollection: (id: string) => request<IMovieCollection | null>(`/api/movies/${encodeURIComponent(id)}/collection`),
+    seriesSimilar: (id: string) => request<ISeriesCard[]>(`/api/series/${encodeURIComponent(id)}/similar`),
     /** Every show (list cards: genres, counts; no seasons). */
     shows: () => request<ISeriesCard[]>('/api/series'),
     /** A show with its seasons, episodes and their files. */
@@ -216,6 +220,8 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
       request<{ name: string; movies: IMovieCard[]; series: ISeriesCard[] }>(`/api/search/person${queryString({ name })}`),
     /** A movie that isn't in the library, from TMDB (or its library id when it is). */
     tmdbMovie: (tmdbId: number) => request<ITmdbMovieDetail>(`/api/tmdb/movies/${tmdbId}`),
+    /** Episode page: the episode, its guest stars and crew, and the rest of its season. */
+    episode: (id: string) => request<IEpisodeDetail>(`/api/episodes/${encodeURIComponent(id)}`),
     /** Person page: TMDB profile and the person's titles in the library. */
     person: (tmdbId: number) => request<IPersonDetail>(`/api/people/${tmdbId}`),
     /** Removes one playback state (a Continue watching entry) by its history id. */

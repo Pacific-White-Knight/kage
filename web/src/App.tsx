@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { BootScreen } from './components/BootScreen';
 import { Layout } from './components/Layout';
+import { fontsReady } from './lib/fonts';
 import { useAuth } from './store/auth';
 import { AlbumDetailPage } from './pages/AlbumDetailPage';
 import { AudioCollectionPage } from './pages/AudioCollectionPage';
@@ -18,6 +19,7 @@ import { PlaylistPage } from './pages/PlaylistPage';
 import { SearchPage } from './pages/SearchPage';
 import { SeriesDetailPage } from './pages/SeriesDetailPage';
 import { DownloadsPage } from './pages/DownloadsPage';
+import { EpisodeDetailPage } from './pages/EpisodeDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { TvPage } from './pages/TvPage';
@@ -25,6 +27,13 @@ import { VideoPlayerPage } from './pages/VideoPlayerPage';
 
 export const App = () => {
   const { ready, setupRequired, user, profilePicked, hydrate } = useAuth();
+  // The boot screen stays up until the web fonts are in, so pages don't re-flow (fonts.ts).
+  const [fonts, setFonts] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void fontsReady.then(() => { if (live) setFonts(true); });
+    return () => { live = false; };
+  }, []);
   useEffect(() => { void hydrate(); }, [hydrate]);
   useEffect(() => {
     const onUnauthorized = () => { void hydrate(); };
@@ -32,7 +41,7 @@ export const App = () => {
     return () => window.removeEventListener('mn:unauthorized', onUnauthorized);
   }, [hydrate]);
 
-  if (!ready) return <BootScreen />;
+  if (!ready || !fonts) return <BootScreen />;
   if (setupRequired) return <SetupPage />;
   if (!user) return <LoginPage />;
   if (!profilePicked) return <WhoIsWatchingPage />;
@@ -47,6 +56,7 @@ export const App = () => {
         <Route path="/movies/tmdb/:tmdbId" element={<TmdbMovieDetailPage />} />
         <Route path="/tv" element={<TvPage />} />
         <Route path="/tv/:id" element={<SeriesDetailPage />} />
+        <Route path="/episodes/:id" element={<EpisodeDetailPage />} />
         <Route path="/music" element={<MusicPage />} />
         <Route path="/music/albums/:id" element={<AlbumDetailPage />} />
         <Route path="/music/playlists/:id" element={<PlaylistPage />} />

@@ -5,7 +5,7 @@ import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, LibraryKind } from '../types';
 
 const RING = 50.27;
-const SCAN_STAGES = new Set(['starting', 'scanning', 'probing', 'matching', 'done', 'stopped', 'error']);
+const SCAN_STAGES = new Set(['starting', 'scanning', 'probing', 'matching', 'covers', 'done', 'stopped', 'error']);
 
 const kindWords = (kind?: LibraryKind | null) => {
   if (kind === 'tv') return { scanning: 'TV', done: 'TV' };
@@ -165,7 +165,9 @@ export const ScanStatus = () => {
       ? `${newTitles} new`
       : `${current.toLocaleString()} of ${total.toLocaleString()}`;
   const title = running
-    ? `${progress?.stage === 'matching' ? 'Matching' : 'Scanning'} ${words.scanning}`
+    ? progress?.stage === 'covers'
+      ? 'Fetching album covers'
+      : `${progress?.stage === 'matching' ? 'Matching' : 'Scanning'} ${words.scanning}`
     : done
       ? `${words.done} scan complete`
       : `${words.done} scan stopped`;

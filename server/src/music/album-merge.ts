@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import path from 'path';
-import { isPlaceholderName } from './folder-tags';
+import { discSplit, isPlaceholderName } from './folder-tags';
 
 /**
  * Albums are keyed by (album artist, title), and the album artist falls back to the track
@@ -78,27 +78,73 @@ export const albumsSplitMerge = async (db: Queryable): Promise<number> => {
     const [keep, ...others] = ids;
     const artists = new Set(ids.map((id) => albums.get(id)!.artistId));
     const artistId = artists.size > 1 ? await artistEnsure(db, VARIOUS_ARTISTS) : albums.get(keep)!.artistId;
-    const marks = others.map(() => '?').join(', ');
-    // Keep what the survivor lacks from the others (cover, MusicBrainz id, year, a type set by hand).
-    await db.query(`
-      UPDATE albums SET
-        artistId = ?,
-        year = COALESCE(year, (SELECT o.year FROM albums o WHERE o.id IN (${marks}) AND o.year IS NOT NULL LIMIT 1)),
-        coverPath = COALESCE(coverPath, (SELECT o.coverPath FROM albums o WHERE o.id IN (${marks}) AND o.coverPath IS NOT NULL LIMIT 1)),
-        coverColor = CASE WHEN coverPath IS NULL THEN NULL ELSE coverColor END,
-        musicbrainzId = COALESCE(musicbrainzId, (SELECT o.musicbrainzId FROM albums o WHERE o.id IN (${marks}) AND o.musicbrainzId IS NOT NULL LIMIT 1)),
-        kindOverride = COALESCE(kindOverride, (SELECT o.kindOverride FROM albums o WHERE o.id IN (${marks}) AND o.kindOverride IS NOT NULL LIMIT 1))
-      WHERE id = ?`, [artistId, ...others, ...others, ...others, ...others, keep]);
-    await db.query(`UPDATE tracks SET albumId = ? WHERE albumId IN (${marks})`, [keep, ...others]);
-    await db.query(`UPDATE music_plays SET albumId = ? WHERE albumId IN (${marks})`, [keep, ...others]);
-    await db.query(`DELETE FROM albums WHERE id IN (${marks})`, others);
+    await albumsFold(db, keep, others, artistId);
     ids.forEach((id) => done.add(id));
     merged += others.length;
   }
-  if (merged) {
-    await db.query(`
-      DELETE FROM artists WHERE NOT EXISTS (SELECT 1 FROM albums a WHERE a.artistId = artists.id)
-        AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artistId = artists.id)`);
-  }
+  if (merged) await artistsOrphanDelete(db);
   return merged;
 };
+
+/**
+ * Albums stored per disc ("Masters of the Universe CD1", "… CD2", from tags that put the disc in
+ * the album name): renamed to the album, the disc number moved onto their tracks, and the discs
+ * of one album (same artist) folded together. The scanner does the same for new files
+ * (MatchService.musicIdentify). Returns how many disc albums were renamed or folded.
+ */
+export const albumDiscsMerge = async (db: Queryable): Promise<number> => {
+  const rows: Array<{ id: string; artistId: string; title: string }> = await db.query('SELECT id, artistId, title FROM albums');
+  const plain = new Map<string, string>();
+  const groups = new Map<string, { base: string; artistId: string; discs: Array<{ id: string; disc: number }> }>();
+  for (const row of rows) {
+    const split = discSplit(row.title);
+    const key = `${row.artistId}|${(split?.base || row.title).toLowerCase()}`;
+    if (!split) {
+      plain.set(key, row.id);
+      continue;
+    }
+    let group = groups.get(key);
+    if (!group) groups.set(key, (group = { base: split.base, artistId: row.artistId, discs: [] }));
+    group.discs.push({ id: row.id, disc: split.disc });
+  }
+  let changed = 0;
+  for (const [key, group] of groups) {
+    // Two "CD1"s of one album are copies, not discs: leave them for a person to sort out.
+    if (new Set(group.discs.map((row) => row.disc)).size !== group.discs.length) continue;
+    group.discs.sort((a, b) => a.disc - b.disc);
+    // The disc in the album name wins over the tag (each CD's rip is often tagged disc "1/1").
+    for (const row of group.discs) {
+      await db.query('UPDATE tracks SET discNumber = ? WHERE albumId = ?', [row.disc, row.id]);
+    }
+    const keep = plain.get(key) || group.discs[0].id;
+    if (keep === group.discs[0].id) await db.query('UPDATE albums SET title = ? WHERE id = ?', [group.base, keep]);
+    const others = group.discs.map((row) => row.id).filter((id) => id !== keep);
+    if (others.length) await albumsFold(db, keep, others, group.artistId);
+    changed += group.discs.length;
+  }
+  return changed;
+};
+
+/**
+ * Moves the tracks and plays of `others` onto `keep` and deletes them. The survivor keeps its
+ * own cover, MusicBrainz id, year and hand-set type, taking the others' where it has none.
+ */
+const albumsFold = async (db: Queryable, keep: string, others: string[], artistId: string) => {
+  const marks = others.map(() => '?').join(', ');
+  await db.query(`
+    UPDATE albums SET
+      artistId = ?,
+      year = COALESCE(year, (SELECT o.year FROM albums o WHERE o.id IN (${marks}) AND o.year IS NOT NULL LIMIT 1)),
+      coverPath = COALESCE(coverPath, (SELECT o.coverPath FROM albums o WHERE o.id IN (${marks}) AND o.coverPath IS NOT NULL LIMIT 1)),
+      coverColor = CASE WHEN coverPath IS NULL THEN NULL ELSE coverColor END,
+      musicbrainzId = COALESCE(musicbrainzId, (SELECT o.musicbrainzId FROM albums o WHERE o.id IN (${marks}) AND o.musicbrainzId IS NOT NULL LIMIT 1)),
+      kindOverride = COALESCE(kindOverride, (SELECT o.kindOverride FROM albums o WHERE o.id IN (${marks}) AND o.kindOverride IS NOT NULL LIMIT 1))
+    WHERE id = ?`, [artistId, ...others, ...others, ...others, ...others, keep]);
+  await db.query(`UPDATE tracks SET albumId = ? WHERE albumId IN (${marks})`, [keep, ...others]);
+  await db.query(`UPDATE music_plays SET albumId = ? WHERE albumId IN (${marks})`, [keep, ...others]);
+  await db.query(`DELETE FROM albums WHERE id IN (${marks})`, others);
+};
+
+const artistsOrphanDelete = (db: Queryable) => db.query(`
+  DELETE FROM artists WHERE NOT EXISTS (SELECT 1 FROM albums a WHERE a.artistId = artists.id)
+    AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artistId = artists.id)`);

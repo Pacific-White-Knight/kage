@@ -4,6 +4,7 @@ import path from 'path';
 import { Limit, sleep } from '../common/limit';
 import { appConfigResolved } from '../config/app-config';
 import { dataDirEnsure } from '../config/data-dir';
+import { ICollectionPart, IRelatedFields, recommendationsCompact, relatedFieldsFromRaw } from '../library/related';
 
 const TMDB = 'https://api.themoviedb.org/3';
 const IMAGE = 'https://image.tmdb.org/t/p';
@@ -91,6 +92,16 @@ export interface ITmdbPerson {
   crew: ITmdbPersonCredit[];
 }
 
+export interface ITmdbEpisodeCredits {
+  overview: string;
+  runtime: number | null;
+  /** TMDB vote average (0-10), only once a few people have voted. */
+  score: number | null;
+  directors: string[];
+  writers: string[];
+  guestStars: Array<{ id: number | null; name: string; character: string; profilePath: string | null }>;
+}
+
 export interface ITmdbArtwork {
   path: string;
   url: string;
@@ -156,7 +167,8 @@ export class TmdbService {
   }
 
   async movieGet(id: number): Promise<ITmdbMovie> {
-    const row = await this.get<any>(`/movie/${id}?append_to_response=credits,release_dates,videos`);
+    const row = await this.get<any>(`/movie/${id}?append_to_response=credits,release_dates,videos,keywords,recommendations`);
+    if (row.recommendations) row.recommendations = recommendationsCompact(row.recommendations);
     return {
       id: row.id,
       title: row.title,
@@ -169,7 +181,8 @@ export class TmdbService {
   }
 
   async seriesGet(id: number): Promise<ITmdbSeries> {
-    const row = await this.get<any>(`/tv/${id}?append_to_response=credits,aggregate_credits,content_ratings,videos,external_ids`);
+    const row = await this.get<any>(`/tv/${id}?append_to_response=credits,aggregate_credits,content_ratings,videos,external_ids,keywords,recommendations`);
+    if (row.recommendations) row.recommendations = recommendationsCompact(row.recommendations);
     return {
       id: row.id,
       title: row.name,
@@ -181,6 +194,33 @@ export class TmdbService {
     };
   }
 
+  /**
+   * Just a title's recommendations and keywords (for titles matched before they were fetched with
+   * the details): the rest of the detail payload comes along but isn't kept.
+   */
+  async relatedGet(media: 'movie' | 'tv', id: number): Promise<IRelatedFields> {
+    const row = await this.get<any>(`/${media}/${id}?append_to_response=keywords,recommendations`);
+    return relatedFieldsFromRaw({
+      belongs_to_collection: row.belongs_to_collection,
+      keywords: row.keywords || { keywords: [] },
+      recommendations: row.recommendations || { results: [] },
+    });
+  }
+
+  /** A collection's films (all of them, not only the library's), with release dates. */
+  async collectionGet(id: number): Promise<{ id: number; name: string; parts: ICollectionPart[] }> {
+    const row = await this.get<any>(`/collection/${id}`);
+    const parts: ICollectionPart[] = (Array.isArray(row.parts) ? row.parts : [])
+      .filter((part: any) => Number.isInteger(part?.id))
+      .map((part: any) => ({
+        tmdbId: part.id,
+        title: String(part.title || part.original_title || ''),
+        releaseDate: String(part.release_date || ''),
+        posterPath: part.poster_path || null,
+      }));
+    return { id: row.id, name: String(row.name || ''), parts };
+  }
+
   async episodeGet(seriesId: number, season: number, episode: number): Promise<ITmdbEpisode | null> {
     try {
       const row = await this.get<any>(`/tv/${seriesId}/season/${season}/episode/${episode}`);
@@ -188,6 +228,23 @@ export class TmdbService {
     } catch {
       return null;
     }
+  }
+
+  /** Episode page extras: guest stars, director / writers, runtime and score. Throws on failure. */
+  async episodeCreditsGet(seriesId: number, season: number, episode: number): Promise<ITmdbEpisodeCredits> {
+    const row = await this.get<any>(`/tv/${seriesId}/season/${season}/episode/${episode}`);
+    const crew: Array<{ job?: string; name?: string }> = row.crew || [];
+    const names = (jobs: string[]) => [...new Set(crew.filter((c) => c.job && jobs.includes(c.job)).map((c) => c.name || '').filter(Boolean))];
+    return {
+      overview: row.overview || '',
+      runtime: Number(row.runtime) || null,
+      score: Number(row.vote_count) >= 5 ? Number(row.vote_average) || null : null,
+      directors: names(['Director']),
+      writers: names(['Writer', 'Teleplay', 'Screenplay', 'Story']),
+      guestStars: (row.guest_stars || [])
+        .filter((g: any) => g?.name)
+        .map((g: any) => ({ id: Number(g.id) || null, name: g.name, character: g.character || '', profilePath: g.profile_path || null })),
+    };
   }
 
   async seasonGet(seriesId: number, season: number): Promise<ITmdbSeason | null> {

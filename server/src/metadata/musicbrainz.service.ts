@@ -21,6 +21,7 @@ export interface IMbReleaseHit {
 export class MusicBrainzService {
   private readonly logger = new Logger(MusicBrainzService.name);
   private lastRequestAt = 0;
+  private throttleQueue: Promise<void> = Promise.resolve();
 
   async searchRelease(artist: string, album: string): Promise<IMbReleaseHit[]> {
     const query = `artist:"${this.escape(artist)}" AND release:"${this.escape(album)}"`;
@@ -142,9 +143,18 @@ export class MusicBrainzService {
     throw new Error(lastError);
   }
 
-  private async throttle() {
-    const wait = 1100 - (Date.now() - this.lastRequestAt);
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    this.lastRequestAt = Date.now();
+  /**
+   * MusicBrainz and the Cover Art Archive allow about one request a second; more get 503s.
+   * Callers queue up here one after another: two lookups running at once used to read the same
+   * lastRequestAt, sleep the same time and fire together.
+   */
+  private throttle(): Promise<void> {
+    const turn = this.throttleQueue.then(async () => {
+      const wait = 1100 - (Date.now() - this.lastRequestAt);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      this.lastRequestAt = Date.now();
+    });
+    this.throttleQueue = turn.catch(() => undefined);
+    return turn;
   }
 }

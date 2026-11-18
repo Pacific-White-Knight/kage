@@ -204,19 +204,6 @@ export const moviesBrowseRun = (all: IMovieIndexRow[], query: MovieBrowseQuery) 
   };
 };
 
-/** Movies sharing the most genres with `id` (same rule the detail page used client-side). */
-export const moviesSimilarRun = (all: IMovieIndexRow[], id: string, limit = 12) => {
-  const mine = new Set(all.find((row) => row.id === id)?.genres || []);
-  if (!mine.size) return [];
-  return all
-    .filter((row) => row.id !== id)
-    .map((row) => ({ row, n: row.genres.filter((genre) => mine.has(genre)).length }))
-    .filter((hit) => hit.n > 0)
-    .sort((a, b) => b.n - a.n)
-    .slice(0, limit)
-    .map((hit) => hit.row);
-};
-
 const listParam = (value: unknown): string[] => {
   if (Array.isArray(value)) return value.flatMap(listParam);
   if (typeof value !== 'string' || !value) return [];

@@ -9,7 +9,7 @@ import { mapPool } from '../common/limit';
 import { dataDirEnsure } from '../config/data-dir';
 import { likePattern, searchNeedle } from '../library/global-search';
 import { albumKindsRefresh } from './album-kind';
-import { albumsSplitMerge } from './album-merge';
+import { albumDiscsMerge, albumsSplitMerge } from './album-merge';
 import { imageTint, trackArtStore } from './cover-art';
 import { albumFromFolder } from './folder-tags';
 import { genreClean, genreForTrack, RARE_GENRE_MAX } from './genre';
@@ -762,6 +762,8 @@ export class MusicService implements OnModuleInit {
 
   private async backfill() {
     await this.folderAlbumBackfill();
+    const discs = await albumDiscsMerge(this.db);
+    if (discs) this.logger.log(`music backfill: ${discs} "CD1" / "CD2" album(s) folded into their album`);
     const rejoined = await albumsSplitMerge(this.db);
     if (rejoined) this.logger.log(`music backfill: rejoined ${rejoined} album(s) split by track artist`);
     await this.genreNormalizeBackfill();

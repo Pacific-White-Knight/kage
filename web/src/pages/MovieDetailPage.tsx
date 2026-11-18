@@ -4,22 +4,25 @@ import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
+import { CollectionRow } from '../components/CollectionRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { SoundtrackChip, SoundtrackSection } from '../components/SoundtrackSection';
-import { TitleDetailSkeleton } from '../components/Skeleton';
+import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
-import { IMovieCard } from '../types';
+import { IMovieCard, IMovieCollection } from '../types';
 
 export const MovieDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [movie, setMovie] = useState<IMovieCard | null>(null);
-  const [similar, setSimilar] = useState<IMovieCard[]>([]);
+  // null / undefined while loading: the rows hold their place with skeletons.
+  const [similar, setSimilar] = useState<IMovieCard[] | null>(null);
+  const [collection, setCollection] = useState<IMovieCollection | null | undefined>(undefined);
   const [fileId, setFileId] = useState('');
   const [fixOpen, setFixOpen] = useState(false);
   const [unmatchOpen, setUnmatchOpen] = useState(false);
@@ -50,10 +53,16 @@ export const MovieDetailPage = () => {
   useEffect(() => {
     if (!id) return;
     const requested = id;
-    setSimilar([]);
-    void getJson<IMovieCard[]>(`/api/movies/${requested}/similar`).then((rows) => {
-      if (idRef.current === requested) setSimilar(rows);
-    });
+    setSimilar(null);
+    setCollection(undefined);
+    void getJson<IMovieCard[]>(`/api/movies/${requested}/similar`).then(
+      (rows) => { if (idRef.current === requested) setSimilar(rows); },
+      () => { if (idRef.current === requested) setSimilar([]); },
+    );
+    void getJson<IMovieCollection | null>(`/api/movies/${requested}/collection`).then(
+      (row) => { if (idRef.current === requested) setCollection(row); },
+      () => { if (idRef.current === requested) setCollection(null); },
+    );
   }, [id]);
   useEffect(() => {
     setMoreOpen(false);
@@ -155,14 +164,22 @@ export const MovieDetailPage = () => {
 
         <SoundtrackSection ref={soundtrackRef} soundtracks={soundtracks} movie={movie} />
 
-        {similar.length ? (
+        {collection !== undefined ? (
+          <CollectionRow collection={collection} />
+        ) : movie.id === id && movie.collection ? (
+          <PosterRowSkeleton title={movie.collection.name} count={4} />
+        ) : null}
+
+        {similar === null ? (
+          <PosterRowSkeleton title="More like this" />
+        ) : similar.length ? (
           <Row title="More like this">
             {similar.map((row) => (
               <PosterCard
                 key={row.id}
                 to={`/movies/${row.id}`}
                 title={row.title}
-                subtitle={row.year ? String(row.year) : ''}
+                subtitle={[row.year, row.reason].filter(Boolean).join(' · ')}
                 imageUrl={row.posterUrl}
               />
             ))}

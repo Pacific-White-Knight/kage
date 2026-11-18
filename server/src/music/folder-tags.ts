@@ -12,6 +12,23 @@ export const isPlaceholderName = (name?: string | null) => {
   return !stripped || JUNK_NAME.test(stripped);
 };
 
+/** Trailing disc marker in an album title: "Masters of the Universe CD1", "… (CD2)", "… [Disc 3]". */
+const DISC_MARKER = /\s*[([{]?\s*(?:cd|disc|disk)\s*(\d+)\s*[)\]}]?\s*$/i;
+
+/** The album title without its disc marker, and the disc number; null when the title names no disc. */
+export const discSplit = (title: string): { base: string; disc: number } | null => {
+  const match = title.match(DISC_MARKER);
+  if (!match || match.index === undefined || match.index === 0) return null;
+  const base = title.slice(0, match.index).replace(/[\s\-–—:,]+$/, '').trim();
+  return base ? { base, disc: Number(match[1]) } : null;
+};
+
+/** Disc number from a "CD1" / "Disc 2" folder the file sits in; null otherwise. */
+export const discFromFolder = (filePath: string): number | null => {
+  const match = path.basename(path.dirname(filePath)).match(/^(?:cd|disc|disk)\s*(\d+)$/i);
+  return match ? Number(match[1]) : null;
+};
+
 export type FolderAlbum = { artistName: string; albumTitle: string; year: number | null };
 
 /** Artist + album from `Artist/Album[/Disc 1]/track` under a library root. Needs both folders. */

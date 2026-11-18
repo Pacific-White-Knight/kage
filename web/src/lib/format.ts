@@ -326,14 +326,3 @@ export const playVersionFromFile = (file: IMediaFile): IPlayVersion => {
   };
 };
 
-export const similarByGenre = <T extends { id: string; genres?: string[] }>(item: T, all: T[], limit = 7) => {
-  const mine = new Set(item.genres || []);
-  if (!mine.size) return [];
-  return all
-    .filter((row) => row.id !== item.id)
-    .map((row) => ({ row, n: (row.genres || []).filter((g) => mine.has(g)).length }))
-    .filter((hit) => hit.n > 0)
-    .sort((a, b) => b.n - a.n)
-    .slice(0, limit)
-    .map((hit) => hit.row);
-};

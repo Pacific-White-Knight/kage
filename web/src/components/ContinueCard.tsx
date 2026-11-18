@@ -1,10 +1,11 @@
 import { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { posterTone } from '../lib/format';
-import { artSized } from '../lib/art';
+import { VideoThumb } from './VideoThumb';
 
+/** Continue watching card: opens the movie / episode page; the ▶ button plays it straight away. */
 export const ContinueCard = ({
   to,
+  playTo,
   title,
   meta,
   imageUrl,
@@ -14,7 +15,10 @@ export const ContinueCard = ({
   onMore,
   onContextMenu,
 }: {
+  /** The movie or episode page. */
   to: string;
+  /** Plays directly (the ▶ button); without it the ▶ is just a marker. */
+  playTo?: string;
   title: string;
   meta?: string;
   imageUrl?: string | null;
@@ -26,21 +30,10 @@ export const ContinueCard = ({
 }) => (
   <Link
     to={to}
-    className={`block shrink-0 text-text-1 hover:text-text-1 ${widthClass}`}
+    className={`block shrink-0 text-text-1 transition-opacity duration-150 hover:text-text-1 hover:opacity-[0.92] ${widthClass}`}
     onContextMenu={onContextMenu}
   >
-    <div
-      className={`relative aspect-video overflow-hidden rounded-lg transition-[box-shadow] hover:shadow-[0_0_0_2px_#E8BC5A] ${imageUrl ? '' : 'art-edge'}`}
-      style={{ background: imageUrl ? '#141417' : posterTone(title) }}
-    >
-      {imageUrl ? <img src={artSized(imageUrl, 360)} alt="" decoding="async" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
-      <div className="absolute inset-0 flex items-center justify-center">
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B0B0Daa] text-sm text-text-1">▶</div>
-      </div>
-      <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
-        <div className="h-full bg-accent" style={{ width: `${Math.round((progress || 0) * 100)}%` }} />
-      </div>
-    </div>
+    <VideoThumb title={title} imageUrl={imageUrl} playTo={playTo} progress={progress} />
     <div className="mt-2.5 flex items-start gap-2">
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{title}</div>

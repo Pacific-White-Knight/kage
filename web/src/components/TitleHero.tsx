@@ -6,6 +6,7 @@ import { CastSide } from './CastRow';
 import { PlayVersionButton } from './PlayVersionButton';
 import { StarRating } from './StarRating';
 import { artSized } from '../lib/art';
+import { useMyRating } from '../lib/useMyRating';
 
 const SYN_CLAMP = 260;
 
@@ -74,34 +75,10 @@ export const TitleHero = ({
   const syn = synopsis || '';
   const synLong = syn.length > SYN_CLAMP;
   const [synOpen, setSynOpen] = useState(false);
-  const [mine, setMine] = useState(0);
+  const [mine, setStars] = useMyRating(ratingKey);
   const chips = scores || [];
 
   useEffect(() => { setSynOpen(false); }, [title]);
-
-  useEffect(() => {
-    if (!ratingKey) {
-      setMine(0);
-      return;
-    }
-    try {
-      const raw = localStorage.getItem(`mn-rating:${ratingKey}`);
-      setMine(raw ? Number(raw) || 0 : 0);
-    } catch {
-      setMine(0);
-    }
-  }, [ratingKey]);
-
-  const setStars = (next: number) => {
-    setMine(next);
-    if (!ratingKey) return;
-    try {
-      if (next) localStorage.setItem(`mn-rating:${ratingKey}`, String(next));
-      else localStorage.removeItem(`mn-rating:${ratingKey}`);
-    } catch {
-      /* ignore */
-    }
-  };
 
   return (
     <section className="title-hero relative overflow-hidden">

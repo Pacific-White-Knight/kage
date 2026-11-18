@@ -42,7 +42,7 @@ const continuePlayTo = (item: IHistoryItem) => {
 
 const continueDetailTo = (item: IHistoryItem) => {
   if (item.itemKind === 'movie') return `/movies/${item.itemId}`;
-  if (item.itemKind === 'episode') return item.seriesId ? `/tv/${item.seriesId}` : '/tv';
+  if (item.itemKind === 'episode') return `/episodes/${item.itemId}`;
   return '/music';
 };
 
@@ -75,7 +75,7 @@ const MENU_W = 268;
 const MENU_H = 300;
 
 const detailLabel = (item: IHistoryItem) => {
-  if (item.itemKind === 'episode') return 'Go to show';
+  if (item.itemKind === 'episode') return 'Episode details';
   if (item.itemKind === 'movie') return 'Go to movie';
   return 'Go to album';
 };
@@ -248,7 +248,8 @@ export const HomePage = () => {
             {watching.map((item) => (
               <ContinueCard
                 key={item.id}
-                to={continuePlayTo(item)}
+                to={continueDetailTo(item)}
+                playTo={continuePlayTo(item)}
                 title={item.title}
                 meta={continueMeta(item)}
                 imageUrl={item.stillUrl || item.backdropUrl || item.posterUrl}
@@ -349,6 +350,9 @@ export const HomePage = () => {
               { icon: '▶', label: 'Resume', run: () => go(continuePlayTo(menu.item)) },
               { icon: '↺', label: 'Play from beginning', run: () => playFromStart(menu.item) },
               { icon: 'ⓘ', label: detailLabel(menu.item), run: () => go(continueDetailTo(menu.item)) },
+              ...(menu.item.itemKind === 'episode' && menu.item.seriesId
+                ? [{ icon: '▤', label: 'Go to show', run: () => go(`/tv/${menu.item.seriesId}`) }]
+                : []),
               { sep: true, icon: '✓', label: watchedLabel(menu.item), run: () => hideItem(menu.item, 'watched') },
               { icon: '×', label: 'Remove from Continue watching', run: () => hideItem(menu.item, 'removed') },
             ] as Array<{ icon: string; label: string; run: () => void; sep?: boolean }>).map((row) => (

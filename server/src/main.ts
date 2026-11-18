@@ -1,13 +1,16 @@
 import { NestFactory } from '@nestjs/core';
+import { CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
+import { Request } from 'express';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { ActivityLogger } from './activity/activity.logger';
 import { AppModule } from './app.module';
+import { originIsTrusted } from './common/network';
 import { appConfigResolved } from './config/app-config';
 import { dataDirEnsure } from './config/data-dir';
 
@@ -28,10 +31,14 @@ async function bootstrap() {
       return compression.filter(req, res);
     },
   }));
-  app.enableCors({
-    origin: true,
-    credentials: true,
-  });
+  // Cookies cross origins only for the server's own address and localhost dev servers. Everyone
+  // else (KageAmp, kage-mobile, a packaged webOS app with origin `null`) uses a Bearer token and
+  // gets plain CORS without credentials, so a random web page can't act with a browser's session.
+  const cors: CorsOptionsDelegate<Request> = (req, callback) => {
+    const trusted = originIsTrusted(req.headers.origin, req.headers.host);
+    callback(null, trusted ? { origin: true, credentials: true } : { origin: '*', credentials: false });
+  };
+  app.enableCors(cors);
   app.useGlobalPipes(new ValidationPipe({ whitelist: false, transform: true }));
 
   const brandAssets = path.resolve(__dirname, '../assets');

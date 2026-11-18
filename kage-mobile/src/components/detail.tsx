@@ -1,18 +1,20 @@
-import type { ICastMember, ITitleScore } from '@media-ninja/shared';
+import type { ICastMember, IMovieCollection, ITitleScore } from '@media-ninja/shared';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { ReactNode } from 'react';
+import * as SecureStore from 'expo-secure-store';
+import { ReactNode, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 
 import { castTone, toneArt } from '@/lib/art';
+import { collectionCard } from '@/lib/cards';
 import { hueFor } from '@/lib/tone';
 import { colors, fonts } from '@/theme';
 
 import { Art } from './Art';
 import { BackIcon, MoreIcon, StarGlyph } from './icons';
-import { IPosterCard, PosterCard } from './PosterCard';
+import { IPosterCard, PosterCard, PosterCardSkeleton } from './PosterCard';
 import { useToast } from './Toast';
-import { SectionHeader, Soon } from './ui';
+import { SectionHeader, Soon, TextAction } from './ui';
 
 /** Below this width the poster sits above the text instead of beside it. */
 export const DETAIL_STACK_WIDTH = 640;
@@ -109,7 +111,7 @@ export const DetailTitle = ({ title, credit, meta, rating, narrow }: {
 );
 
 /** IMDb score (or TMDB's when there's no IMDb one) and the not-yet-built "Rate" stars. */
-export const ScoreRow = ({ scores, score }: { scores?: ITitleScore[]; score?: number | null }) => {
+export const ScoreRow = ({ scores, score, rate = true }: { scores?: ITitleScore[]; score?: number | null; rate?: boolean }) => {
   const toast = useToast();
   const imdb = scores?.find((row) => row.src === 'IMDb');
   const chip = imdb ? { src: 'IMDb', value: imdb.value, bg: colors.imdb, fg: '#000' }
@@ -122,16 +124,16 @@ export const ScoreRow = ({ scores, score }: { scores?: ITitleScore[]; score?: nu
             <Text style={[styles.scoreSrc, { backgroundColor: chip.bg, color: chip.fg }]}>{chip.src}</Text>
             <Text style={styles.scoreValue}>{chip.value}</Text>
           </View>
-          <View style={styles.scoreDivider} />
+          {rate ? <View style={styles.scoreDivider} /> : null}
         </>
       ) : null}
-      <Pressable onPress={() => toast('Your ratings are coming soon')} style={styles.rate} accessibilityRole="button" accessibilityLabel="Rate (coming soon)">
+      {rate ? <Pressable onPress={() => toast('Your ratings are coming soon')} style={styles.rate} accessibilityRole="button" accessibilityLabel="Rate (coming soon)">
         <Text style={styles.rateLabel}>Rate</Text>
         <View style={styles.stars}>
           {[1, 2, 3, 4, 5].map((n) => <View key={n} style={styles.star}><StarGlyph size={22} /></View>)}
         </View>
         <Soon />
-      </Pressable>
+      </Pressable> : null}
     </View>
   );
 };
@@ -179,14 +181,89 @@ export const CastRow = ({ cast }: { cast: ICastMember[] }) => (cast.length ? (
   </View>
 ) : null);
 
-export const SimilarRow = ({ cards }: { cards: IPosterCard[] }) => (cards.length ? (
-  <View style={[styles.section, styles.similar]}>
-    <SectionHeader title="More like this" />
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-      {cards.map((card) => <PosterCard key={card.key} card={card} width={140} titleSize={15} />)}
-    </ScrollView>
-  </View>
-) : null);
+/** Placeholder cards for a row that's loading, at the real cards' size. */
+const RowBones = ({ count, collection = false }: { count: number; collection?: boolean }) => (
+  <ScrollView
+    horizontal
+    scrollEnabled={false}
+    showsHorizontalScrollIndicator={false}
+    contentContainerStyle={[styles.row, collection && styles.collectionRow]}
+  >
+    {Array.from({ length: count }, (_, index) => <PosterCardSkeleton key={index} width={140} index={index} />)}
+  </ScrollView>
+);
+
+/** null while loading: the row keeps its place with placeholder cards. */
+export const SimilarRow = ({ cards }: { cards: IPosterCard[] | null }) => {
+  if (cards && !cards.length) return null;
+  return (
+    <View style={[styles.section, styles.similar]}>
+      <SectionHeader title="More like this" />
+      {cards ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+          {cards.map((card) => <PosterCard key={card.key} card={card} width={140} titleSize={15} />)}
+        </ScrollView>
+      ) : <RowBones count={6} />}
+    </View>
+  );
+};
+
+const SHOW_MISSING_KEY = 'kage.collection.showMissing.v1';
+
+/** Whether the collection row shows films that aren't in the library (remembered on this device). */
+const useShowMissing = () => {
+  const [show, setShow] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    SecureStore.getItemAsync(SHOW_MISSING_KEY).then((raw) => { if (!cancelled && raw) setShow(raw !== '0'); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const set = (next: boolean) => {
+    setShow(next);
+    void SecureStore.setItemAsync(SHOW_MISSING_KEY, next ? '1' : '0').catch(() => {});
+  };
+  return [show, set] as const;
+};
+
+/**
+ * Movie page: its collection in release order ("The Lord of the Rings Collection", "2 of 3 in
+ * library"), this movie outlined. Films not in the library are greyed out and don't open; "Hide
+ * missing" leaves them out. While it loads (`collection` undefined), `name` (from the movie)
+ * shows the row with placeholder cards.
+ */
+export const CollectionRow = ({ collection, name }: { collection: IMovieCollection | null | undefined; name?: string | null }) => {
+  const [showMissing, setShowMissing] = useShowMissing();
+  if (collection === undefined && name) {
+    return (
+      <View style={styles.section}>
+        <SectionHeader title={name} style={styles.collectionHead} />
+        <RowBones count={4} collection />
+      </View>
+    );
+  }
+  if (!collection) return null;
+  const missing = collection.items.length - collection.ownedCount;
+  const items = showMissing ? collection.items : collection.items.filter((item) => item.owned);
+  if (items.length < 2) return null;
+  return (
+    <View style={styles.section}>
+      <SectionHeader
+        style={styles.collectionHead}
+        title={collection.name}
+        count={`${collection.ownedCount} of ${collection.items.length} in library`}
+        right={missing ? (
+          <TextAction label={showMissing ? 'Hide missing' : `Show missing (${missing})`} onPress={() => setShowMissing(!showMissing)} />
+        ) : null}
+      />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.row, styles.collectionRow]}>
+        {items.map((item) => {
+          const card = collectionCard(item);
+          return <PosterCard key={card.key} card={card} width={140} titleSize={15} />;
+        })}
+      </ScrollView>
+    </View>
+  );
+};
 
 export const detailStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
@@ -259,6 +336,10 @@ const styles = StyleSheet.create({
   section: { paddingTop: 32, gap: 14 },
   similar: { paddingBottom: 36 },
   row: { paddingHorizontal: 32, gap: 16 },
+  /** Room for the current film's outline. */
+  collectionRow: { paddingVertical: 2 },
+  /** Tall enough for "Hide missing", so the loading row and the real one line up. */
+  collectionHead: { minHeight: 40 },
   castCard: { width: 112 },
   castArt: { width: 112, height: 140 },
   castName: { fontFamily: fonts.uiMedium, fontSize: 13, lineHeight: 17, color: colors.text1, marginTop: 8 },

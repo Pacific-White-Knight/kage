@@ -75,7 +75,6 @@ const SoundtrackCard = ({ soundtrack, backState }: { soundtrack: IMovieSoundtrac
   const playLabel = onThis && playing ? 'Pause' : onThis ? 'Resume' : 'Play';
   const albumTo = `/music/albums/${first.id}`;
   const shown = expanded ? items : items.slice(0, PREVIEW_TRACKS);
-  const discs = cards.length > 1;
 
   const playFrom = (index: number) => {
     if (items.length) playItems(items, index, false);
@@ -139,7 +138,7 @@ const SoundtrackCard = ({ soundtrack, backState }: { soundtrack: IMovieSoundtrac
                 onClick={() => { if (on) setPlaying(!playing); else playFrom(index); }}
               >
                 <span className="flex justify-end font-mono text-xs" style={{ color: on ? '#E8BC5A' : '#85837D' }}>
-                  {on ? <EqBars size={12} playing={playing} /> : (discs ? index + 1 : track.trackNumber || index + 1)}
+                  {on ? <EqBars size={12} playing={playing} /> : index + 1 /* one running list, also across discs */}
                 </span>
                 <span className="truncate text-sm" style={{ color: on ? '#E8BC5A' : '#F2F0EB' }}>
                   {track.title}

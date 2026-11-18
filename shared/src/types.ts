@@ -221,6 +221,36 @@ export interface IMovieCard {
   trailerKey?: string | null;
   /** Movie detail only: soundtracks in the music library that name this movie. */
   soundtracks?: IMovieSoundtrack[];
+  /** Movie detail only: its TMDB collection (the row itself comes from /collection). */
+  collection?: { id: number; name: string } | null;
+  /** "More like this" only: why it was picked ("Recommended", "Same director", "Desert · Epic"). */
+  reason?: string;
+}
+
+/** One film of a movie's collection; `id` is null for a film that isn't in the library. */
+export interface IMovieCollectionItem {
+  id: string | null;
+  tmdbId: number | null;
+  title: string;
+  year: number | null;
+  /** YYYY-MM-DD; '' when TMDB has no date yet. */
+  releaseDate: string;
+  /** Library art, or TMDB's poster for a film that isn't in the library. */
+  posterUrl: string | null;
+  owned: boolean;
+  /** The movie whose page this is. */
+  current: boolean;
+  watched: boolean;
+  /** 0-1 for a film part-way watched. */
+  progress: number;
+}
+
+/** GET /api/movies/:id/collection: the TMDB collection in release order (null when none). */
+export interface IMovieCollection {
+  id: number;
+  name: string;
+  ownedCount: number;
+  items: IMovieCollectionItem[];
 }
 
 /** One soundtrack on a movie page; a multi-disc one stored as "… CD1" / "… CD2" albums is one entry. */
@@ -258,6 +288,8 @@ export interface ISeriesCard {
   endYear?: number | null;
   runtime?: number | null;
   createdAt?: string;
+  /** "More like this" only: why it was picked ("Recommended", "Crime · Heist"). */
+  reason?: string;
 }
 
 export interface ISeason {
@@ -277,6 +309,47 @@ export interface IEpisode {
   stillUrl: string | null;
   files: IMediaFile[];
   playback: IPlayback;
+}
+
+/** One episode of the season strip on the episode page. */
+export interface IEpisodeStripItem {
+  id: string;
+  episodeNumber: number;
+  title: string;
+  stillUrl: string | null;
+  /** Minutes, from the file. */
+  runtime: number | null;
+  /** The file the ▶ plays (best quality); null when the episode has no file. */
+  fileId: string | null;
+  playback: IPlayback;
+}
+
+/** GET /api/episodes/:id: the episode page. */
+export interface IEpisodeDetail {
+  id: string;
+  seriesId: string;
+  seriesTitle: string;
+  seasonId: string;
+  seasonNumber: number;
+  seasonTitle: string | null;
+  episodeNumber: number;
+  title: string;
+  overview: string | null;
+  airDate: string | null;
+  stillUrl: string | null;
+  /** The show's content rating (TV-MA…). */
+  rating: string | null;
+  /** Minutes: TMDB's, else the file's. */
+  runtime: number | null;
+  /** TMDB vote average 0-10 (null when TMDB had too few votes or couldn't be reached). */
+  score: number | null;
+  directors: string[];
+  writers: string[];
+  guestStars: ICastMember[];
+  files: IMediaFile[];
+  playback: IPlayback;
+  /** Every episode of this season in the library, including this one. */
+  seasonEpisodes: IEpisodeStripItem[];
 }
 
 export type AlbumKind = 'album' | 'single' | 'compilation' | 'soundtrack';

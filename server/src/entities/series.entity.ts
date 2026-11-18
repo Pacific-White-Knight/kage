@@ -1,11 +1,12 @@
 import { randomUUID } from 'crypto';
 import { BeforeInsert, BeforeUpdate, Column, Entity, OneToMany, PrimaryColumn } from 'typeorm';
 import { providerListFields } from '../library/provider-fields';
+import { relatedFieldsJson } from '../library/related';
 import { Season } from './season.entity';
 import { Episode } from './episode.entity';
 
 /** Bump when the list-field derivation changes so existing rows are recomputed at startup. */
-export const SERIES_LIST_FIELDS_VERSION = 1;
+export const SERIES_LIST_FIELDS_VERSION = 3;
 
 @Entity('series')
 export class Series {
@@ -28,6 +29,8 @@ export class Series {
   @Column('integer', { nullable: true }) listRuntime: number | null;
   @Column('text', { nullable: true }) listRating: string | null;
   @Column('real', { nullable: true }) listScore: number | null;
+  /** JSON IRelatedFields (library/related.ts): TMDB recommendations and keywords. */
+  @Column('text', { nullable: true }) listRelated: string | null;
   @Column('integer', { default: 0 }) listVersion: number;
 
   @OneToMany(() => Season, (season) => season.series) seasons: Season[];
@@ -47,6 +50,7 @@ export class Series {
     this.listRuntime = fields.runtime;
     this.listRating = fields.rating;
     this.listScore = fields.score;
+    this.listRelated = relatedFieldsJson(this.providerJson, this.listRelated);
     this.listVersion = SERIES_LIST_FIELDS_VERSION;
   }
 }

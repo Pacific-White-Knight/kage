@@ -13,10 +13,11 @@ import { dataDirEnsure } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
 import { recycleBinSend } from '../common/recycle-bin';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, Track,
+  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, TmdbCollection, Track,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { ITmdbPerson, TmdbService } from '../metadata/tmdb.service';
+import { ITmdbEpisodeCredits, ITmdbPerson, TmdbService } from '../metadata/tmdb.service';
+import { TtlCache } from '../common/ttl-cache';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { RatingsService, RatingsUnavailableError } from '../metadata/ratings.service';
 import { imageCacheWriteBuffer, imageCacheWriteUrl } from '../metadata/image-cache';
@@ -25,7 +26,10 @@ import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
 import { AudioIndexService } from '../audio/audio-index.service';
 import { autostartStatus, productionMode } from './autostart-status';
-import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, moviesSimilarRun, qualityFromSize } from './movie-browse';
+import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, qualityFromSize } from './movie-browse';
+import {
+  collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsJson, relatedFieldsParse, relatedRank,
+} from './related';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
 import { alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
 import {
@@ -34,6 +38,7 @@ import {
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { SERIES_LIST_FIELDS_VERSION } from '../entities/series.entity';
 import { folderPickNative } from './folder-picker';
+import { imagePathResolve } from './image-path';
 import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
 import { MusicService } from '../music/music.service';
 import { AlbumKind, albumKindInfer, albumKindsRefresh, isAlbumKind } from '../music/album-kind';
@@ -58,9 +63,9 @@ interface ISeriesIndexRow {
   unwatchedCount: number;
 }
 
-/** Person pages and TMDB-only movie pages keep TMDB's answer this long (it changes rarely). */
-const PERSON_CACHE_MS = 12 * 3600_000;
-const PERSON_CACHE_MAX = 200;
+/** Person, TMDB-only movie and episode pages keep TMDB's answer this long (it changes rarely). */
+const TMDB_CACHE_MS = 12 * 3600_000;
+const TMDB_CACHE_MAX = 200;
 /** How long an incomplete ratings lookup (e.g. no IMDb rating found) is trusted before retrying. */
 const RATINGS_RECHECK_MS = 30 * 24 * 3600_000;
 /** Ratings backfill: first run after startup, then daily; one title per step (2-3 web requests). */
@@ -74,6 +79,18 @@ const BACKDROPS_UPGRADE_BATCH = 4;
 /** Width TMDB's w780 backdrops were saved at before backdrops were downloaded at full size. */
 const BACKDROP_OLD_WIDTH = 780;
 const BACKDROPS_UPGRADE_DONE = 'backdrops-original.done';
+/** Recommendations + keywords for titles matched before they were fetched: one TMDB call each. */
+const RELATED_BACKFILL_START_MS = 3 * 60_000;
+const RELATED_BACKFILL_EVERY_MS = 24 * 3600_000;
+const RELATED_BACKFILL_STEP_MS = 250;
+const RELATED_BACKFILL_RETRY_MS = 3600_000;
+/** TMDB's list of a collection's films is asked again after this long (a week while one is unreleased). */
+const COLLECTION_FRESH_MS = 30 * 24 * 3600_000;
+const COLLECTION_UPCOMING_FRESH_MS = 7 * 24 * 3600_000;
+const SIMILAR_LIMIT = 12;
+
+/** Which table a related-titles lookup reads. */
+type RelatedKind = 'movie' | 'tv';
 
 @Injectable()
 export class LibraryService implements OnModuleInit, OnModuleDestroy {
@@ -83,6 +100,10 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private readonly ratingsInflight = new Map<string, Promise<boolean>>();
   private ratingsTimer: ReturnType<typeof setTimeout> | null = null;
   private ratingsBackfillRunning = false;
+  /** Recommendations / keywords lookups running, by `kind:id` (page visits + backfill share it). */
+  private readonly relatedInflight = new Map<string, Promise<void>>();
+  private relatedTimer: ReturnType<typeof setTimeout> | null = null;
+  private relatedBackfillRunning = false;
   private backdropsTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
 
@@ -97,6 +118,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     @InjectRepository(Album) private readonly albums: Repository<Album>,
     @InjectRepository(Track) private readonly tracks: Repository<Track>,
     @InjectRepository(PlaybackState) private readonly states: Repository<PlaybackState>,
+    @InjectRepository(TmdbCollection) private readonly collections: Repository<TmdbCollection>,
     private readonly match: MatchService,
     private readonly tmdb: TmdbService,
     private readonly musicbrainz: MusicBrainzService,
@@ -266,11 +288,13 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.destroyed = true;
     if (this.ratingsTimer) clearTimeout(this.ratingsTimer);
+    if (this.relatedTimer) clearTimeout(this.relatedTimer);
     if (this.backdropsTimer) clearTimeout(this.backdropsTimer);
   }
 
   onModuleInit() {
     this.ratingsTimer = setTimeout(() => void this.ratingsBackfill(), RATINGS_BACKFILL_START_MS);
+    this.relatedTimer = setTimeout(() => void this.relatedBackfill(), RELATED_BACKFILL_START_MS);
     this.backdropsTimer = setTimeout(() => void this.backdropsUpgrade(), BACKDROPS_UPGRADE_START_MS);
     this.listBackfill = Promise.all([
       this.movieListFieldsBackfill().catch((err) => {
@@ -287,8 +311,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const started = Date.now();
     let done = 0;
     for (;;) {
-      const rows: Array<{ id: string; providerJson: string | null }> = await this.movies.query(
-        'SELECT id, providerJson FROM movies WHERE listVersion IS NULL OR listVersion < ? LIMIT 200',
+      const rows: Array<{ id: string; providerJson: string | null; listRelated: string | null }> = await this.movies.query(
+        'SELECT id, providerJson, listRelated FROM movies WHERE listVersion IS NULL OR listVersion < ? LIMIT 200',
         [MOVIE_LIST_FIELDS_VERSION],
       );
       if (!rows.length) break;
@@ -300,6 +324,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
           listRating: fields.rating,
           listScore: fields.score,
           listPeople: JSON.stringify(fields.people),
+          listRelated: relatedFieldsJson(row.providerJson, row.listRelated),
           listVersion: MOVIE_LIST_FIELDS_VERSION,
         });
       }
@@ -313,8 +338,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const started = Date.now();
     let done = 0;
     for (;;) {
-      const rows: Array<{ id: string; providerJson: string | null }> = await this.series.query(
-        'SELECT id, providerJson FROM series WHERE listVersion IS NULL OR listVersion < ? LIMIT 50',
+      const rows: Array<{ id: string; providerJson: string | null; listRelated: string | null }> = await this.series.query(
+        'SELECT id, providerJson, listRelated FROM series WHERE listVersion IS NULL OR listVersion < ? LIMIT 50',
         [SERIES_LIST_FIELDS_VERSION],
       );
       if (!rows.length) break;
@@ -325,6 +350,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
           listRuntime: fields.runtime,
           listRating: fields.rating,
           listScore: fields.score,
+          listRelated: relatedFieldsJson(row.providerJson, row.listRelated),
           listVersion: SERIES_LIST_FIELDS_VERSION,
         });
       }
@@ -491,8 +517,233 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async moviesSimilar(id: string, userId: string, limit = 12) {
-    return moviesSimilarRun(await this.movieIndex(userId), id, limit).map((row) => this.movieIndexCard(row));
+  /**
+   * "More like this" (related.ts relatedRank), each with the reason it was picked. Films of the
+   * movie's collection are left out: the collection row shows them. `next`: the post-play screen
+   * wants the collection's next film in the library first.
+   */
+  async moviesSimilar(id: string, userId: string, { next = false } = {}) {
+    await this.relatedEnsure('movie', id);
+    const items = await this.relatedItems('movie');
+    const collectionId = items.find((row) => row.id === id)?.related.collection?.id;
+    const members = new Set(collectionId ? items.filter((row) => row.related.collection?.id === collectionId).map((row) => row.id) : []);
+    const picks = relatedRank(items, id, SIMILAR_LIMIT, members);
+    if (next && members.size > 1) {
+      const collection = await this.moviesCollection(id, userId);
+      const at = collection ? collection.items.findIndex((item) => item.current) : -1;
+      const following = at >= 0 ? collection?.items.slice(at + 1).find((item) => item.owned) : undefined;
+      if (following?.id) picks.unshift({ id: following.id, reason: 'Next in collection' });
+    }
+    const byId = new Map((await this.movieIndex(userId)).map((row) => [row.id, row]));
+    return picks
+      .filter((pick) => byId.has(pick.id))
+      .map((pick) => ({ ...this.movieIndexCard(byId.get(pick.id) as IMovieIndexRow), reason: pick.reason }));
+  }
+
+  /** "More like this" for a show: TMDB's recommendations in the library, then shared keywords and genres. */
+  async seriesSimilar(id: string, userId: string) {
+    await this.relatedEnsure('tv', id);
+    const picks = relatedRank(await this.relatedItems('tv'), id, SIMILAR_LIMIT);
+    const byId = new Map((await this.seriesIndex(userId)).map((row) => [row.id, row]));
+    return picks
+      .filter((pick) => byId.has(pick.id))
+      .map((pick) => ({ ...this.seriesListCard(byId.get(pick.id) as ISeriesIndexRow), reason: pick.reason }));
+  }
+
+  /** Every movie or show as related-titles ranking sees it (small list columns only). */
+  private async relatedItems(kind: RelatedKind): Promise<IRelatedItem[]> {
+    await this.listBackfill;
+    const rows: Array<Record<string, any>> = kind === 'movie'
+      ? await this.movies.query('SELECT id, tmdbId, title, listGenres, listScore, listPeople, listRelated FROM movies')
+      : await this.series.query('SELECT id, tmdbId, title, listGenres, listScore, NULL AS listPeople, listRelated FROM series');
+    const list = <T>(json: string | null): T[] => {
+      try { const value = json ? JSON.parse(json) : []; return Array.isArray(value) ? value : []; } catch { return []; }
+    };
+    return rows.map((row) => ({
+      id: row.id,
+      tmdbId: row.tmdbId ?? null,
+      title: row.title || '',
+      score: row.listScore ?? null,
+      genres: list<string>(row.listGenres),
+      directors: list<{ name: string; job: string }>(row.listPeople).filter((person) => person.job === 'Director').map((person) => person.name),
+      related: relatedFieldsParse(row.listRelated),
+    }));
+  }
+
+  /**
+   * A title matched before recommendations and keywords were fetched: one TMDB call for them now.
+   * Written to listRelated alone (not providerJson), so a ratings lookup saving the same row at the
+   * same time can't undo it. Never throws: the page shows what's stored.
+   */
+  private relatedEnsure(kind: RelatedKind, id: string): Promise<void> {
+    const key = `${kind}:${id}`;
+    const running = this.relatedInflight.get(key);
+    if (running) return running;
+    const job = this.relatedFetch(kind, id)
+      .then(() => undefined)
+      .catch((err) => {
+        this.logger.debug(`Related titles ${key} failed: ${err instanceof Error ? err.message : err}`);
+      })
+      .finally(() => this.relatedInflight.delete(key));
+    this.relatedInflight.set(key, job);
+    return job;
+  }
+
+  /** relatedEnsure's work; throws when TMDB can't be reached (the backfill pauses on that). */
+  private async relatedFetch(kind: RelatedKind, id: string): Promise<boolean> {
+    await this.listBackfill;
+    const table = kind === 'movie' ? 'movies' : 'series';
+    const [row]: Array<{ tmdbId: number | null; listRelated: string | null }> = await this.movies.query(
+      `SELECT tmdbId, listRelated FROM ${table} WHERE id = ?`, [id],
+    );
+    if (!row?.tmdbId) return false;
+    const stored = relatedFieldsParse(row.listRelated);
+    if (stored.fetched) return false;
+    let next: IRelatedFields;
+    try {
+      next = await this.tmdb.relatedGet(kind, row.tmdbId);
+    } catch (err) {
+      // Gone from TMDB: nothing to fetch, don't ask again. Anything else (offline, no key): throw.
+      if (!(err instanceof Error && /^TMDB 404\b/.test(err.message))) throw err;
+      next = { ...stored, fetched: true };
+    }
+    if (kind === 'tv') next.collection = null;
+    await this.movies.query(`UPDATE ${table} SET listRelated = ? WHERE id = ?`, [JSON.stringify(next), id]);
+    return true;
+  }
+
+  /**
+   * Fetches recommendations and keywords for every title matched before they were part of the
+   * details (one TMDB call each), slowly. Runs after startup, then daily; new matches have them.
+   */
+  private async relatedBackfill() {
+    if (this.relatedBackfillRunning || this.destroyed) return;
+    this.relatedBackfillRunning = true;
+    let done = 0;
+    let retrySoon = false;
+    try {
+      await this.listBackfill;
+      const needs = (table: 'movies' | 'series') => `
+        SELECT id FROM ${table}
+         WHERE tmdbId IS NOT NULL
+           AND COALESCE(CASE WHEN json_valid(listRelated) THEN json_extract(listRelated, '$.fetched') END, 0) = 0`;
+      const queue = [
+        ...(await this.movies.query(needs('movies')) as Array<{ id: string }>).map((row) => ({ kind: 'movie' as const, id: row.id })),
+        ...(await this.series.query(needs('series')) as Array<{ id: string }>).map((row) => ({ kind: 'tv' as const, id: row.id })),
+      ];
+      for (const item of queue) {
+        if (this.destroyed) return;
+        if (!this.tmdb.enabled()) return;
+        try {
+          if (await this.relatedFetch(item.kind, item.id)) done += 1;
+        } catch (err) {
+          this.logger.warn(`Related titles backfill paused after ${done}: ${err instanceof Error ? err.message : err}`);
+          retrySoon = true;
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, RELATED_BACKFILL_STEP_MS));
+      }
+      if (done) this.logger.log(`Related titles backfill: fetched recommendations and keywords for ${done} title(s)`);
+    } catch (err) {
+      this.logger.warn(`Related titles backfill stopped after ${done}: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      this.relatedBackfillRunning = false;
+      if (!this.destroyed) {
+        this.relatedTimer = setTimeout(() => void this.relatedBackfill(), retrySoon ? RELATED_BACKFILL_RETRY_MS : RELATED_BACKFILL_EVERY_MS);
+      }
+    }
+  }
+
+  /**
+   * The movie's collection in release order: its films in the library (with this user's watched
+   * state) and, from TMDB's list, the ones that aren't. Null when the movie isn't in a collection
+   * or the collection has a single film.
+   */
+  async moviesCollection(id: string, userId: string) {
+    const [movie]: Array<{ listRelated: string | null }> = await this.movies.query('SELECT listRelated FROM movies WHERE id = ?', [id]);
+    if (!movie) throw new NotFoundException('Movie not found');
+    const collection = relatedFieldsParse(movie.listRelated).collection;
+    if (!collection) return null;
+    const members: Array<Record<string, any>> = await this.movies.query(
+      `SELECT m.id, m.tmdbId, m.title, m.year, m.posterPath,
+              CASE WHEN json_valid(m.providerJson) THEN json_extract(m.providerJson, '$.release_date') END AS releaseDate,
+              ps.watched, ps.positionSeconds, ps.durationSeconds
+         FROM movies m
+         LEFT JOIN playback_states ps ON ps.itemId = m.id AND ps.userId = ? AND ps.itemKind = ?
+        WHERE CASE WHEN json_valid(m.listRelated) THEN json_extract(m.listRelated, '$.collection.id') END = ?`,
+      [userId, ItemKind.MOVIE, collection.id],
+    );
+    const tmdb = await this.collectionParts(collection.id);
+
+    const owned = (row: Record<string, any>, releaseDate: string) => {
+      const duration = Number(row.durationSeconds) || 0;
+      return {
+        id: row.id as string,
+        tmdbId: row.tmdbId ?? null,
+        title: row.title as string,
+        year: row.year ?? null,
+        releaseDate: releaseDate || (row.year ? `${row.year}-12-31` : ''),
+        posterUrl: this.imageUrl(row.posterPath),
+        owned: true,
+        current: row.id === id,
+        watched: Boolean(row.watched),
+        progress: !row.watched && duration > 0 ? (Number(row.positionSeconds) || 0) / duration : 0,
+      };
+    };
+    const byTmdb = new Map(members.filter((row) => row.tmdbId).map((row) => [Number(row.tmdbId), row]));
+    const used = new Set<string>();
+    const items = (tmdb?.parts || []).map((part) => {
+      const row = part.tmdbId ? byTmdb.get(part.tmdbId) : undefined;
+      if (row) {
+        used.add(row.id);
+        return owned(row, part.releaseDate || row.releaseDate || '');
+      }
+      return {
+        id: null,
+        tmdbId: part.tmdbId,
+        title: part.title,
+        year: part.releaseDate ? Number(part.releaseDate.slice(0, 4)) || null : null,
+        releaseDate: part.releaseDate,
+        posterUrl: part.posterPath ? `https://image.tmdb.org/t/p/w342${part.posterPath}` : null,
+        owned: false,
+        current: false,
+        watched: false,
+        progress: 0,
+      };
+    });
+    // Library films TMDB's list doesn't have (yet), or the whole collection when TMDB is unreachable.
+    for (const row of members) if (!used.has(row.id)) items.push(owned(row, row.releaseDate || ''));
+    if (items.length < 2) return null;
+    return {
+      id: collection.id,
+      name: tmdb?.name || collection.name,
+      ownedCount: items.filter((item) => item.owned).length,
+      items: collectionOrder(items),
+    };
+  }
+
+  /** TMDB's films of a collection, cached in tmdb_collections; the stale copy (or null) when TMDB fails. */
+  private async collectionParts(collectionId: number): Promise<{ name: string; parts: ICollectionPart[] } | null> {
+    const cached = await this.collections.findOne({ where: { tmdbId: collectionId } });
+    const parse = (row: TmdbCollection) => {
+      try { return { name: row.name, parts: JSON.parse(row.partsJson) as ICollectionPart[] }; } catch { return { name: row.name, parts: [] }; }
+    };
+    if (cached) {
+      const value = parse(cached);
+      const today = new Date().toISOString().slice(0, 10);
+      const upcoming = value.parts.some((part) => !part.releaseDate || part.releaseDate > today);
+      const age = Date.now() - new Date(cached.fetchedAt).getTime();
+      if (age < (upcoming ? COLLECTION_UPCOMING_FRESH_MS : COLLECTION_FRESH_MS)) return value;
+    }
+    if (!this.tmdb.enabled()) return cached ? parse(cached) : null;
+    try {
+      const fresh = await this.tmdb.collectionGet(collectionId);
+      await this.collections.save({ tmdbId: collectionId, name: fresh.name, partsJson: JSON.stringify(fresh.parts), fetchedAt: new Date() });
+      return { name: fresh.name, parts: fresh.parts };
+    } catch (err) {
+      this.logger.debug(`Collection ${collectionId} from TMDB failed: ${err instanceof Error ? err.message : err}`);
+      return cached ? parse(cached) : null;
+    }
   }
 
   /** Top-bar search: ranked, grouped results across every library (see global-search.ts). */
@@ -662,16 +913,10 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return person ? this.personFromTmdb(person, userId) : this.personFromLibrary(tmdbId, userId);
   }
 
-  private readonly personCache = new Map<number, { at: number; person: ITmdbPerson }>();
+  private readonly personCache = new TtlCache<number, ITmdbPerson>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
-  private async tmdbPersonCached(tmdbId: number): Promise<ITmdbPerson> {
-    const hit = this.personCache.get(tmdbId);
-    if (hit && Date.now() - hit.at < PERSON_CACHE_MS) return hit.person;
-    const person = await this.tmdb.personGet(tmdbId);
-    this.personCache.delete(tmdbId);
-    this.personCache.set(tmdbId, { at: Date.now(), person });
-    while (this.personCache.size > PERSON_CACHE_MAX) this.personCache.delete(this.personCache.keys().next().value as number);
-    return person;
+  private tmdbPersonCached(tmdbId: number): Promise<ITmdbPerson> {
+    return this.personCache.through(tmdbId, () => this.tmdb.personGet(tmdbId));
   }
 
   private async personFromTmdb(person: ITmdbPerson, userId: string) {
@@ -836,7 +1081,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const existing = await this.movies.findOne({ where: { tmdbId }, select: ['id'] });
     if (existing) return { libraryId: existing.id };
     const hit = this.tmdbMovieCache.get(tmdbId);
-    if (hit && Date.now() - hit.at < PERSON_CACHE_MS) return hit.movie;
+    if (hit) return hit;
     let detail: Awaited<ReturnType<TmdbService['movieGet']>>;
     try {
       detail = await this.tmdb.movieGet(tmdbId);
@@ -857,13 +1102,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       backdropUrl: tmdbImage(detail.backdropPath, 'w1280'),
       ...this.providerPublic(JSON.stringify(detail.raw), { remoteImages: true }),
     };
-    this.tmdbMovieCache.delete(tmdbId);
-    this.tmdbMovieCache.set(tmdbId, { at: Date.now(), movie });
-    while (this.tmdbMovieCache.size > PERSON_CACHE_MAX) this.tmdbMovieCache.delete(this.tmdbMovieCache.keys().next().value as number);
+    this.tmdbMovieCache.set(tmdbId, movie);
     return movie;
   }
 
-  private readonly tmdbMovieCache = new Map<number, { at: number; movie: Record<string, unknown> }>();
+  private readonly tmdbMovieCache = new TtlCache<number, Record<string, unknown>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
   async moviesList(userId: string, unwatched?: boolean) {
     const movies = await this.movies.find({ relations: ['files'], order: { title: 'ASC' } });
@@ -888,6 +1131,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       files: (movie.files || []).map((file) => this.filePublic(file, true)),
       ...this.providerPublic(movie.providerJson),
       soundtracks: await this.movieSoundtracks(movie),
+      // Lets the page hold the collection row's place while /collection loads.
+      collection: relatedFieldsParse(movie.listRelated).collection,
     };
   }
 
@@ -980,6 +1225,74 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       })),
     };
   }
+
+  /**
+   * Episode page: the episode with its files and progress, TMDB's guest stars / director / writers
+   * (skipped when TMDB can't be reached), and the rest of its season for the strip below.
+   */
+  async episodeDetailGet(id: string, userId: string) {
+    const episode = await this.episodes.findOne({ where: { id }, relations: ['files', 'season', 'series'] });
+    if (!episode) throw new NotFoundException('Episode not found');
+    const { season, series } = episode;
+    const siblings = await this.episodes.find({ where: { seasonId: episode.seasonId }, relations: ['files'], order: { episodeNumber: 'ASC' } });
+    const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE, itemId: In(siblings.map((row) => row.id)) } });
+    const stateById = new Map(states.map((row) => [row.itemId, row]));
+
+    let extra: ITmdbEpisodeCredits | null = null;
+    if (series.tmdbId) {
+      const key = `${series.tmdbId}:${season.seasonNumber}:${episode.episodeNumber}`;
+      try {
+        extra = await this.tmdbEpisodeCache.through(key, () => this.tmdb.episodeCreditsGet(series.tmdbId as number, season.seasonNumber, episode.episodeNumber));
+      } catch (err) {
+        this.logger.warn(`Episode ${key} from TMDB failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const fileMinutes = (files: MediaFile[] | undefined) => {
+      const seconds = Math.max(0, ...(files || []).map((file) => file.duration || 0));
+      return seconds ? Math.max(1, Math.round(seconds / 60)) : null;
+    };
+    const seriesMeta = this.providerPublic(series.providerJson);
+
+    return {
+      id: episode.id,
+      seriesId: series.id,
+      seriesTitle: series.title,
+      seasonId: season.id,
+      seasonNumber: season.seasonNumber,
+      seasonTitle: season.title,
+      episodeNumber: episode.episodeNumber,
+      title: episode.title,
+      overview: episode.overview || extra?.overview || null,
+      airDate: episode.airDate,
+      stillUrl: this.imageUrl(episode.stillPath),
+      rating: seriesMeta.rating,
+      runtime: extra?.runtime || fileMinutes(episode.files),
+      score: extra?.score ?? null,
+      directors: extra?.directors || [],
+      writers: extra?.writers || [],
+      guestStars: (extra?.guestStars || []).map((row) => ({
+        id: row.id,
+        name: row.name,
+        role: row.character,
+        photoUrl: (row.id ? this.imageUrlIfExists(this.tmdb.castImagePath(row.id)) : null)
+          || (row.profilePath ? `https://image.tmdb.org/t/p/w185${row.profilePath}` : null),
+      })),
+      files: (episode.files || []).map((file) => this.filePublic(file)),
+      playback: this.playbackPublic(stateById.get(episode.id)),
+      seasonEpisodes: siblings.map((row) => ({
+        id: row.id,
+        episodeNumber: row.episodeNumber,
+        title: row.title,
+        stillUrl: this.imageUrl(row.stillPath),
+        runtime: fileMinutes(row.files),
+        // Same pick as the web's filesByQuality: tallest picture, then biggest file.
+        fileId: [...(row.files || [])].sort((a, b) => (b.height || 0) - (a.height || 0) || Number(b.size) - Number(a.size))[0]?.id || null,
+        playback: this.playbackPublic(stateById.get(row.id)),
+      })),
+    };
+  }
+
+  private readonly tmdbEpisodeCache = new TtlCache<string, ITmdbEpisodeCredits>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
   async albumsList() {
     const rows = await this.albums.find({ relations: ['artist'], order: { title: 'ASC' } });
@@ -1618,9 +1931,10 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  imagePath(relative: string): string {
-    const dest = path.join(dataDirEnsure(), 'images', relative);
-    if (!fs.existsSync(dest)) throw new NotFoundException('Image not found');
+  /** `<data>/images/<kind>/<id>/<file>`; 404 for anything that isn't a cached image (including `..` tricks). */
+  imagePath(kind: string, id: string, file: string): string {
+    const dest = imagePathResolve(path.join(dataDirEnsure(), 'images'), kind, id, file);
+    if (!dest || !fs.existsSync(dest) || !fs.statSync(dest).isFile()) throw new NotFoundException('Image not found');
     return dest;
   }
 

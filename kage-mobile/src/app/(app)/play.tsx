@@ -22,7 +22,7 @@ import { progressSave, watchedSave } from '@/lib/pending-sync';
 import { useApi } from '@/lib/session';
 import {
   codecLabel, episodeMinutes, hdrLabel, mimeCodec, qualityFromHeight, qualityMeta, runtimeLabel, serverTrackLabel, serverTrackSub,
-  similarByGenre, timeLabel, trackLabel, trackSub,
+  timeLabel, trackLabel, trackSub,
 } from '@/player/format';
 import {
   Back10Icon, BackIcon, EpisodesIcon, Fwd30Icon, LockIcon, PauseIcon, PlayIcon, SettingsIcon, SkipIcon, TracksIcon,
@@ -536,7 +536,8 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
     const movieId = info?.file.movieId;
     if (!movieId || !suggestMode || offline) return;
     let cancelled = false;
-    void api.movieSimilar(movieId).then((rows) => {
+    // next: the next film of its collection (if owned) comes first.
+    void api.movieSimilar(movieId, true).then((rows) => {
       if (cancelled) return;
       setSimilarMovies(rows);
       if (rows[0]) void api.movie(rows[0].id).then((full) => { if (!cancelled) setFeaturedMovie(full); }).catch(() => {});
@@ -547,9 +548,9 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   useEffect(() => {
     if (!seriesFinale || !series || offline) return;
     let cancelled = false;
-    void api.shows().then((rows) => {
+    void api.seriesSimilar(series.id).then((rows) => {
       if (cancelled) return;
-      const picks = similarByGenre(series, rows, 8);
+      const picks = rows.slice(0, 8);
       setSimilarShows(picks);
       if (picks[0]) void api.show(picks[0].id).then((full) => { if (!cancelled) setFeaturedShow(full); }).catch(() => {});
     }).catch(() => {});
@@ -701,7 +702,8 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
 
   if (isMovie) {
     ppFinishedLabel = [info?.title || heading, info?.subtitle?.split(' · ')[0]].filter(Boolean).join(' · ');
-    ppKicker = `BECAUSE YOU WATCHED ${(info?.title || heading).toUpperCase()}`;
+    const nextInCollection = Boolean(featuredMoviePick && similarMovies.find((row) => row.id === featuredMoviePick.id)?.reason === 'Next in collection');
+    ppKicker = nextInCollection ? 'NEXT IN THE COLLECTION' : `BECAUSE YOU WATCHED ${(info?.title || heading).toUpperCase()}`;
     ppTitle = featuredMoviePick?.title || 'More like this';
     ppMeta = [featuredMoviePick?.year, runtimeLabel(featuredMoviePick?.runtime), qualityMeta(featuredMoviePick?.quality, featuredMoviePick?.hdr), featuredMoviePick?.rating]
       .filter(Boolean).join(' · ');
@@ -712,7 +714,7 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
     ppRows = similarMovies.filter((row) => row.id !== featuredMoviePick?.id).slice(0, 5).map((row) => ({
       id: row.id,
       title: row.title,
-      meta: row.year ? String(row.year) : '',
+      meta: [row.year ? String(row.year) : '', row.reason].filter(Boolean).join(' · '),
       imageUrl: row.posterUrl,
       onPick: () => router.replace({ pathname: '/movie/[id]', params: { id: row.id } }),
     }));

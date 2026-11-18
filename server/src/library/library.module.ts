@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, Movie, PlaybackState, Season, Series, Track,
+  Album, Artist, Episode, LibraryRoot, MediaFile, Movie, PlaybackState, Season, Series, TmdbCollection, Track,
 } from '../entities';
 import { MetadataModule } from '../metadata/metadata.module';
 import { MusicModule } from '../music/music.module';
@@ -13,7 +13,7 @@ import { LibraryService } from './library.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
-      LibraryRoot, MediaFile, Movie, Series, Season, Episode, Artist, Album, Track, PlaybackState,
+      LibraryRoot, MediaFile, Movie, Series, Season, Episode, Artist, Album, Track, PlaybackState, TmdbCollection,
     ]),
     AuthModule,
     ScanModule,

@@ -43,7 +43,8 @@ const CastPhoto = ({ member }: { member: ICastMember }) => {
   );
 };
 
-const CastPortrait = ({ member }: { member: ICastMember }) => (
+/** Portrait card (2:3 photo, name, character on hover): the wide cast grid and episode guest stars. */
+export const CastPortrait = ({ member, roleShown = false }: { member: ICastMember; roleShown?: boolean }) => (
   <PersonLink member={member} className="group flex min-w-0 flex-col gap-2" style={{ scrollSnapAlign: 'start' }}>
     {/* Ring lives on this wrapper so overflow / filter on the still cannot clip it. Faces are
         dimmed until hovered; nothing is laid over the face (the character shows below). */}
@@ -60,7 +61,7 @@ const CastPortrait = ({ member }: { member: ICastMember }) => (
     <div className="flex min-w-0 flex-col" title={member.role ? `${member.name} as ${member.role}` : member.name}>
       <span className="truncate text-[13px] font-medium leading-snug">{member.name}</span>
       {/* The character appears on hover; the line keeps its space so the grid doesn't jump. */}
-      <span className="truncate text-xs leading-snug text-text-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+      <span className={`truncate text-xs leading-snug text-text-3 ${roleShown ? '' : 'opacity-0 transition-opacity duration-150 group-hover:opacity-100'}`}>
         {member.role || ' '}
       </span>
     </div>

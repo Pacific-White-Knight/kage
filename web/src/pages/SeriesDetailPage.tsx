@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
@@ -7,12 +7,12 @@ import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
-import { TitleDetailSkeleton } from '../components/Skeleton';
+import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
-import { filesByQuality, hdrLabel, playVersionFromFile, posterTone, preferredFileId, progressRatio, qualityFromHeight, qualityMeta, runtimeLabel, similarByGenre, timeLeftLabel, titleScoreChips } from '../lib/format';
+import { VideoThumb } from '../components/VideoThumb';
+import { filesByQuality, hdrLabel, playVersionFromFile, preferredFileId, progressRatio, qualityFromHeight, qualityMeta, runtimeLabel, timeLeftLabel, titleScoreChips } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { IEpisode, ISeriesCard } from '../types';
-import { artSized } from '../lib/art';
 
 const TAB_LIMIT = 9;
 
@@ -30,13 +30,15 @@ const episodePlayTo = (episode: IEpisode, fileId?: string) => {
 
 export const SeriesDetailPage = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [series, setSeries] = useState<ISeriesCard | null>(null);
   const [fixOpen, setFixOpen] = useState(false);
   const [unmatchOpen, setUnmatchOpen] = useState(false);
   const [toast, setToast] = useMatchToast();
-  const [library, setLibrary] = useState<ISeriesCard[]>([]);
+  /** null while loading: the row holds its place with a skeleton. */
+  const [similar, setSimilar] = useState<ISeriesCard[] | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -64,7 +66,15 @@ export const SeriesDetailPage = () => {
     setFixOpen(false);
     setUnmatchOpen(false);
   }, [id]);
-  useEffect(() => { void getJson<ISeriesCard[]>('/api/series').then(setLibrary); }, []);
+  useEffect(() => {
+    if (!id) return;
+    const requested = id;
+    setSimilar(null);
+    void getJson<ISeriesCard[]>(`/api/series/${requested}/similar`).then(
+      (rows) => { if (idRef.current === requested) setSimilar(rows); },
+      () => { if (idRef.current === requested) setSimilar([]); },
+    );
+  }, [id]);
 
   const seasons = useMemo(() => series?.seasons || [], [series]);
   const allEpisodes = useMemo(() => seasons.flatMap((season) => season.episodes.map((episode) => ({ season, episode }))), [seasons]);
@@ -73,7 +83,12 @@ export const SeriesDetailPage = () => {
 
   useEffect(() => {
     if (!seasons.length) return;
-    if (next) {
+    // ?season=N (episode page links) wins; otherwise the season of the next episode to watch.
+    const asked = Number(searchParams.get('season'));
+    const askedIndex = searchParams.has('season') ? seasons.findIndex((season) => season.seasonNumber === asked) : -1;
+    if (askedIndex >= 0) {
+      setSeasonIndex(askedIndex);
+    } else if (next) {
       const index = seasons.findIndex((season) => season.id === next.season.id);
       if (index >= 0) setSeasonIndex(index);
     }
@@ -116,7 +131,6 @@ export const SeriesDetailPage = () => {
     series.episodeCount ? `${series.episodeCount} episode${series.episodeCount === 1 ? '' : 's'}` : '',
     qualityMeta(series.quality, null),
   ].filter(Boolean);
-  const similar = similarByGenre(series, library);
   const titleWatched = !next;
   const leftHere = season ? season.episodes.filter((episode) => !episode.playback.watched).length : 0;
   const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
@@ -280,12 +294,12 @@ export const SeriesDetailPage = () => {
                 const quality = qualityFromHeight(file?.height);
                 const hdr = hdrLabel(file?.hdrKind);
                 const chips = [...(quality ? [quality] : []), ...(hdr ? [hdr] : [])];
-                const to = episodePlayTo(episode, isNext ? fileId : undefined);
-                const RowTag = to ? Link : 'div';
+                // The row opens the episode page; the thumbnail's ▶ plays it straight away.
+                const playTo = episodePlayTo(episode, isNext ? fileId : undefined);
                 return (
-                  <RowTag
+                  <Link
                     key={episode.id}
-                    to={to || ''}
+                    to={`/episodes/${episode.id}`}
                     className="grid items-center gap-5 rounded-[10px] p-3 text-text-1 hover:bg-surface-1 hover:text-text-1"
                     style={{
                       gridTemplateColumns: '40px 224px minmax(0,1fr) 56px',
@@ -293,20 +307,13 @@ export const SeriesDetailPage = () => {
                     }}
                   >
                     <div className="text-center font-mono text-sm" style={{ color: isNext ? '#E8BC5A' : '#85837D' }}>{episode.episodeNumber}</div>
-                    <div
-                      className={`relative aspect-video overflow-hidden rounded-md ${episode.stillUrl ? '' : 'art-edge'}`}
-                      style={{ background: episode.stillUrl ? '#141417' : posterTone(episode.title) }}
-                    >
-                      {episode.stillUrl ? <img src={artSized(episode.stillUrl, 240)} alt="" loading="lazy" decoding="async" className="art-edge absolute inset-0 h-full w-full object-cover" /> : null}
-                      <div className="absolute inset-0 flex items-center justify-center opacity-[0.85]">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0B0Daa] text-xs">▶</div>
-                      </div>
-                      {hasProgress ? (
-                        <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
-                          <div className="h-full bg-accent" style={{ width: `${Math.round(ratio * 100)}%` }} />
-                        </div>
-                      ) : null}
-                    </div>
+                    <VideoThumb
+                      title={episode.title}
+                      imageUrl={episode.stillUrl}
+                      imageWidth={224}
+                      playTo={playTo}
+                      progress={hasProgress ? ratio : 0}
+                    />
                     <div className="min-w-0">
                       <div className="mb-1.5 flex flex-wrap items-center gap-2">
                         <span className="text-base font-semibold">{episode.title}</span>
@@ -339,7 +346,7 @@ export const SeriesDetailPage = () => {
                     >
                       ✓
                     </button>
-                  </RowTag>
+                  </Link>
                 );
               })}
             </div>
@@ -348,7 +355,9 @@ export const SeriesDetailPage = () => {
 
         <CastRow cast={series.cast} />
 
-        {similar.length ? (
+        {similar === null ? (
+          <PosterRowSkeleton title="More like this" />
+        ) : similar.length ? (
           <Row title="More like this">
             {similar.map((row) => (
               <PosterCard

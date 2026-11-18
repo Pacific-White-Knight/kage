@@ -1,4 +1,4 @@
-import type { IAudioTrack, IEpisode, ISeriesCard } from '@media-ninja/shared';
+import type { IAudioTrack, IEpisode } from '@media-ninja/shared';
 
 import type { IVideoTrack } from './types';
 
@@ -123,16 +123,4 @@ export const serverTrackSub = (track: IAudioTrack) => {
 export const episodeMinutes =(episode?: IEpisode | null) => {
   const duration = episode?.files[0]?.duration;
   return duration ? Math.max(1, Math.round(duration / 60)) : null;
-};
-
-export const similarByGenre = (item: ISeriesCard, all: ISeriesCard[], limit = 7) => {
-  const mine = new Set(item.genres || []);
-  if (!mine.size) return [];
-  return all
-    .filter((row) => row.id !== item.id)
-    .map((row) => ({ row, n: (row.genres || []).filter((g) => mine.has(g)).length }))
-    .filter((hit) => hit.n > 0)
-    .sort((a, b) => b.n - a.n)
-    .slice(0, limit)
-    .map((hit) => hit.row);
 };
