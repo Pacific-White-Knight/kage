@@ -993,6 +993,13 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }) {
     const file = await this.files.findOne({ where: { id } });
     if (!file) throw new NotFoundException('File not found');
+    const linked = await this.fileLink(file, body);
+    // The title the file was on before may have no files left now: remove it, or it stays empty.
+    await this.emptyTitlesSweep();
+    return linked;
+  }
+
+  private fileLink(file: MediaFile, body: { type: 'movie' | 'episode' | 'track'; tmdbId?: number; season?: number; episode?: number; releaseId?: string; title?: string }) {
     if (body.type === 'movie' && body.tmdbId) return this.match.movieLink(file, body.tmdbId);
     if (body.type === 'episode' && body.tmdbId && body.season != null && body.episode != null) {
       return this.match.episodeLink(file, body.tmdbId, body.season, body.episode);
@@ -1008,6 +1015,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     file.episodeId = null;
     file.trackId = null;
     await this.files.save(file);
+    // Its movie / episode / track may have no files left now: remove it, or it stays in the library empty.
+    await this.emptyTitlesSweep();
     return { ok: true };
   }
 

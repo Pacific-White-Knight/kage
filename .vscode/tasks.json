@@ -1,8 +1,13 @@
 {
   "version": "2.0.0",
   "tasks": [
+    // ---------------------------------------------------------------------------------------
+    // Task names start with the app they're for: Web, Backend Dev / Backend Production,
+    // Kage Desktop (desktop-electron/), KageAmp, Kage Mobile.
+    // ---------------------------------------------------------------------------------------
     {
-      "label": "Build Web",
+      // One-off build of web/ into web/dist, which the server serves on :18470.
+      "label": "Web · Build",
       "type": "npm",
       "script": "build",
       "path": "web/",
@@ -13,7 +18,8 @@
       }
     },
     {
-      "label": "Watch Web",
+      // Rebuilds web/dist on every save, for testing through :18470 (reload the page by hand).
+      "label": "Web · Rebuild web/dist on change",
       "type": "npm",
       "script": "build:watch",
       "path": "web/",
@@ -42,7 +48,7 @@
     // ---------------------------------------------------------------------------------------
     {
       "label": "Backend Dev · Start developing (stops production)",
-      "dependsOn": ["Backend Production · Stop", "Build Web", "Backend Dev · server in watch mode"],
+      "dependsOn": ["Backend Production · Stop", "Web · Build", "Backend Dev · server in watch mode"],
       "dependsOrder": "sequence",
       "problemMatcher": []
     },
@@ -102,10 +108,66 @@
         "panel": "dedicated"
       }
     },
+    // ---------------------------------------------------------------------------------------
+    // Kage Desktop (desktop-electron/). First time on a PC: npm run setup:desktop.
+    // The old desktop-electron-legacy/ and desktop-qt-legacy/ apps have no tasks.
+    //   "Kage Desktop · Dev with hot reload"   UI from Vite: save a file in web/src, the app updates.
+    //                                           Uses whichever backend is on :18470 (dev or production).
+    //   "Kage Desktop · Start (built UI)"      UI from :18470's web/dist, like the installed app.
+    // Changes in desktop-electron/src (Electron side) need the app closed and started again.
+    // ---------------------------------------------------------------------------------------
     {
-      // Kage, the desktop app (desktop-electron/, root npm run dev:desktop). First time on a PC:
-      // npm run setup:desktop. The old desktop/ and desktop-qt-legacy/ apps have no tasks.
-      "label": "Start Kage",
+      "label": "Kage Desktop · Dev with hot reload (UI from Vite)",
+      "dependsOn": ["Web · Vite dev server (:5173, hot reload)", "Kage Desktop · app on the Vite UI (used by Dev with hot reload)"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      // Vite on 127.0.0.1 (not localhost) so the login cookie is the same one :18470 uses.
+      "label": "Web · Vite dev server (:5173, hot reload)",
+      "type": "shell",
+      "command": "npm run dev -w web -- --host 127.0.0.1 --strictPort",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "vite-dev",
+        "pattern": { "regexp": "^$" },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".",
+          "endsPattern": "ready in"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      // MN_DEVTOOLS opens the DevTools protocol on 127.0.0.1:9225 (for inspecting the UI).
+      "label": "Kage Desktop · app on the Vite UI (used by Dev with hot reload)",
+      "type": "shell",
+      "command": "npm run dev:desktop",
+      "options": {
+        "env": { "MEDIA_NINJA_URL": "http://127.0.0.1:5173", "MN_DEVTOOLS": "1" }
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "kage-vite",
+        "pattern": { "regexp": "^$" },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".",
+          "endsPattern": "UI http"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      // Root npm run dev:desktop. No hot reload: after a UI change, rebuild web/ and reload.
+      "label": "Kage Desktop · Start (built UI from :18470, no hot reload)",
       "type": "npm",
       "script": "dev:desktop",
       "isBackground": true,
@@ -124,9 +186,10 @@
       }
     },
     {
-      "label": "Backend Dev and Kage · Start developing (stops production)",
-      "dependsOn": ["Backend Dev · Start developing (stops production)", "Start Kage"],
-      "dependsOrder": "parallel",
+      // Default build task (Ctrl+Shift+B): backend in watch mode + Kage Desktop with hot reload.
+      "label": "Backend Dev + Kage Desktop hot reload · Start developing (stops production)",
+      "dependsOn": ["Backend Dev · Start developing (stops production)", "Kage Desktop · Dev with hot reload (UI from Vite)"],
+      "dependsOrder": "sequence",
       "problemMatcher": [],
       "group": {
         "kind": "build",
@@ -135,7 +198,7 @@
     },
     {
       // Kage's Windows installer: desktop-electron/dist/Kage-Setup-<version>.exe (root npm run pack:desktop).
-      "label": "Kage Release · Build Windows installer",
+      "label": "Kage Desktop · Build Windows installer",
       "type": "npm",
       "script": "pack:desktop",
       "problemMatcher": [],

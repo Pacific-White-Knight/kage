@@ -12,6 +12,7 @@ import { dateLong, posterTone, timeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { spokenCurrent, useSpoken } from '../store/spoken';
 import { IAudioCollectionDetail, IAudioPart } from '../types';
+import { BusyLabel } from '../components/BusyLabel';
 
 const COVER_SOURCE: Record<string, string> = {
   folder: 'Cover from the folder',
@@ -156,7 +157,7 @@ export const AudioCollectionPage = () => {
                 className="absolute inset-x-3 bottom-3 flex h-10 items-center justify-center gap-2 rounded-lg bg-[#0B0B0Dd9] text-[13px] font-medium text-text-1 opacity-0 backdrop-blur transition-opacity hover:bg-[#0B0B0D] group-hover:opacity-100 disabled:opacity-100"
                 onClick={() => fileInput.current?.click()}
               >
-                {coverBusy ? 'Working…' : 'Change cover…'}
+                <BusyLabel busy={coverBusy} label="Change cover…" busyLabel="Working…" />
               </button>
             ) : null}
             <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(event) => { void uploadCover(event.target.files?.[0]); }} />

@@ -3,16 +3,16 @@
   // .asar archives they walk into and hold them, which breaks the next desktop installer build
   // ("app.asar: being used by another process").
   "files.watcherExclude": {
-    "**/desktop/release/**": true,
-    "**/desktop/out/**": true,
+    "**/desktop-electron-legacy/release/**": true,
+    "**/desktop-electron-legacy/out/**": true,
     "**/kageamp/dist/**": true,
     "**/kageamp/android/**": true,
     "**/kage-mobile/dist/**": true,
     "**/kage-mobile/android/**": true
   },
   "search.exclude": {
-    "**/desktop/release/**": true,
-    "**/desktop/out/**": true,
+    "**/desktop-electron-legacy/release/**": true,
+    "**/desktop-electron-legacy/out/**": true,
     "**/kageamp/dist/**": true,
     "**/kageamp/android/**": true,
     "**/kage-mobile/dist/**": true,

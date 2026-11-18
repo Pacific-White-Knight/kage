@@ -27,7 +27,7 @@ Decisions taken while building:
 **Real phone (2026-11-07, Samsung SM-S948W, Android 17):** sideloaded over USB (Play Protect asks
 to confirm each install). Sign-in, album grid, album playback, next/previous and the lock-screen
 player (compact and expanded) all work; the player stays up across track changes. App icon is the
-shared coin mark from `desktop/resources/kage-mark.svg`, with a matching status-bar icon.
+shared coin mark from `desktop-electron-legacy/resources/kage-mark.svg`, with a matching status-bar icon.
 
 **Still open in phase 0:** the long-run checks from the acceptance test (Bluetooth, a server outage
 mid-track, an hour with the screen off).

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getJson, postJson } from '../api';
 import { posterTone } from '../lib/format';
 import { IMediaFile } from '../types';
+import { BusyLabel } from './BusyLabel';
 
 export type BulkMatchKind = 'movie' | 'tv' | 'music';
 
@@ -373,7 +374,7 @@ export const BulkMatchModal = ({
             style={{ background: canApply ? '#E8BC5A' : '#26262D', color: canApply ? '#1A1200' : '#85837D' }}
             onClick={() => { if (!saving) void apply(); }}
           >
-            {saving ? 'Matching…' : `Match ${pending.length} ${pending.length === 1 ? 'file' : 'files'}`}
+            <BusyLabel busy={saving} label={`Match ${pending.length} ${pending.length === 1 ? 'file' : 'files'}`} busyLabel="Matching…" />
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getJson, postForm, postJson, putJson } from '../api';
+import { BusyLabel } from './BusyLabel';
 
 type ItemKind = 'movie' | 'series' | 'album';
 type ArtSlot = 'poster' | 'backdrop' | 'cover';
@@ -334,7 +335,7 @@ export const EditMetadataModal = ({
                       onClick={() => (artTab === 'background' ? setPickedBackdrop(hit) : setPickedPoster(hit))}
                     >
                       <div
-                        className={`art-edge relative overflow-hidden rounded-lg ${artRatio} hover:brightness-110`}
+                        className={`art-edge relative w-full overflow-hidden rounded-lg ${artRatio} hover:brightness-110`}
                         style={{ boxShadow: selected ? '0 0 0 2px #E8BC5A' : undefined, background: '#0B0B0D' }}
                       >
                         <img src={hit.url} alt="" className="absolute inset-0 h-full w-full object-cover" />
@@ -359,7 +360,7 @@ export const EditMetadataModal = ({
             className="flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-line px-4 text-sm font-medium hover:bg-surface-2 disabled:opacity-50"
             onClick={refresh}
           >
-            ↻ {busy === 'refresh' ? 'Refreshing…' : isAlbum ? 'Refresh from MusicBrainz' : 'Refresh from TMDB'}
+            <BusyLabel busy={busy === 'refresh'} label={isAlbum ? '↻ Refresh from MusicBrainz' : '↻ Refresh from TMDB'} busyLabel="Refreshing…" />
           </button>
           {artDirty ? <span className="text-[13px] text-text-3">Artwork changed</span> : null}
           {busy && busy !== 'save' && busy !== 'refresh' ? <span className="text-[13px] text-text-3">Updating {busy}…</span> : null}
@@ -373,7 +374,7 @@ export const EditMetadataModal = ({
               className="flex h-10 items-center whitespace-nowrap rounded-lg bg-accent px-5 text-sm font-semibold text-accent-on hover:bg-accent-hover disabled:opacity-50"
               onClick={save}
             >
-              {busy === 'save' ? 'Saving…' : 'Save changes'}
+              <BusyLabel busy={busy === 'save'} label="Save changes" busyLabel="Saving…" />
             </button>
           </div>
         </div>

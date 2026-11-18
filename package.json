@@ -9,7 +9,7 @@
   "workspaces": [
     "server",
     "web",
-    "desktop",
+    "desktop-electron-legacy",
     "shared"
   ],
   "scripts": {

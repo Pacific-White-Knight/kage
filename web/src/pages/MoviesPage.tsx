@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getJson, postJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FixMatchModal, IRematchResult, rematchToast, UnmatchDialog } from '../components/FixMatchModal';
 import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
-import { MatchModal } from '../components/MatchModal';
+import { IMatchLinked, MatchModal } from '../components/MatchModal';
 import { PageShell } from '../components/PageShell';
 import { PosterCard, posterRowHeight } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
@@ -88,7 +90,12 @@ export const MoviesPage = () => {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [cardMenu, setCardMenu] = useState<string | null>(null);
   const [editing, setEditing] = useState<IMovieCard | null>(null);
-  const [matchFile, setMatchFile] = useState<IMediaFile | null>(null);
+  const [fixing, setFixing] = useState<IMovieCard | null>(null);
+  const [unmatching, setUnmatching] = useState<{ movie: IMovieCard; files: IMediaFile[] } | null>(null);
+  // Unmatched from this page (movie id → its files): the card stays where it was, greyed out, with
+  // Match… in its menu, until the list reloads (filter or sort change), so the grid doesn't shift.
+  const [unmatched, setUnmatched] = useState<ReadonlyMap<string, IMediaFile[]>>(() => new Map());
+  const [matching, setMatching] = useState<{ movie: IMovieCard; files: IMediaFile[] } | null>(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(0);
   // Bumped on every filter change so responses for an older query are dropped.
@@ -170,16 +177,49 @@ export const MoviesPage = () => {
     });
   };
 
+  /** Puts movie `newId` where card `oldId` is (same grid slot), dropping another card already showing it. */
+  const replaceCard = (oldId: string, newId: string) => {
+    void getJson<IMovieCard>(`/api/movies/${newId}`).then((full) => {
+      setItems((prev) => prev.flatMap((row) => {
+        if (row.id === oldId) return [full];
+        return row.id === newId ? [] : [row];
+      }));
+    });
+  };
+
+  // Same as the movie page's Fix match: the whole movie (every version, its watch history) is repointed.
   const openMatch = (movie: IMovieCard) => {
     setCardMenu(null);
-    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then((full) => {
-      const file = full.files?.[0];
-      if (!file) {
-        flash('No file to rematch');
-        return;
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then(setFixing).catch(() => flash('Could not load this movie'));
+  };
+
+  const fixDone = (movie: IMovieCard, result: IRematchResult) => {
+    setFixing(null);
+    if (result.kind === 'movie') replaceCard(movie.id, result.id);
+    else dropMovie(movie.id, true);
+    flash(result.kind === 'movie' ? rematchToast(result) : `Moved to TV: ${result.title}`);
+  };
+
+  // An unmatched card's Match…: the first file through the search dialog, its other versions to the same movie.
+  const matchDone = async (movie: IMovieCard, files: IMediaFile[], linked?: IMatchLinked) => {
+    setMatching(null);
+    if (!linked) return;
+    try {
+      for (const file of files.slice(1)) {
+        await postJson(`/api/files/${file.id}/match`, { type: 'movie', tmdbId: linked.tmdbId });
       }
-      setMatchFile(file);
-    }).catch(() => flash('Could not load files'));
+    } catch {
+      flash('Some versions are still in Unmatched');
+    }
+    setUnmatched((prev) => {
+      const next = new Map(prev);
+      next.delete(movie.id);
+      return next;
+    });
+    setTotal((n) => n + 1);
+    setLibraryTotal((n) => n + 1);
+    replaceCard(movie.id, linked.id);
+    flash(`Matched to ${linked.title || movie.title}${linked.year ? ` (${linked.year})` : ''}`);
   };
 
   const refreshMovie = (movie: IMovieCard) => {
@@ -190,19 +230,20 @@ export const MoviesPage = () => {
     }).catch(() => flash('Refresh failed'));
   };
 
+  // Same as the movie page's Unmatch: every file goes back to Unmatched and the movie is removed.
   const unmatchMovie = (movie: IMovieCard) => {
     setCardMenu(null);
-    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then((full) => {
-      const file = full.files?.[0];
-      if (!file) {
-        flash('No file to unmatch');
-        return;
-      }
-      return postJson(`/api/files/${file.id}/unmatch`).then(() => {
-        dropMovie(movie.id, true);
-        flash(`Unmatched “${movie.title}”`);
-      });
-    }).catch(() => flash('Unmatch failed'));
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`)
+      .then((full) => setUnmatching({ movie, files: full.files || [] }))
+      .catch(() => flash('Could not load this movie'));
+  };
+
+  const unmatchDone = (movie: IMovieCard, files: IMediaFile[]) => {
+    setUnmatching(null);
+    setUnmatched((prev) => new Map(prev).set(movie.id, files));
+    setTotal((n) => Math.max(0, n - 1));
+    setLibraryTotal((n) => Math.max(0, n - 1));
+    flash(`Unmatched “${movie.title}”`);
   };
 
   const toggle = (list: string[], value: string, set: (next: string[]) => void) => {
@@ -352,6 +393,46 @@ export const MoviesPage = () => {
             estimateRowHeight={posterRowHeight}
             className={`transition-opacity ${refreshing ? 'opacity-50' : ''}`}
             renderItem={(movie) => {
+              const unmatchedFiles = unmatched.get(movie.id);
+              if (unmatchedFiles) {
+                return (
+                  <PosterCard
+                    key={movie.id}
+                    to="/settings#unmatched"
+                    title={movie.title}
+                    subtitle="In Unmatched"
+                    imageUrl={movie.posterUrl}
+                    widthClass="w-full"
+                    overlaySize="text-[17px]"
+                    unmatched
+                    onOpen={unmatchedFiles.length ? () => setMatching({ movie, files: unmatchedFiles }) : undefined}
+                    openHint={unmatchedFiles.length ? 'Match…' : 'Open Unmatched →'}
+                    menuOpen={cardMenu === movie.id}
+                    onMore={() => { setOpenMenu(null); setSortOpen(false); setCardMenu((id) => id === movie.id ? null : movie.id); }}
+                    onMenuClose={() => setCardMenu(null)}
+                    moreMenu={(
+                      <>
+                        {unmatchedFiles.length ? (
+                          <button
+                            type="button"
+                            className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm hover:bg-surface-3"
+                            onClick={() => { setCardMenu(null); setMatching({ movie, files: unmatchedFiles }); }}
+                          >
+                            Match…
+                          </button>
+                        ) : null}
+                        <Link
+                          to="/settings#unmatched"
+                          className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm text-text-1 hover:bg-surface-3 hover:text-text-1"
+                          onClick={() => setCardMenu(null)}
+                        >
+                          Open Unmatched
+                        </Link>
+                      </>
+                    )}
+                  />
+                );
+              }
               const ratio = progressRatio(movie.playback?.positionSeconds || 0, movie.playback?.durationSeconds || 0, movie.watched);
               return (
                 <PosterCard
@@ -426,16 +507,34 @@ export const MoviesPage = () => {
           }}
         />
       ) : null}
-      {matchFile ? (
+      {unmatching ? (
+        <UnmatchDialog
+          kind="movie"
+          id={unmatching.movie.id}
+          title={unmatching.movie.title}
+          fileCount={unmatching.files.length}
+          onClose={() => setUnmatching(null)}
+          onDone={() => unmatchDone(unmatching.movie, unmatching.files)}
+        />
+      ) : null}
+      {fixing ? (
+        <FixMatchModal
+          kind="movie"
+          id={fixing.id}
+          title={fixing.title}
+          year={fixing.year ?? null}
+          tmdbId={fixing.tmdbId}
+          filePath={fixing.files?.[0] ? `${fixing.files[0].folder}\\${fixing.files[0].basename}` : ''}
+          onClose={() => setFixing(null)}
+          onDone={(result) => fixDone(fixing, result)}
+        />
+      ) : null}
+      {matching ? (
         <MatchModal
-          file={matchFile}
+          file={matching.files[0]}
           type="movie"
-          onClose={() => setMatchFile(null)}
-          onDone={() => {
-            setMatchFile(null);
-            patchMovie(matchFile.movieId || '');
-            flash('Match updated');
-          }}
+          onClose={() => setMatching(null)}
+          onDone={(linked) => { void matchDone(matching.movie, matching.files, linked); }}
         />
       ) : null}
       {toast ? (

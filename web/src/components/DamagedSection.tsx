@@ -3,6 +3,7 @@ import { getJson, postJson } from '../api';
 import { sizeLabel } from '../lib/format';
 import { IMediaFile, IScanProgress } from '../types';
 import { TickBox } from './TickBox';
+import { BusyLabel } from './BusyLabel';
 
 interface IDeleteResult {
   removed: string[];
@@ -138,7 +139,7 @@ const DeleteDialog = ({
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" className="flex h-10 items-center rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3" onClick={onClose} disabled={busy}>Cancel</button>
               <button type="button" className="flex h-10 items-center rounded-lg bg-danger px-4 text-sm font-semibold text-white hover:brightness-110" onClick={() => { if (!busy) void run(); }}>
-                {busy ? 'Deleting…' : `Delete ${files.length === 1 ? 'file' : `${files.length} files`}`}
+                <BusyLabel busy={busy} label={`Delete ${files.length === 1 ? 'file' : `${files.length} files`}`} busyLabel="Deleting…" />
               </button>
             </div>
           </>
@@ -356,7 +357,7 @@ export const DamagedSection = ({
                     style={{ background: open ? 'transparent' : '#26262D', color: '#F2F0EB', border: `1px solid ${open ? '#2E2E36' : '#26262D'}` }}
                     onClick={() => { void diagnose(file); }}
                   >
-                    {diagnosing ? 'Probing…' : 'Diagnose'}
+                    <BusyLabel busy={diagnosing} label="Diagnose" busyLabel="Probing…" />
                   </button>
                   <button
                     type="button"

@@ -4,7 +4,7 @@ dist/
 out/
 web/dist/
 server/dist/
-desktop/out/
+desktop-electron-legacy/out/
 *.log
 .env
 .env.local

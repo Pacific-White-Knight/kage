@@ -1,4 +1,4 @@
-// window.mediaNinja for the web UI: Electron's shape (desktop/src/preload) plus the native player
+// window.mediaNinja for the web UI: Electron's shape (desktop-electron-legacy/src/preload) plus the native player
 // API that desktop-qt-legacy's bridge-shim.js provides, so the web's native engine drives mpv.
 const { contextBridge, ipcRenderer } = require('electron');
 

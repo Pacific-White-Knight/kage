@@ -12,6 +12,7 @@ import {
   IDownloadProgress,
   IDownloadSnapshot,
 } from '../types';
+import { BusyLabel } from '../components/BusyLabel';
 
 const SAMPLE = `Arrival (2016) 1080p BluRay DTS x264
 
@@ -489,7 +490,7 @@ export const DownloadsPage = () => {
                 className="flex h-[42px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg px-[18px] text-sm font-semibold disabled:cursor-not-allowed"
                 style={{ background: found.length ? '#E8BC5A' : '#1C1C21', color: found.length ? '#1A1200' : '#4A4943' }}
               >
-                {adding ? 'Adding…' : 'Add and check links'}
+                <BusyLabel busy={adding} label="Add and check links" busyLabel="Adding…" />
               </button>
             </div>
           </form>

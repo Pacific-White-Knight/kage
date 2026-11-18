@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getJson, postJson } from '../api';
 import { posterTone } from '../lib/format';
+import { BusyLabel } from './BusyLabel';
 
 type MatchKind = 'movie' | 'tv';
 
@@ -21,7 +22,7 @@ export interface IRematchResult {
   year: number | null;
 }
 
-const tmdbPoster = (posterPath?: string | null) => (posterPath ? `https://image.tmdb.org/t/p/w92${posterPath}` : null);
+export const tmdbPoster = (posterPath?: string | null) => (posterPath ? `https://image.tmdb.org/t/p/w92${posterPath}` : null);
 
 /**
  * Fix match: search TMDB (movies or shows) and point this title at the right entry. Within the
@@ -210,7 +211,7 @@ export const FixMatchModal = ({
             style={{ background: canApply ? '#E8BC5A' : '#26262D', color: canApply ? '#1A1200' : '#85837D' }}
             onClick={() => { void apply(); }}
           >
-            {saving ? 'Matching…' : 'Apply match'}
+            <BusyLabel busy={saving} label="Apply match" busyLabel="Matching…" />
           </button>
         </div>
       </div>
@@ -253,14 +254,16 @@ export const UnmatchDialog = ({
       <div role="dialog" aria-label="Unmatch" className="relative w-[min(460px,100%)] rounded-[14px] border border-line bg-surface-1 p-7 shadow-[0_32px_80px_#000000cc]">
         <h2 className="m-0 font-display text-[22px] font-bold">Unmatch {title}?</h2>
         <p className="mt-2 text-sm leading-relaxed text-text-2">
-          {fileCount === 1 ? 'Its file goes' : `Its ${fileCount} files go`} back to Unmatched, where you can match {fileCount === 1 ? 'it' : 'them'} again.
+          {fileCount === 0
+            ? 'It has no files left.'
+            : `${fileCount === 1 ? 'Its file goes' : `Its ${fileCount} files go`} back to Unmatched, where you can match ${fileCount === 1 ? 'it' : 'them'} again.`}
           {' '}{kind === 'movie' ? 'The movie' : 'The show'} and its watch history are removed from your library. Nothing is deleted from disk.
         </p>
         {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" className="flex h-10 items-center rounded-lg bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" className="flex h-10 items-center rounded-lg bg-danger px-4 text-sm font-semibold text-white hover:brightness-110" onClick={() => { void run(); }} disabled={busy}>
-            {busy ? 'Unmatching…' : 'Unmatch'}
+            <BusyLabel busy={busy} label="Unmatch" busyLabel="Unmatching…" />
           </button>
         </div>
       </div>

@@ -1,8 +1,8 @@
-import { MouseEvent, ReactNode } from 'react';
+import { MouseEvent, ReactNode, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { posterTone } from '../lib/format';
+import { AnchoredMenu } from './AnchoredMenu';
 import { ArtImage } from './ArtImage';
-import { Menu } from './Menu';
 
 interface IPosterCardProps {
   to: string;
@@ -20,6 +20,12 @@ interface IPosterCardProps {
   onMore?: (event: MouseEvent<HTMLButtonElement>) => void;
   onMenuClose?: () => void;
   moreMenu?: ReactNode;
+  /** Just unmatched: greyed-out poster with an "Unmatched" label, kept in place in the grid. */
+  unmatched?: boolean;
+  /** Clicking the card runs this instead of going to `to` (e.g. an unmatched card opens Match…). */
+  onOpen?: () => void;
+  /** Shown on hover over an unmatched card. */
+  openHint?: string;
 }
 
 /** Height of a full-width card in a grid: 2:3 poster, title and subtitle lines. */
@@ -45,25 +51,45 @@ export const PosterCard = ({
   onMore,
   onMenuClose,
   moreMenu,
+  unmatched,
+  onOpen,
+  openHint,
 }: IPosterCardProps) => {
+  const moreRef = useRef<HTMLButtonElement>(null);
   const hoverActions = Boolean(onEdit || onMore);
   const shown = menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
   return (
     <div className={`group relative min-w-0 shrink-0 ${widthClass} ${menuOpen ? 'z-[6]' : 'hover:z-[5] focus-within:z-[5]'}`}>
-      <Link to={to} className="block text-text-1 hover:text-text-1">
+      <Link
+        to={to}
+        className="block text-text-1 hover:text-text-1"
+        onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}
+      >
         <div
           className={`relative flex aspect-[2/3] items-end overflow-hidden rounded-lg p-3 transition-[box-shadow] group-hover:shadow-[0_0_0_2px_#E8BC5A] ${imageUrl ? '' : 'art-edge'}`}
           style={{ background: imageUrl ? '#141417' : posterTone(title) }}
         >
           {imageUrl ? (
-            <ArtImage src={imageUrl} className="art-edge" />
+            <ArtImage src={imageUrl} className={unmatched ? 'art-edge opacity-25 grayscale' : 'art-edge'} />
           ) : (
             <span
-              className={`relative z-[1] text-balance font-display font-bold leading-[1.05] text-white/80 transition-opacity duration-150 ${overlaySize} ${menuOpen ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0'}`}
+              className={`relative z-[1] text-balance font-display font-bold leading-[1.05] text-white/80 transition-opacity duration-150 ${overlaySize} ${unmatched ? 'opacity-25' : menuOpen ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0'}`}
             >
               {title}
             </span>
           )}
+          {unmatched ? (
+            <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 px-3 text-center">
+              <span className="rounded-[3px] border border-line bg-[#0B0B0Dcc] px-2 py-1 font-mono text-[11px] uppercase tracking-[0.08em] text-text-1">
+                Unmatched
+              </span>
+              {openHint ? (
+                <span className="text-[12px] text-text-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  {openHint}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           {watched ? (
             <div
               title="Watched"
@@ -91,11 +117,11 @@ export const PosterCard = ({
             </div>
           ) : null}
         </div>
-        <div className="mt-2.5 truncate text-sm font-medium">{title}</div>
+        <div className={`mt-2.5 truncate text-sm font-medium ${unmatched ? 'text-text-3' : ''}`}>{title}</div>
         {subtitle ? <div className="mt-0.5 truncate font-mono text-[11px] text-text-3">{subtitle}</div> : null}
       </Link>
       {hoverActions ? (
-        <Menu open={Boolean(menuOpen)} onClose={onMenuClose || (() => undefined)} className="pointer-events-none absolute inset-x-0 top-0 z-10 aspect-[2/3]">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 aspect-[2/3]">
           <div
             className={`absolute inset-0 rounded-lg transition-opacity duration-150 ${shown}`}
             style={{ background: 'linear-gradient(to top,#0B0B0Dcc,#0B0B0D59 40%,#0B0B0D59)' }}
@@ -115,6 +141,7 @@ export const PosterCard = ({
           ) : null}
           {onMore ? (
             <button
+              ref={moreRef}
               type="button"
               title="More"
               className={hoverBtn(`right-1 ${menuOpen ? 'text-accent' : 'text-text-1'} ${shown}`)}
@@ -128,14 +155,11 @@ export const PosterCard = ({
             </button>
           ) : null}
           {menuOpen ? (
-            <>
-              <div className="pointer-events-auto fixed inset-0 z-[1]" onClick={onMenuClose} />
-              <div className="pointer-events-auto absolute right-2 top-[calc(100%-8px)] z-[2] w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
-                {moreMenu}
-              </div>
-            </>
+            <AnchoredMenu anchor={moreRef} onClose={onMenuClose || (() => undefined)}>
+              {moreMenu}
+            </AnchoredMenu>
           ) : null}
-        </Menu>
+        </div>
       ) : null}
     </div>
   );

@@ -13,6 +13,7 @@ import { appScrollTop } from '../lib/app-scroll';
 import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
+import { BusyLabel } from '../components/BusyLabel';
 
 type SettingsTab = 'libraries' | 'downloader' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
 
@@ -695,7 +696,7 @@ export const SettingsPage = () => {
                         placeholder={`Folder path, e.g. ${KIND_META[kind].ph}`}
                       />
                       <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3" disabled={picking} onClick={() => { void browse(); }}>
-                        {picking ? 'Picking…' : 'Browse…'}
+                        <BusyLabel busy={picking} label="Browse…" busyLabel="Picking…" />
                       </button>
                     </div>
                     <button
@@ -876,8 +877,8 @@ export const SettingsPage = () => {
             <section>
               <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Metadata sources</h2>
               <p className="mb-5 text-[14px] text-text-2">Where titles, artwork and ratings come from. Keys are stored on the server and never sent back to the browser.</p>
-              <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
-                <div className="flex flex-col gap-3 p-5">
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface-1 p-5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-[16px] font-semibold">TMDB</span>
                     <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-text-3">REQUIRED</span>
@@ -901,7 +902,7 @@ export const SettingsPage = () => {
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-col gap-3 border-t border-line p-5">
+                <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface-1 p-5">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-[16px] font-semibold">OMDb</span>
                     <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-text-3">OPTIONAL</span>

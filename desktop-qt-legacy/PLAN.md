@@ -8,11 +8,11 @@
 
 Status (2026-11-08): **All phases done (0–4) except the items under "Deferred (later)".
 Installer: `npm run pack:qt`.** The shell builds and runs (`npm run build:qt`,
-`npm run dev:qt`; see README.md); results and deferred items under each phase. Electron (`desktop/`) is still the app
+`npm run dev:qt`; see README.md); results and deferred items under each phase. Electron (`desktop-electron-legacy/`) is still the app
 in daily use. The plan was also updated for the web and server changes since 2026-11-07 (see
 "What changed since the first draft" at the end).
 
-A second desktop shell next to `desktop/` (Electron), modelled on **Plex HTPC**:
+A second desktop shell next to `desktop/` (now `desktop-electron-legacy/`) (Electron), modelled on **Plex HTPC**:
 
 - The **existing React UI**, loaded from the server like Electron does.
 - **libmpv in-process** as the only video engine. Everything direct-plays: HEVC, AV1,
@@ -150,7 +150,7 @@ passthrough, refresh-rate switching, audio passthrough codecs, exclusive audio.
 
 ## The bridge (`window.mediaNinja`)
 
-Keep the shape Electron exposes (`desktop/src/preload/index.ts`), and add `player` and `display`:
+Keep the shape Electron exposes (`desktop-electron-legacy/src/preload/index.ts`), and add `player` and `display`:
 
 ```ts
 window.mediaNinja = {

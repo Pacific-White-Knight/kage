@@ -31,7 +31,7 @@ export interface IDesktopGraphics {
 
 declare global {
   interface Window {
-    /** Desktop shells: Electron (desktop-electron/src/preload.js; legacy desktop/src/preload) or Qt (desktop-qt-legacy/resources/js/bridge-shim.js). */
+    /** Desktop shells: Electron (desktop-electron/src/preload.js; legacy desktop-electron-legacy/src/preload) or Qt (desktop-qt-legacy/resources/js/bridge-shim.js). */
     mediaNinja?: {
       isDesktop: true;
       shell?: 'electron' | 'qt';
