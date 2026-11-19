@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FindDownloadButton } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
@@ -170,6 +171,7 @@ export const SeriesDetailPage = () => {
           : ''}
         synopsis={series.overview}
         cast={series.cast}
+        find={<FindDownloadButton kind="tv" title={series.title} year={series.year} />}
         more={admin || season || versions.length > 1 ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button

@@ -5,7 +5,7 @@
 // turns see-through (web nativeEngine) and the React controls sit over the video. Chromium draws
 // straight to its own window, so there's no QtWebEngine frame handoff (the NVIDIA artifacts), and
 // the child window moves, snaps and maximises with the app window by itself.
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, Tray } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Mpv } = require('./mpv');
@@ -246,6 +246,12 @@ const create = () => {
   });
   win.on('focus', fullscreenTopmost);
   win.on('blur', fullscreenTopmost);
+  // New windows (Find download's search sites, trailers, TMDB / IMDb links) open in the system's
+  // default browser, with its sign-ins and ad blocker, never as a bare Electron window.
+  win.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+    return { action: 'deny' };
+  });
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 2 || message.startsWith('[native]')) log('[web]', message);
   });

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { dataDirEnsure, downloadsDirGet } from '../config/data-dir';
@@ -14,6 +15,16 @@ export interface IArchivePassword {
   openCount: number;
 }
 
+export type SearchSourceKind = 'movie' | 'tv';
+
+/** A site "Find download" opens, searched for the title: {title} / {year} in `url`. */
+export interface ISearchSource {
+  id: string;
+  name: string;
+  url: string;
+  kinds: SearchSourceKind[];
+}
+
 export interface IDownloadFileConfig {
   downloadDir: string;
   moviesDir: string;
@@ -24,7 +35,16 @@ export interface IDownloadFileConfig {
   sevenZipPath: string;
   accounts: IDownloadAccount[];
   archivePasswords: IArchivePassword[];
+  /** Absent until first saved: then the starter list below. */
+  searchSources?: ISearchSource[];
 }
+
+/** Until the list is first edited. */
+const SEARCH_SOURCES_DEFAULT: ISearchSource[] = [
+  { id: 'hdencode', name: 'HDEncode', url: 'https://hdencode.org/?s={title}+{year}', kinds: ['movie', 'tv'] },
+];
+
+const SEARCH_SOURCES_MAX = 40;
 
 const defaults = (): IDownloadFileConfig => ({
   downloadDir: downloadsDirGet(),
@@ -154,6 +174,48 @@ export const archivePasswordRemove = (index: number): IDownloadFileConfig => {
   if (index < 0 || index >= current.archivePasswords.length) return current;
   const next = current.archivePasswords.filter((_, i) => i !== index);
   return downloadConfigWrite({ archivePasswords: next });
+};
+
+/** Sites with a name and an http(s) search address that has {title} in it; the rest are dropped. */
+const searchSourcesNormalize = (raw: unknown): ISearchSource[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const rows: ISearchSource[] = [];
+  for (const row of raw.slice(0, SEARCH_SOURCES_MAX)) {
+    if (!row || typeof row !== 'object') continue;
+    const item = row as Partial<ISearchSource>;
+    const name = String(item.name || '').trim().slice(0, 60);
+    const url = String(item.url || '').trim();
+    if (!name || !searchSourceUrlValid(url)) continue;
+    const kinds = (Array.isArray(item.kinds) ? item.kinds : []).filter((kind): kind is SearchSourceKind => kind === 'movie' || kind === 'tv');
+    let id = String(item.id || '').trim().slice(0, 64);
+    if (!id || seen.has(id)) id = randomUUID();
+    seen.add(id);
+    rows.push({ id, name, url, kinds: kinds.length ? [...new Set(kinds)] : ['movie', 'tv'] });
+  }
+  return rows;
+};
+
+/** An http(s) address with {title} in it. */
+export const searchSourceUrlValid = (url: string): boolean => {
+  if (!url.includes('{title}')) return false;
+  try {
+    const parsed = new URL(url.replace(/\{(title|year)\}/g, 'x'));
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+export const searchSourcesRead = (): ISearchSource[] => {
+  const saved = downloadConfigRead().searchSources;
+  return saved === undefined ? SEARCH_SOURCES_DEFAULT : searchSourcesNormalize(saved);
+};
+
+export const searchSourcesWrite = (rows: unknown): ISearchSource[] => {
+  const next = searchSourcesNormalize(rows);
+  downloadConfigWrite({ searchSources: next });
+  return next;
 };
 
 export const archivePasswordList = (): string[] => downloadConfigRead().archivePasswords.map((row) => row.password);

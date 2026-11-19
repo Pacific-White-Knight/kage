@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FindDownloadButton } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { CollectionRow } from '../components/CollectionRow';
@@ -117,6 +118,7 @@ export const MovieDetailPage = () => {
         progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
         synopsis={movie.overview}
         cast={movie.cast}
+        find={<FindDownloadButton kind="movie" title={movie.title} year={movie.year} />}
         more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button

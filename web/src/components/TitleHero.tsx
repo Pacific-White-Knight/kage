@@ -37,6 +37,7 @@ export const TitleHero = ({
   progress,
   timeLeft,
   synopsis,
+  find,
   more,
   cast,
 }: {
@@ -67,6 +68,8 @@ export const TitleHero = ({
   progress?: { position: number; duration: number } | null;
   timeLeft?: string;
   synopsis?: string | null;
+  /** After Trailer: the "Find download" button (admins). */
+  find?: ReactNode;
   more?: ReactNode;
   cast?: ICastMember[] | null;
 }) => {
@@ -157,7 +160,7 @@ export const TitleHero = ({
             </div>
           ) : null}
           {/* No actions (e.g. a person page): skip the row and its margin. */}
-          {playTo || restartTo || trailerUrl || onToggleWatched || more ? (
+          {playTo || restartTo || trailerUrl || find || onToggleWatched || more ? (
           <div className="mb-6 flex flex-wrap items-center gap-3">
             {playTo ? (
               <PlayVersionButton
@@ -188,6 +191,7 @@ export const TitleHero = ({
                 Trailer
               </a>
             ) : null}
+            {find}
             {onToggleWatched ? (
               <button
                 type="button"

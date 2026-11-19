@@ -3,6 +3,7 @@ import { Navigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
 import { CastRow } from '../components/CastRow';
 import { CollectionRow } from '../components/CollectionRow';
+import { FindDownloadButton } from '../components/FindDownloadButton';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
@@ -44,7 +45,7 @@ export const TmdbMovieDetailPage = () => {
   if (failed) {
     return (
       <main className="px-10 pb-24 pt-14">
-        <div className="text-sm text-text-2">Couldn't load this movie from TMDB. {failed}</div>
+        <div className="text-sm text-text-2">Couldn’t load this movie from TMDB. {failed}</div>
       </main>
     );
   }
@@ -71,6 +72,7 @@ export const TmdbMovieDetailPage = () => {
         trailerUrl={movie.trailerKey ? `https://www.youtube.com/watch?v=${movie.trailerKey}` : null}
         synopsis={movie.overview}
         cast={movie.cast}
+        find={<FindDownloadButton kind="movie" title={movie.title} year={movie.year} />}
       />
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">

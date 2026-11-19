@@ -843,6 +843,20 @@ export interface IDownloadSettings {
   hosts: IDownloadHostInfo[];
 }
 
+/** What a search site is used for: the detail pages offer it for movies, shows or both. */
+export type SearchSourceKind = 'movie' | 'tv';
+
+/**
+ * A site the detail page's "Find download" opens in the browser, searched for the title. `url` is
+ * the site's search address with {title} (and optionally {year}) where the search words go.
+ */
+export interface ISearchSource {
+  id: string;
+  name: string;
+  url: string;
+  kinds: SearchSourceKind[];
+}
+
 export interface IDownloadIntake {
   id: string;
   sourcePath: string;

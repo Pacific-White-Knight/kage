@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, MessageEvent, Param, Post, Put, Sse, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, MessageEvent, Param, Post, Put, Sse, UseGuards } from '@nestjs/common';
 import { Observable, map, startWith } from 'rxjs';
 import { AdminGuard } from '../auth/admin.guard';
 import { AuthGuard } from '../auth/auth.guard';
 import { DownloadService } from './download.service';
+import { searchSourcesRead, searchSourcesWrite } from './download-config';
 import { DownloadProgressService } from './download-progress.service';
 
 @Controller('api/downloads')
@@ -59,6 +60,18 @@ export class DownloadController {
     @Body() body: { username?: string; password?: string; code?: string },
   ) {
     return this.downloads.accountTest(hostId, body);
+  }
+
+  /** Settings > Search sites, and the detail pages' "Find download". */
+  @Get('search-sources')
+  searchSources() {
+    return searchSourcesRead();
+  }
+
+  @Put('search-sources')
+  searchSourcesSave(@Body() body: { sources?: unknown }) {
+    if (!Array.isArray(body?.sources)) throw new BadRequestException('sources must be a list');
+    return searchSourcesWrite(body.sources);
   }
 
   @Post('passwords')
