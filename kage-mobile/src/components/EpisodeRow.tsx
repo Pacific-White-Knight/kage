@@ -12,11 +12,12 @@ import { CheckGlyph, PlayGlyph } from './icons';
 import { ArtProgress } from './ui';
 
 /**
- * One episode: still (▶ when up next, progress bar), number and title, duration, quality badges,
- * UP NEXT, a two-line synopsis, then the download and watched buttons. Dimmed when it can't play
- * (no file, or offline and not on this tablet).
+ * One episode: still (▶, progress bar), number and title, duration, quality badges, UP NEXT, a
+ * two-line synopsis, then the download and watched buttons. The row opens the episode page; the
+ * still's ▶ plays it (as on web). Dimmed when it can't play (no file, or offline and not on this
+ * tablet).
  */
-export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, onPlay, onToggle }: {
+export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, onOpen, onPlay, onToggle }: {
   episode: IEpisode;
   hue: number;
   isNext: boolean;
@@ -24,6 +25,7 @@ export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, on
   dim?: boolean;
   /** The episode's first file as a download. */
   download: IEnqueue | null;
+  onOpen: () => void;
   onPlay: () => void;
   onToggle: () => void;
 }) => {
@@ -32,7 +34,7 @@ export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, on
   const minutes = file?.duration ? Math.max(1, Math.round(file.duration / 60)) : 0;
   return (
     <Pressable
-      onPress={onPlay}
+      onPress={onOpen}
       style={({ pressed }) => [
         styles.row,
         { gap: stillWidth < 200 ? 12 : 16 },
@@ -41,7 +43,7 @@ export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, on
         (!file || dim) && { opacity: 0.4 },
       ]}
       accessibilityRole="button"
-      accessibilityLabel={`Play episode ${episode.episodeNumber}, ${episode.title}`}
+      accessibilityLabel={`Episode ${episode.episodeNumber}, ${episode.title}`}
     >
       <Art
         url={episode.stillUrl}
@@ -50,8 +52,18 @@ export const EpisodeRow = ({ episode, hue, isNext, stillWidth, dim, download, on
         radius={8}
         style={{ width: stillWidth, aspectRatio: 16 / 9 }}
       >
-        {isNext ? (
-          <View style={styles.center}><View style={styles.play}><PlayGlyph size={13} /></View></View>
+        {file && !dim ? (
+          <View style={styles.center}>
+            <Pressable
+              onPress={onPlay}
+              hitSlop={12}
+              style={({ pressed }) => [styles.play, (isNext || pressed) && styles.playOn]}
+              accessibilityRole="button"
+              accessibilityLabel={`Play episode ${episode.episodeNumber}`}
+            >
+              <PlayGlyph size={13} color={isNext ? colors.onAccent : undefined} />
+            </Pressable>
+          </View>
         ) : null}
         {inProgress(episode.playback) ? <ArtProgress ratio={ratioOf(episode.playback)} /> : null}
       </Art>
@@ -82,6 +94,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', padding: 12, marginHorizontal: -12, borderRadius: 12 },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   play: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#0B0B0Daa', alignItems: 'center', justifyContent: 'center', paddingLeft: 2 },
+  playOn: { backgroundColor: colors.accent },
   text: { flex: 1, minWidth: 0, gap: 6, paddingTop: 2 },
   title: { fontFamily: fonts.uiMedium, fontSize: 16, lineHeight: 21, color: colors.text1 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },

@@ -135,10 +135,13 @@ export class PlaybackController {
     const quality = this.transcode.qualityParse(qualityRaw);
     const audioTracks = await this.audioTracksFor(file);
     const audioIndex = Math.min(Math.max(0, Number(audioRaw) || 0), Math.max(0, audioTracks.length - 1));
+    const qualities = this.transcode.qualityOptions(file, canDirect, 'converted by server');
+    // Right after Original: convert at full size when direct play misbehaves on this device.
+    if (canDirect) qualities.splice(1, 0, this.transcode.convertOption(file));
     const extras = {
       ...await this.playbackExtras(file),
       canDirect,
-      qualities: this.transcode.qualityOptions(file, canDirect, 'converted by server'),
+      qualities,
       quality: quality.id,
       audioTracks,
       audioIndex,
@@ -158,8 +161,8 @@ export class PlaybackController {
       file,
       startSeconds,
       maxHeight: quality.height ?? undefined,
-      // The device can't decode the original: always a new H.264 picture, never a copy.
-      forceEncode: Boolean(quality.height) || !canDirect,
+      // The device can't decode the original (or was asked to convert): always a new H.264 picture, never a copy.
+      forceEncode: Boolean(quality.height) || !canDirect || quality.id === 'convert',
       videoBitrateKbps: quality.bitrateKbps,
       audioIndex,
     });

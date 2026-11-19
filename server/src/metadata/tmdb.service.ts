@@ -44,6 +44,14 @@ export interface ITmdbSeries {
   raw: unknown;
 }
 
+/** A title in one of TMDB's lists (recommendations, similar). */
+export interface ITmdbTitleCard {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  posterPath: string | null;
+}
+
 export interface ITmdbEpisode {
   id: number;
   seasonNumber: number;
@@ -205,6 +213,26 @@ export class TmdbService {
       keywords: row.keywords || { keywords: [] },
       recommendations: row.recommendations || { results: [] },
     });
+  }
+
+  /**
+   * TMDB's own "more like this" for a title: its recommendations, or its similar titles (keyword
+   * based) when it has no recommendations. Best first, with posters.
+   */
+  async moreLikeGet(media: 'movie' | 'tv', id: number): Promise<ITmdbTitleCard[]> {
+    const list = async (kind: 'recommendations' | 'similar') => {
+      const row = await this.get<{ results?: any[] }>(`/${media}/${id}/${kind}`);
+      return (row.results || [])
+        .filter((item) => Number.isInteger(item?.id))
+        .map((item): ITmdbTitleCard => ({
+          tmdbId: item.id,
+          title: String(item.title || item.name || ''),
+          year: this.yearFrom(item.release_date || item.first_air_date),
+          posterPath: item.poster_path || null,
+        }));
+    };
+    const recs = await list('recommendations');
+    return recs.length ? recs : list('similar');
   }
 
   /** A collection's films (all of them, not only the library's), with release dates. */

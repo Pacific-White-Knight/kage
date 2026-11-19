@@ -55,6 +55,8 @@ export interface INativeProps extends ViewProps {
   onProgress?: (event: NativeEvent<{ positionSeconds: number; durationSeconds: number; bufferedSeconds: number }>) => void;
   onTracks?: (event: NativeEvent<{ tracks: INativeTrack[] }>) => void;
   onPlaybackError?: (event: NativeEvent<{ code: string; message: string }>) => void;
+  /** The first video frame of the source is on screen. */
+  onFirstFrame?: (event: NativeEvent<Record<string, never>>) => void;
 }
 
 export const KagePlayerNativeView: ComponentType<INativeProps> = requireNativeView('KagePlayer');

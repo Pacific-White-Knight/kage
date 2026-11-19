@@ -6,12 +6,13 @@ import { ReactNode, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 
 import { castTone, toneArt } from '@/lib/art';
-import { collectionCard } from '@/lib/cards';
+import { collectionCard, personOpen } from '@/lib/cards';
+import { useOffline } from '@/lib/connectivity';
 import { hueFor } from '@/lib/tone';
 import { colors, fonts } from '@/theme';
 
 import { Art } from './Art';
-import { BackIcon, MoreIcon, StarGlyph } from './icons';
+import { BackIcon, StarGlyph } from './icons';
 import { IPosterCard, PosterCard, PosterCardSkeleton } from './PosterCard';
 import { useToast } from './Toast';
 import { SectionHeader, Soon, TextAction } from './ui';
@@ -19,8 +20,8 @@ import { SectionHeader, Soon, TextAction } from './ui';
 /** Below this width the poster sits above the text instead of beside it. */
 export const DETAIL_STACK_WIDTH = 640;
 
-/** The sticky back and ⋯ buttons over the top of a detail page. */
-export const DetailChrome = ({ onMore }: { onMore?: () => void }) => (
+/** The sticky back button over the top of a detail page (its ⋯ is with the header's buttons). */
+export const DetailChrome = () => (
   <View style={styles.chrome}>
     <Pressable
       onPress={() => (router.canGoBack() ? router.back() : router.navigate('/'))}
@@ -30,11 +31,6 @@ export const DetailChrome = ({ onMore }: { onMore?: () => void }) => (
     >
       <BackIcon />
     </Pressable>
-    {onMore ? (
-      <Pressable onPress={onMore} style={({ pressed }) => [styles.round, pressed && styles.roundPressed]} accessibilityRole="button" accessibilityLabel="More">
-        <MoreIcon size={18} />
-      </Pressable>
-    ) : null}
   </View>
 );
 
@@ -43,23 +39,26 @@ const BACKDROP_RATIO = 9 / 16;
 
 /**
  * The detail header: backdrop (or its radial placeholder) under the design's two gradients, the
- * 220 px poster with what's under it, and the text column.
+ * 220 px poster (or `art`, `artWidth` wide: an episode's still) with what's under it, and the text
+ * column.
  *
  * The backdrop keeps its own 16:9 shape, full width and pinned to the top, and fades into the page
  * at its bottom edge. It is never scaled up to the header's height: the header is usually taller
  * than 16:9 (always in portrait), and covering it zoomed into the middle of the image. A header
  * shorter than the image cuts off its bottom, never its sides.
  */
-export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, children }: {
+export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, art, artWidth, children }: {
   title: string;
   backdropUrl: string | null | undefined;
   posterUrl: string | null | undefined;
   width: number;
   belowPoster?: ReactNode;
+  art?: ReactNode;
+  artWidth?: number;
   children: ReactNode;
 }) => {
   const stacked = width < DETAIL_STACK_WIDTH;
-  const posterWidth = stacked ? 160 : 220;
+  const posterWidth = art && artWidth ? artWidth : stacked ? 160 : 220;
   const hue = hueFor(title);
   return (
     <View style={styles.hero}>
@@ -81,9 +80,11 @@ export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, 
       <LinearGradient colors={['#0B0B0D', '#0B0B0D00']} locations={[0, 0.5]} start={{ x: 0.5, y: 1 }} end={{ x: 0.5, y: 0 }} style={StyleSheet.absoluteFill} />
       <View style={[styles.heroInner, stacked && styles.heroInnerStacked]}>
         <View style={[styles.posterCol, { width: posterWidth }]}>
-          <Art url={posterUrl} width={posterWidth} tone={toneArt(hue, 0.36, 0.07)} radius={10} style={[styles.poster, { width: posterWidth, height: posterWidth * 1.5 }]}>
-            {posterUrl ? null : <Text style={styles.posterTitle} numberOfLines={5}>{title}</Text>}
-          </Art>
+          {art ?? (
+            <Art url={posterUrl} width={posterWidth} tone={toneArt(hue, 0.36, 0.07)} radius={10} style={[styles.poster, { width: posterWidth, height: posterWidth * 1.5 }]}>
+              {posterUrl ? null : <Text style={styles.posterTitle} numberOfLines={5}>{title}</Text>}
+            </Art>
+          )}
           {belowPoster}
         </View>
         <View style={[styles.textCol, stacked && styles.textColStacked]}>{children}</View>
@@ -92,13 +93,14 @@ export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, 
   );
 };
 
-/** Big title, credit line, meta + rating chip. */
-export const DetailTitle = ({ title, credit, meta, rating, narrow }: {
+/** Big title, credit line, meta + rating chip (and `chips`: an episode's quality, HDR). */
+export const DetailTitle = ({ title, credit, meta, rating, narrow, chips = [] }: {
   title: string;
   credit: string;
   meta: string[];
   rating: string | null | undefined;
   narrow: boolean;
+  chips?: string[];
 }) => (
   <>
     <Text style={[styles.title, narrow && styles.titleNarrow]}>{title}</Text>
@@ -106,6 +108,7 @@ export const DetailTitle = ({ title, credit, meta, rating, narrow }: {
     <View style={styles.metaRow}>
       {meta.filter(Boolean).map((value) => <Text key={value} style={styles.meta}>{value}</Text>)}
       {rating ? <Text style={styles.ratingChip}>{rating}</Text> : null}
+      {chips.map((chip) => <Text key={chip} style={styles.ratingChip}>{chip}</Text>)}
     </View>
   </>
 );
@@ -166,20 +169,44 @@ export const Synopsis = ({ text, lines = 4 }: { text: string | null | undefined;
   text ? <Text style={styles.synopsis} numberOfLines={lines}>{text}</Text> : null
 );
 
-export const CastRow = ({ cast }: { cast: ICastMember[] }) => (cast.length ? (
-  <View style={styles.section}>
-    <SectionHeader title="Cast" count={String(cast.length)} />
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-      {cast.map((person, index) => (
-        <View key={`${person.name}:${index}`} style={styles.castCard}>
-          <Art url={person.photoUrl} width={112} tone={castTone(index)} radius={8} style={styles.castArt} />
-          <Text style={styles.castName}>{person.name}</Text>
-          {person.role ? <Text style={styles.castRole}>{person.role}</Text> : null}
-        </View>
-      ))}
-    </ScrollView>
-  </View>
-) : null);
+/** Cast (or an episode's guest stars): each card opens the person's page (it needs the server). */
+export const CastRow = ({ cast, title = 'Cast' }: { cast: ICastMember[]; title?: string }) => {
+  const offline = useOffline();
+  const toast = useToast();
+  if (!cast.length) return null;
+  return (
+    <View style={styles.section}>
+      <SectionHeader title={title} count={String(cast.length)} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+        {cast.map((person, index) => {
+          const tmdbId = person.id;
+          return (
+            <Pressable
+              key={`${person.name}:${index}`}
+              disabled={!tmdbId}
+              onPress={() => {
+                if (!tmdbId) return;
+                if (offline) toast('People pages need a connection to your server');
+                else personOpen(tmdbId);
+              }}
+              style={styles.castCard}
+              accessibilityRole={tmdbId ? 'button' : undefined}
+              accessibilityLabel={[person.name, person.role].filter(Boolean).join(', ')}
+            >
+              {({ pressed }) => (
+                <>
+                  <Art url={person.photoUrl} width={112} tone={castTone(index)} radius={8} style={[styles.castArt, pressed && { opacity: 0.8 }]} />
+                  <Text style={styles.castName}>{person.name}</Text>
+                  {person.role ? <Text style={styles.castRole}>{person.role}</Text> : null}
+                </>
+              )}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+};
 
 /** Placeholder cards for a row that's loading, at the real cards' size. */
 const RowBones = ({ count, collection = false }: { count: number; collection?: boolean }) => (

@@ -8,16 +8,19 @@ import { ListSheet, SheetRow } from './ListSheet';
 import { useToast } from './Toast';
 
 /**
- * A detail page's ⋯ sheet (admins): Refresh metadata and Unmatch (after a confirmation) work;
- * Edit metadata and Fix match need editor screens, so they say they're coming.
+ * A detail page's ⋯ sheet (the square button after Download, as on web). `lead` rows (a show's
+ * season actions) come first, for everyone; then, for admins, Refresh metadata and Unmatch (after a
+ * confirmation) work; Edit metadata and Fix match need editor screens, so they say they're coming.
  */
-export const AdminMenu = ({ kind, id, title, sub, visible, onClose }: {
+export const AdminMenu = ({ kind, id, title, sub, visible, onClose, admin = true, lead = [] }: {
   kind: 'movie' | 'series';
   id: string;
   title: string;
   sub: string;
   visible: boolean;
   onClose: () => void;
+  admin?: boolean;
+  lead?: SheetRow[];
 }) => {
   const api = useApi();
   const toast = useToast();
@@ -53,12 +56,13 @@ export const AdminMenu = ({ kind, id, title, sub, visible, onClose }: {
     );
   };
 
-  const rows: SheetRow[] = [
+  const rows: SheetRow[] = [...lead, ...(admin ? [
+    ...(lead.length ? [{ kind: 'header' as const, label: 'Manage' }] : []),
     { label: 'Edit metadata', right: 'SOON', onPress: () => { onClose(); toast('The metadata editor is coming soon'); } },
     { label: 'Refresh metadata', onPress: refresh },
     { label: 'Fix match', right: 'SOON', onPress: () => { onClose(); toast('Fix match is coming soon'); } },
     { label: 'Unmatch', danger: true, onPress: () => { onClose(); setConfirm(true); } },
-  ];
+  ] : [])];
 
   return (
     <>

@@ -30,6 +30,13 @@ export interface IPosterCard {
  * The design's 2:3 poster card: artwork (or its tone with the title), watched ✓, unwatched badge,
  * progress bar, then the title and a mono sub line.
  */
+/** A poster grid's card width: CSS `repeat(auto-fill, minmax(min, 1fr))` inside the page's 32 px sides. */
+export const posterGridWidth = (width: number, min: number, gap: number, pad = 32) => {
+  const avail = width - pad * 2;
+  const cols = Math.max(1, Math.floor((avail + gap) / (min + gap)));
+  return Math.floor((avail - gap * (cols - 1)) / cols);
+};
+
 export const PosterCard = ({ card, width, titleSize = 16 }: { card: IPosterCard; width: number; titleSize?: number }) => {
   const showBadge = !card.watched && (card.badge || 0) > 0;
   return (

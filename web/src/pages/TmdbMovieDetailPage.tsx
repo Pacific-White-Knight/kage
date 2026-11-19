@@ -2,19 +2,26 @@ import { useEffect, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
 import { CastRow } from '../components/CastRow';
-import { TitleDetailSkeleton } from '../components/Skeleton';
+import { CollectionRow } from '../components/CollectionRow';
+import { PosterCard } from '../components/PosterCard';
+import { Row } from '../components/Row';
+import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { runtimeLabel, titleScoreChips } from '../lib/format';
-import { ITmdbMovieDetail } from '../types';
+import { IMovieCollection, ITmdbMovieDetail, ITmdbTitleCard } from '../types';
 
 /**
- * A movie that isn't in the library (/movies/tmdb/:tmdbId, from a person's filmography): the
- * library movie page's hero and cast, filled from TMDB, with nothing to play.
+ * A movie that isn't in the library (/movies/tmdb/:tmdbId, from a person's filmography or a
+ * collection): the library movie page's hero and cast, filled from TMDB, with nothing to play; its
+ * collection, and TMDB's "More like this" (none of the library's titles: each opens its TMDB page).
  */
 export const TmdbMovieDetailPage = () => {
   const { tmdbId } = useParams();
   const [data, setData] = useState<{ id: string; movie: ITmdbMovieDetail } | null>(null);
   const [failed, setFailed] = useState('');
+  /** null while loading: the rows hold their place with skeletons. */
+  const [similar, setSimilar] = useState<{ id: string; rows: ITmdbTitleCard[] } | null>(null);
+  const [collection, setCollection] = useState<{ id: string; row: IMovieCollection | null } | null>(null);
 
   useEffect(() => {
     if (!tmdbId) return;
@@ -23,6 +30,14 @@ export const TmdbMovieDetailPage = () => {
     getJson<ITmdbMovieDetail>(`/api/tmdb/movies/${encodeURIComponent(tmdbId)}`)
       .then((movie) => { if (!cancelled) setData({ id: tmdbId, movie }); })
       .catch((err: unknown) => { if (!cancelled) setFailed(err instanceof Error ? err.message : 'Couldn\'t load this movie.'); });
+    getJson<ITmdbTitleCard[]>(`/api/tmdb/movies/${encodeURIComponent(tmdbId)}/similar`).then(
+      (rows) => { if (!cancelled) setSimilar({ id: tmdbId, rows }); },
+      () => { if (!cancelled) setSimilar({ id: tmdbId, rows: [] }); },
+    );
+    getJson<IMovieCollection | null>(`/api/tmdb/movies/${encodeURIComponent(tmdbId)}/collection`).then(
+      (row) => { if (!cancelled) setCollection({ id: tmdbId, row }); },
+      () => { if (!cancelled) setCollection({ id: tmdbId, row: null }); },
+    );
     return () => { cancelled = true; };
   }, [tmdbId]);
 
@@ -37,6 +52,8 @@ export const TmdbMovieDetailPage = () => {
   const movie = data.movie;
   // In the library after all: the real page.
   if (movie.libraryId !== null) return <Navigate to={`/movies/${movie.libraryId}`} replace />;
+  const similarRows = similar?.id === tmdbId ? similar.rows : null;
+  const collectionRow = collection?.id === tmdbId ? collection.row : undefined;
 
   return (
     <div>
@@ -58,6 +75,28 @@ export const TmdbMovieDetailPage = () => {
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
+
+        {collectionRow !== undefined ? (
+          <CollectionRow collection={collectionRow} />
+        ) : movie.collection ? (
+          <PosterRowSkeleton title={movie.collection.name} count={4} />
+        ) : null}
+
+        {similarRows === null ? (
+          <PosterRowSkeleton title="More like this" />
+        ) : similarRows.length ? (
+          <Row title="More like this">
+            {similarRows.map((row) => (
+              <PosterCard
+                key={row.tmdbId}
+                to={`/movies/tmdb/${row.tmdbId}`}
+                title={row.title}
+                subtitle={row.year ? String(row.year) : ''}
+                imageUrl={row.posterUrl}
+              />
+            ))}
+          </Row>
+        ) : null}
       </main>
     </div>
   );

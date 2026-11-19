@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IEpisodeDetail, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IEpisodeDetail, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -220,6 +220,14 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
       request<{ name: string; movies: IMovieCard[]; series: ISeriesCard[] }>(`/api/search/person${queryString({ name })}`),
     /** A movie that isn't in the library, from TMDB (or its library id when it is). */
     tmdbMovie: (tmdbId: number) => request<ITmdbMovieDetail>(`/api/tmdb/movies/${tmdbId}`),
+    /** A show that isn't in the library, from TMDB (or its library id when it is). */
+    tmdbSeries: (tmdbId: number) => request<ITmdbSeriesDetail>(`/api/tmdb/tv/${tmdbId}`),
+    /** "More like this" for a movie that isn't in the library: TMDB's, none of the library's. */
+    tmdbMovieSimilar: (tmdbId: number) => request<ITmdbTitleCard[]>(`/api/tmdb/movies/${tmdbId}/similar`),
+    /** The collection of a movie that isn't in the library, or null. */
+    tmdbMovieCollection: (tmdbId: number) => request<IMovieCollection | null>(`/api/tmdb/movies/${tmdbId}/collection`),
+    /** "More like this" for a show that isn't in the library: TMDB's, none of the library's. */
+    tmdbSeriesSimilar: (tmdbId: number) => request<ITmdbTitleCard[]>(`/api/tmdb/tv/${tmdbId}/similar`),
     /** Episode page: the episode, its guest stars and crew, and the rest of its season. */
     episode: (id: string) => request<IEpisodeDetail>(`/api/episodes/${encodeURIComponent(id)}`),
     /** Person page: TMDB profile and the person's titles in the library. */

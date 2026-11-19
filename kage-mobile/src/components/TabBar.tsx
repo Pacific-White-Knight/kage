@@ -20,8 +20,9 @@ const ITEM_WIDTH = 112;
 const GAP = 8;
 
 /**
- * The design's bottom bar: 84 px, five 112 px items with a 64×32 pill behind the active icon, and a
- * gold dot on Downloads while something downloads. Items narrow on phones so all five fit.
+ * The bottom bar: 84 px, five 112 px items; the active tab's icon and label turn gold, with nothing
+ * behind them (as in KageAmp). A gold dot on Downloads while something downloads. Items narrow on
+ * phones so all five fit.
  */
 export const TabBar = ({ active }: { active: TabKey | null }) => {
   const insets = useSafeAreaInsets();
@@ -33,7 +34,7 @@ export const TabBar = ({ active }: { active: TabKey | null }) => {
       <View style={styles.row}>
         {TABS.map(([key, label, Icon]) => {
           const on = key === active;
-          const color = on ? colors.text1 : colors.text3;
+          const color = on ? colors.accent : colors.text2;
           return (
             <Pressable
               key={key}
@@ -43,7 +44,7 @@ export const TabBar = ({ active }: { active: TabKey | null }) => {
               accessibilityState={{ selected: on }}
               accessibilityLabel={label}
             >
-              <View style={[styles.pill, on && { backgroundColor: colors.accentTint }]}>
+              <View style={styles.pill}>
                 <Icon size={22} color={color} />
                 {key === 'downloads' && activeId ? <View style={styles.dot} /> : null}
               </View>

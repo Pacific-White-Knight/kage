@@ -134,6 +134,7 @@ export const SeriesDetailPage = () => {
   const titleWatched = !next;
   const leftHere = season ? season.episodes.filter((episode) => !episode.playback.watched).length : 0;
   const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
+  const seasonName = season ? season.title || `Season ${season.seasonNumber}` : '';
 
   const markEpisodes = (episodes: IEpisode[], watched: boolean) => {
     void Promise.all(episodes.map((episode) => putJson('/api/watched', { itemKind: 'episode', itemId: episode.id, watched }))).then(load);
@@ -169,7 +170,7 @@ export const SeriesDetailPage = () => {
           : ''}
         synopsis={series.overview}
         cast={series.cast}
-        more={admin ? (
+        more={admin || season || versions.length > 1 ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
               type="button"
@@ -195,10 +196,27 @@ export const SeriesDetailPage = () => {
                     <div className="mx-1 my-1.5 h-px bg-line" />
                   </>
                 ) : null}
-                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
-                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
-                <div className="mx-1 my-1.5 h-px bg-line" />
-                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
+                {season ? (
+                  <>
+                    <div className="px-3 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-text-3">{seasonName}</div>
+                    <button
+                      type="button"
+                      className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3"
+                      onClick={() => { setMoreOpen(false); markEpisodes(season.episodes, !allWatched); }}
+                    >
+                      {allWatched ? 'Mark season unwatched' : 'Mark season watched'}
+                    </button>
+                  </>
+                ) : null}
+                {admin ? (
+                  <>
+                    {season ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
+                    <div className="mx-1 my-1.5 h-px bg-line" />
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </Menu>
@@ -228,15 +246,8 @@ export const SeriesDetailPage = () => {
                     );
                   })}
                 </div>
-                <div className="ml-auto flex items-center gap-4 pb-2">
+                <div className="ml-auto flex items-center pb-2">
                   <span className="whitespace-nowrap font-mono text-xs text-text-3">{season.episodes.length} episodes</span>
-                  <button
-                    type="button"
-                    className="flex h-8 items-center whitespace-nowrap rounded border border-line px-3 text-[13px] hover:bg-surface-2"
-                    onClick={() => markEpisodes(season.episodes, !allWatched)}
-                  >
-                    {allWatched ? 'Mark season unwatched' : 'Mark season watched'}
-                  </button>
                 </div>
               </div>
             ) : (
@@ -271,13 +282,6 @@ export const SeriesDetailPage = () => {
                   <span className="font-mono text-xs text-text-3">
                     {season.episodes.length} episodes{leftHere ? ` · ${leftHere} unwatched` : ' · watched'}
                   </span>
-                  <button
-                    type="button"
-                    className="ml-auto flex h-8 items-center whitespace-nowrap rounded border border-line px-3 text-[13px] hover:bg-surface-2"
-                    onClick={() => markEpisodes(season.episodes, !allWatched)}
-                  >
-                    {allWatched ? 'Mark season unwatched' : 'Mark season watched'}
-                  </button>
                 </div>
               </div>
             )}

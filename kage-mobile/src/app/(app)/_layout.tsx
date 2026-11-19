@@ -36,6 +36,9 @@ const Shell = () => {
         <Stack.Screen name="movie/[id]" />
         <Stack.Screen name="movie/tmdb/[tmdbId]" />
         <Stack.Screen name="show/[id]" />
+        <Stack.Screen name="show/tmdb/[tmdbId]" />
+        <Stack.Screen name="episode/[id]" />
+        <Stack.Screen name="person/[id]" />
         <Stack.Screen name="settings" />
         {/* Full screen, no slide-in: the player rotates to landscape as it opens. */}
         <Stack.Screen name="play" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />

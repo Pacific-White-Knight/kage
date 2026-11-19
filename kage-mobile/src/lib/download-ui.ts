@@ -15,7 +15,7 @@ export interface IDlButtonState {
   /** "34%", or "II" when everything left is paused. */
   pct: string;
   pctColor: string;
-  /** The season link's text. */
+  /** The download row's text in a season's ⋯ menu. */
   label: string;
   color: string;
   /** Files of the set not finished yet. */

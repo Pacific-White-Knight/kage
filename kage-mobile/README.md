@@ -130,6 +130,18 @@ Known gaps:
 
 - **Styled ASS subtitles** show as plain text in ExoPlayer.
 - **Dolby Vision** isn't supported on Samsung phones. Most DV files also carry HDR10, which plays.
+- **DivX / Xvid** (MPEG-4 Part 2, mostly AVI; e.g. ALF): Android lists an MPEG-4 decoder, but these
+  play sound with a black picture and no error. Streaming handles it three ways:
+  - The server converts MPEG-4 Part 2 for the mobile app unless it's plain Simple Profile outside
+    AVI (`TranscodeService.deviceCanDecode`).
+  - The player converts if no frame shows within 4 s of playing, or no video track is picked
+    (`onFirstFrame` / `onTracks` in `play.tsx`).
+  - Quality has "Convert on server" (full size, H.264) whenever a file plays direct.
+
+  **To do: downloads.** A download is the original file, so these still play sound only offline.
+  Downloading one should force a conversion first, so the tablet gets an H.264 copy, not the
+  original. It needs the server's convert-to-file, the same missing piece as 1080p / 720p downloads.
+  Until then, the download confirm sheet could at least warn that the file won't play offline.
 
 The server's `profile=native` playback mode (`GET /api/playback/:fileId?profile=native`) always
 answers with the direct stream. `IVideoPlayback.mode` and `VideoSource.hls` are already there for a

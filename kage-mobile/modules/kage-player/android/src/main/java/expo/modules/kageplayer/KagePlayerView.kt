@@ -49,6 +49,8 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
   private val onProgress by EventDispatcher()
   private val onTracks by EventDispatcher()
   private val onPlaybackError by EventDispatcher()
+  /** The picture's first frame is on screen (per source). The app's "sound but no picture" check. */
+  private val onFirstFrame by EventDispatcher()
 
   private val playerView = PlayerView(context).apply {
     layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -201,6 +203,7 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
         stateEmit()
       }
       override fun onTracksChanged(tracks: Tracks) = tracksEmit(tracks)
+      override fun onRenderedFirstFrame() = onFirstFrame(mapOf<String, Any>())
       override fun onPlayerError(error: PlaybackException) {
         onPlaybackError(mapOf("code" to error.errorCodeName, "message" to (error.message ?: error.errorCodeName)))
       }

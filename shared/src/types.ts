@@ -81,6 +81,17 @@ export interface ICastMember {
 /** /api/tmdb/movies/:id: a movie page from TMDB, or where it is when it's in the library. */
 export type ITmdbMovieDetail = { libraryId: string } | (IMovieCard & { libraryId: null });
 
+/** /api/tmdb/tv/:id: a show page from TMDB (no seasons), or where it is when it's in the library. */
+export type ITmdbSeriesDetail = { libraryId: string } | (ISeriesCard & { libraryId: null });
+
+/** A TMDB page's "More like this" card (not in the library): opens that title's TMDB page. */
+export interface ITmdbTitleCard {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+}
+
 /** What one person did in one title. */
 export interface IPersonRole {
   /** Character name(s), e.g. "Neo" or "Maya / Mentor"; '' for crew-only or unnamed parts. */

@@ -56,6 +56,8 @@ const VIDEO_QUALITY: IVideoQuality[] = [
   { id: '720', label: '720p', height: 720, bitrateKbps: 4000 },
   { id: '480', label: '480p', height: 480, bitrateKbps: 1500 },
 ];
+/** Mobile only: the original's size, always converted (see convertOption). */
+const CONVERT_QUALITY: IVideoQuality = { id: 'convert', label: 'Convert on server', height: null, bitrateKbps: null };
 
 interface IVideoEncoder {
   name: string;
@@ -94,7 +96,16 @@ export class TranscodeService implements OnModuleDestroy {
 
   qualityParse(raw?: string): IVideoQuality {
     const id = (raw || 'original').toLowerCase();
+    if (id === CONVERT_QUALITY.id) return CONVERT_QUALITY;
     return VIDEO_QUALITY.find((row) => row.id === id) || VIDEO_QUALITY[0];
+  }
+
+  /**
+   * The mobile app's "Convert on server": the original's size, converted to H.264 anyway, for a
+   * file the device says it decodes but doesn't (sound, no picture). Only offered with direct play.
+   */
+  convertOption(file: MediaFile): IQualityOption {
+    return { id: CONVERT_QUALITY.id, label: CONVERT_QUALITY.label, sub: `${this.sourceLabel(file)} · if the picture doesn’t play` };
   }
 
   /** `convertedLabel`: what Original says when the server has to convert it (the mobile app). */
@@ -151,10 +162,19 @@ export class TranscodeService implements OnModuleDestroy {
    * The device decodes this file's video itself: it has a decoder for the codec that is big enough
    * (either orientation), does 10-bit when the file is, and its screen shows the file's HDR.
    * Audio never decides: the app's FFmpeg plays every audio codec.
+   *
+   * MPEG-4 Part 2 only as plain Simple Profile outside AVI (phone-camera files). Android lists an
+   * MPEG-4 decoder, but DivX / Xvid (Advanced Simple Profile, AVI) plays sound with no picture and
+   * no error (ALF on a Galaxy Tab), so those are converted.
    */
   deviceCanDecode(file: MediaFile, caps: IDeviceCaps): boolean {
-    const decoder = caps.decoders.get((file.videoCodec || '').toLowerCase());
+    const codec = (file.videoCodec || '').toLowerCase();
+    const decoder = caps.decoders.get(codec);
     if (!decoder) return false;
+    if (codec === 'mpeg4') {
+      const avi = path.extname(file.path).toLowerCase() === '.avi';
+      if (avi || this.videoStream(file)?.profile !== 'Simple Profile') return false;
+    }
     if (file.hdrKind && file.hdrKind !== HdrKind.NONE && !caps.hdr.has(file.hdrKind)) return false;
     const w = file.width || 0;
     const h = file.height || 0;
@@ -169,13 +189,17 @@ export class TranscodeService implements OnModuleDestroy {
 
   /** 10- or 12-bit video (pix_fmt yuv420p10le and the like), from the stored ffprobe output. */
   private videoHighBitDepth(file: MediaFile): boolean {
-    if (!file.ffprobeJson) return false;
+    return /p(10|12)/.test(this.videoStream(file)?.pix_fmt || '');
+  }
+
+  /** The first video stream of the stored ffprobe output. */
+  private videoStream(file: MediaFile): { pix_fmt?: string; profile?: string } | null {
+    if (!file.ffprobeJson) return null;
     try {
-      const probe = JSON.parse(file.ffprobeJson) as { streams?: { codec_type?: string; pix_fmt?: string }[] };
-      const video = probe.streams?.find((stream) => stream.codec_type === 'video');
-      return /p(10|12)/.test(video?.pix_fmt || '');
+      const probe = JSON.parse(file.ffprobeJson) as { streams?: { codec_type?: string; pix_fmt?: string; profile?: string }[] };
+      return probe.streams?.find((stream) => stream.codec_type === 'video') ?? null;
     } catch {
-      return false;
+      return null;
     }
   }
 

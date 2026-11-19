@@ -19,24 +19,17 @@ export interface IDownloadPart {
 }
 
 /**
- * The design's download button for a movie, show, season or episode (`dlBtn`): the download icon,
- * then a live percentage (gold while downloading, grey when queued or paused, "II" when paused),
- * then the gold saved mark; red when it failed (tap to retry). A finished one opens "Remove
- * download"; a busy one leads to the Downloads tab.
- *
- * - `hero`: the 52 px square on the detail header;
- * - `row`: the 44 px round button on an episode row;
- * - `season`: the "Download season" link over the episode list.
+ * What pressing a download control does, for a movie, show, season or episode: a finished one opens
+ * "Remove download"; a failed one retries; a busy one leads to the Downloads tab; otherwise it starts.
  *
  * Starting a download of more than one file (a season, a whole show) asks first: what's in it,
  * how big it is against the tablet's free space, and Cancel. `parts` (a show's seasons) are listed
  * in that sheet, each one downloadable on its own.
+ *
+ * Render `sheets` somewhere on the page; `press` opens them as needed. Used by DownloadButton and
+ * by a show's season ⋯ menu.
  */
-export const DownloadButton = ({ request, variant, parts }: {
-  request: IEnqueue | null;
-  variant: 'hero' | 'row' | 'season';
-  parts?: IDownloadPart[];
-}) => {
+export const useDownloadAction = (request: IEnqueue | null, parts?: IDownloadPart[]) => {
   const { items, activeId, storage, enqueue, remove, retry } = useDownloads();
   const { offline } = useConnectivity();
   const toast = useToast();
@@ -118,6 +111,36 @@ export const DownloadButton = ({ request, variant, parts }: {
   };
   const ask = confirm ? confirmSheet() : null;
 
+  const sheets = (
+    <>
+      <ListSheet
+        visible={sheet}
+        title={label}
+        sub="Downloaded to this tablet"
+        rows={[{ label: 'Remove download', danger: true, onPress: () => { setSheet(false); remove(st.present, label); } }]}
+        onClose={() => setSheet(false)}
+      />
+      <ListSheet visible={Boolean(ask)} title={`Download ${label}?`} sub={ask?.sub} rows={ask?.rows || []} onClose={() => setConfirm(false)} />
+    </>
+  );
+  return { st, press: onPress, sheets };
+};
+
+/**
+ * The design's download button for a movie, show or episode (`dlBtn`): the download icon, then a
+ * live percentage (gold while downloading, grey when queued or paused, "II" when paused), then the
+ * gold saved mark; red when it failed (tap to retry). Pressing it: useDownloadAction.
+ *
+ * - `hero`: the 52 px square on the detail header;
+ * - `row`: the 44 px round button on an episode row.
+ */
+export const DownloadButton = ({ request, variant, parts }: {
+  request: IEnqueue | null;
+  variant: 'hero' | 'row';
+  parts?: IDownloadPart[];
+}) => {
+  const { st, press: onPress, sheets } = useDownloadAction(request, parts);
+
   const a11y = st.done ? 'Downloaded' : st.fail ? 'Download failed, retry' : st.busy ? `Downloading, ${st.pct}` : 'Download';
   const glyph = (iconSize: number, iconColor: string) => (
     <>
@@ -130,12 +153,7 @@ export const DownloadButton = ({ request, variant, parts }: {
 
   return (
     <>
-      {variant === 'season' ? (
-        <Pressable onPress={onPress} style={styles.season} accessibilityRole="button" accessibilityLabel={st.label}>
-          {st.none ? <DownloadIcon size={16} color={st.color} width={2.2} /> : null}
-          <Text style={[styles.seasonText, { color: st.color }]}>{st.label}</Text>
-        </Pressable>
-      ) : variant === 'hero' ? (
+      {variant === 'hero' ? (
         <Pressable
           onPress={onPress}
           style={({ pressed }) => [styles.hero, pressed && { backgroundColor: '#ffffff2e' }]}
@@ -154,14 +172,7 @@ export const DownloadButton = ({ request, variant, parts }: {
           {glyph(20, colors.text2)}
         </Pressable>
       )}
-      <ListSheet
-        visible={sheet}
-        title={label}
-        sub="Downloaded to this tablet"
-        rows={[{ label: 'Remove download', danger: true, onPress: () => { setSheet(false); remove(st.present, label); } }]}
-        onClose={() => setSheet(false)}
-      />
-      <ListSheet visible={Boolean(ask)} title={`Download ${label}?`} sub={ask?.sub} rows={ask?.rows || []} onClose={() => setConfirm(false)} />
+      {sheets}
     </>
   );
 };
@@ -172,6 +183,4 @@ const styles = StyleSheet.create({
   },
   row: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
   pct: { fontFamily: fonts.mono, fontSize: 11 },
-  season: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
-  seasonText: { fontFamily: fonts.uiMedium, fontSize: 14 },
 });

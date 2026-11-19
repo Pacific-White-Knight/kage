@@ -153,7 +153,7 @@ class KagePlayerModule : Module() {
     AsyncFunction("videoCapabilities") { KageCodecs.capabilities(context) }
 
     View(KagePlayerView::class) {
-      Events("onPlaybackState", "onProgress", "onTracks", "onPlaybackError")
+      Events("onPlaybackState", "onProgress", "onTracks", "onPlaybackError", "onFirstFrame")
 
       Prop("source") { view: KagePlayerView, source: VideoSource? -> view.sourceSet(source) }
       Prop("paused") { view: KagePlayerView, paused: Boolean -> view.pausedSet(paused) }

@@ -1,4 +1,4 @@
-import type { IMovieCard, IMovieCollectionItem, ISeriesCard } from '@media-ninja/shared';
+import type { IMovieCard, IMovieCollectionItem, ISeriesCard, ITmdbTitleCard } from '@media-ninja/shared';
 import { router } from 'expo-router';
 
 import type { IPosterCard } from '@/components/PosterCard';
@@ -6,7 +6,12 @@ import type { IPosterCard } from '@/components/PosterCard';
 import { hoursMinutes, inProgress, ratioOf, seasonsText } from './video';
 
 export const movieOpen = (id: string) => router.push({ pathname: '/movie/[id]', params: { id } });
-export const showOpen = (id: string) => router.push({ pathname: '/show/[id]', params: { id } });
+/** `season`: the season the episode list opens on. */
+export const showOpen = (id: string, season?: number) =>
+  router.push({ pathname: '/show/[id]', params: season == null ? { id } : { id, season: String(season) } });
+export const episodeOpen = (id: string) => router.push({ pathname: '/episode/[id]', params: { id } });
+/** `tmdbId`: the TMDB person id (cast cards carry it). */
+export const personOpen = (tmdbId: number) => router.push({ pathname: '/person/[id]', params: { id: String(tmdbId) } });
 
 /**
  * Movie poster card: "2024 · 2h 46m", or "2016 · Same director" in "More like this" (why it was
@@ -43,6 +48,17 @@ export const showCard = (show: ISeriesCard): IPosterCard => {
 
 /** A movie that isn't in the library: its page filled from TMDB. */
 export const tmdbMovieOpen = (tmdbId: number) => router.push({ pathname: '/movie/tmdb/[tmdbId]', params: { tmdbId: String(tmdbId) } });
+/** A show that isn't in the library: its page filled from TMDB. */
+export const tmdbShowOpen = (tmdbId: number) => router.push({ pathname: '/show/tmdb/[tmdbId]', params: { tmdbId: String(tmdbId) } });
+
+/** A TMDB page's "More like this" card (never in the library): opens that title's TMDB page. */
+export const tmdbCard = (row: ITmdbTitleCard, kind: 'movie' | 'show'): IPosterCard => ({
+  key: `tmdb:${row.tmdbId}`,
+  title: row.title,
+  sub: row.year ? String(row.year) : '',
+  url: row.posterUrl,
+  onPress: () => (kind === 'movie' ? tmdbMovieOpen(row.tmdbId) : tmdbShowOpen(row.tmdbId)),
+});
 
 /**
  * A film of the movie's collection: this movie gets the "Viewing" outline and doesn't open; a film

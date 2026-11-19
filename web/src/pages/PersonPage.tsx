@@ -49,8 +49,11 @@ const kindLabel = (row: IPersonCredit) => {
   if (row.kind === 'movie') return 'Movie';
   return row.episodes ? `TV · ${row.episodes} episode${row.episodes === 1 ? '' : 's'}` : 'TV';
 };
-/** A movie we don't have opens its TMDB-filled page; TV we don't have isn't a link (yet). */
-const titlePath = (row: IPersonCredit) => (row.kind === 'movie' && row.tmdbId ? `/movies/tmdb/${row.tmdbId}` : undefined);
+/** A title we don't have opens its TMDB-filled page. */
+const titlePath = (row: IPersonCredit) => {
+  if (!row.tmdbId) return undefined;
+  return row.kind === 'movie' ? `/movies/tmdb/${row.tmdbId}` : `/tv/tmdb/${row.tmdbId}`;
+};
 
 const HERO_FADE = 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)';
 

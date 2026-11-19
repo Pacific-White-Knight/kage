@@ -209,6 +209,30 @@ export class LibraryController {
     return this.library.tmdbMovieGet(id);
   }
 
+  /** "More like this" for a movie not in the library: TMDB's, without the library's titles. */
+  @Get('tmdb/movies/:id/similar')
+  tmdbMovieSimilar(@Param('id') id: string) {
+    return this.library.tmdbMoreLike('movie', id);
+  }
+
+  /** The collection of a movie not in the library (null when it has none). */
+  @Get('tmdb/movies/:id/collection')
+  tmdbMovieCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.tmdbMovieCollection(id, user.id);
+  }
+
+  /** "More like this" for a show not in the library: TMDB's, without the library's titles. */
+  @Get('tmdb/tv/:id/similar')
+  tmdbSeriesSimilar(@Param('id') id: string) {
+    return this.library.tmdbMoreLike('tv', id);
+  }
+
+  /** A show not in the library, from TMDB ({ libraryId } when it is in the library). */
+  @Get('tmdb/tv/:id')
+  tmdbSeries(@Param('id') id: string) {
+    return this.library.tmdbSeriesGet(id);
+  }
+
   /** Person page: TMDB profile and the person's titles in the library. */
   @Get('people/:id')
   person(@Param('id') id: string, @CurrentUser() user: IAuthUser) {

@@ -13,6 +13,7 @@ import { WhoIsWatchingPage } from './pages/WhoIsWatchingPage';
 import { MovieDetailPage } from './pages/MovieDetailPage';
 import { MoviesPage } from './pages/MoviesPage';
 import { TmdbMovieDetailPage } from './pages/TmdbMovieDetailPage';
+import { TmdbSeriesDetailPage } from './pages/TmdbSeriesDetailPage';
 import { MusicPage } from './pages/MusicPage';
 import { PersonPage } from './pages/PersonPage';
 import { PlaylistPage } from './pages/PlaylistPage';
@@ -56,6 +57,7 @@ export const App = () => {
         <Route path="/movies/tmdb/:tmdbId" element={<TmdbMovieDetailPage />} />
         <Route path="/tv" element={<TvPage />} />
         <Route path="/tv/:id" element={<SeriesDetailPage />} />
+        <Route path="/tv/tmdb/:tmdbId" element={<TmdbSeriesDetailPage />} />
         <Route path="/episodes/:id" element={<EpisodeDetailPage />} />
         <Route path="/music" element={<MusicPage />} />
         <Route path="/music/albums/:id" element={<AlbumDetailPage />} />

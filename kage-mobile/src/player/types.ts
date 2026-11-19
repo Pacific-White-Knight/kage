@@ -64,4 +64,6 @@ export interface IVideoSurfaceProps {
   onProgress?: (progress: IVideoProgress) => void;
   onTracks?: (tracks: IVideoTrack[]) => void;
   onError?: (message: string, code: string) => void;
+  /** The source's first video frame is on screen (never, when the picture can't be decoded). */
+  onFirstFrame?: () => void;
 }

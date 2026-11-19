@@ -4,8 +4,10 @@ import { useEffect } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import {
-  ActionButton, CastRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, Synopsis,
+  ActionButton, CastRow, CollectionRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow,
+  SimilarRow, Synopsis,
 } from '@/components/detail';
+import { tmdbCard } from '@/lib/cards';
 import { LoadState } from '@/components/ui';
 import { useOffline } from '@/lib/connectivity';
 import { useApi } from '@/lib/session';
@@ -13,8 +15,9 @@ import { hoursMinutes } from '@/lib/video';
 import { colors, fonts } from '@/theme';
 
 /**
- * A movie that isn't in the library (from a collection row), filled from TMDB: the movie page's
- * header, synopsis and cast, with nothing to play. One that is in the library opens its real page.
+ * A movie that isn't in the library (from a collection row or a person), filled from TMDB: the
+ * movie page's header, synopsis and cast, with nothing to play; its collection, and TMDB's "More
+ * like this" (none of the library's titles). One that is in the library opens its real page.
  */
 export const TmdbMovieScreen = () => {
   const { tmdbId } = useLocalSearchParams<{ tmdbId: string }>();
@@ -27,6 +30,9 @@ export const TmdbMovieScreen = () => {
     enabled: !offline && Number(tmdbId) > 0,
   });
   const libraryId = data?.libraryId ?? null;
+  const ready = !offline && Number(tmdbId) > 0;
+  const similar = useQuery({ queryKey: ['tmdb-movie', tmdbId, 'similar'], queryFn: () => api.tmdbMovieSimilar(Number(tmdbId)), enabled: ready });
+  const collection = useQuery({ queryKey: ['tmdb-movie', tmdbId, 'collection'], queryFn: () => api.tmdbMovieCollection(Number(tmdbId)), enabled: ready });
 
   useEffect(() => {
     if (libraryId) router.replace({ pathname: '/movie/[id]', params: { id: libraryId } });
@@ -68,7 +74,9 @@ export const TmdbMovieScreen = () => {
           <Synopsis text={movie.overview} />
         </DetailHero>
         <CastRow cast={movie.cast || []} />
-        <View style={styles.bottom} />
+        <CollectionRow collection={collection.isPending ? undefined : collection.data ?? null} name={movie.collection?.name} />
+        <SimilarRow cards={similar.isPending ? null : (similar.data || []).map((row) => tmdbCard(row, 'movie'))} />
+        {similar.data && !similar.data.length ? <View style={styles.bottom} /> : null}
       </ScrollView>
       <DetailChrome />
     </View>

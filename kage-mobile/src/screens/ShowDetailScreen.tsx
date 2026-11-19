@@ -8,13 +8,15 @@ import { AdminMenu } from '@/components/AdminMenu';
 import {
   ActionButton, CastRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, SimilarRow, Synopsis,
 } from '@/components/detail';
-import { DownloadButton } from '@/components/DownloadButton';
+import { DownloadButton, useDownloadAction } from '@/components/DownloadButton';
 import { EpisodeRow } from '@/components/EpisodeRow';
-import { CheckGlyph, PlayGlyph } from '@/components/icons';
+import { CheckGlyph, MoreIcon, PlayGlyph } from '@/components/icons';
+import type { SheetRow } from '@/components/ListSheet';
 import { useToast } from '@/components/Toast';
 import { LoadState, ProgressLine } from '@/components/ui';
-import { showCard } from '@/lib/cards';
+import { episodeOpen, showCard } from '@/lib/cards';
 import { useOffline } from '@/lib/connectivity';
+import { fileSizes } from '@/lib/download-ui';
 import { IEnqueue, useDownloads } from '@/lib/downloads';
 import { downloadedTitles, similarAmong } from '@/lib/offline-library';
 import { offlineRefreshDetail, storedShow, useOfflineIndex } from '@/lib/offline-store';
@@ -22,7 +24,7 @@ import { watchedSave } from '@/lib/pending-sync';
 import { playOpen } from '@/lib/play';
 import { useApi, useSession } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
-import { IEpisodeRef, inProgress, nextUp, seasonLabel, seasonsOrdered, seasonsText, showYears } from '@/lib/video';
+import { IEpisodeRef, inProgress, nextUp, seasonLabel, seasonsOrdered, seasonsText, showYears, sizeText } from '@/lib/video';
 import { colors, fonts } from '@/theme';
 
 /** Runs `task` over `items`, a few at a time. */
@@ -45,12 +47,73 @@ const episodePlay = (episode: IEpisode, fromStart = false) => {
 const NOT_HERE = 'Not on this tablet · needs a connection to your server';
 
 /**
+ * The header's square ⋯ (after Download) and its sheet: the picked season's actions (download it or
+ * follow its download, mark it watched or unwatched) for everyone, then the admin rows.
+ */
+const ShowMenu = ({ show, admin, seasonName, request, done, onWatched }: {
+  show: ISeriesCard;
+  admin: boolean;
+  /** "Season 2", or null when the show has no seasons. */
+  seasonName: string | null;
+  request: IEnqueue | null;
+  /** Every episode of the season is watched. */
+  done: boolean;
+  onWatched: () => void;
+}) => {
+  const [open, setOpen] = useState(false);
+  const { st, press, sheets } = useDownloadAction(request);
+  const close = (then: () => void) => () => { setOpen(false); then(); };
+
+  const count = request?.fileIds.length ?? 0;
+  const sizes = open && request ? fileSizes(request) : {};
+  const bytes = (request?.fileIds || []).reduce((sum, fileId) => sum + (sizes[fileId] || 0), 0);
+  const downloadSub = st.done ? 'On this tablet · tap to remove'
+    : st.busy ? 'Open Downloads'
+      : count ? [`${count} episode${count === 1 ? '' : 's'}`, bytes ? sizeText(bytes) : ''].filter(Boolean).join(' · ')
+        : 'No files to download';
+
+  if (!seasonName && !admin) return null;
+  const seasonRows: SheetRow[] = seasonName ? [
+    { kind: 'header', label: seasonName },
+    {
+      label: st.done ? 'Remove download' : st.label,
+      sub: downloadSub,
+      danger: st.done || st.fail,
+      accent: st.none && count > 0,
+      dim: st.none && !count,
+      onPress: close(press),
+    },
+    { label: done ? 'Mark season unwatched' : 'Mark season watched', onPress: close(onWatched) },
+  ] : [];
+
+  return (
+    <>
+      <ActionButton label="More" square onPress={() => setOpen(true)}>
+        <MoreIcon size={18} />
+      </ActionButton>
+      <AdminMenu
+        kind="series"
+        id={show.id}
+        title={show.title}
+        sub={showYears(show)}
+        visible={open}
+        onClose={() => setOpen(false)}
+        admin={admin}
+        lead={seasonRows}
+      />
+      {sheets}
+    </>
+  );
+};
+
+/**
  * A show: header, Play next episode, seasons and episodes, downloads (show, season, episode), cast
  * and more like this. Offline it shows the copy saved with the downloads; episodes that aren't on
  * this tablet are dimmed.
  */
 export const ShowDetailScreen = () => {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `season`: opened from an episode page's "Season 2" link.
+  const { id, season: seasonParam } = useLocalSearchParams<{ id: string; season?: string }>();
   const api = useApi();
   const { state } = useSession();
   const toast = useToast();
@@ -68,8 +131,7 @@ export const ShowDetailScreen = () => {
   });
   const similarOnline = useQuery({ queryKey: ['show', id, 'similar'], queryFn: () => api.seriesSimilar(id), enabled: !offline });
   const show = offline ? storedShow(index, id) ?? fetched : fetched;
-  const [picked, setPicked] = useState<number | null>(null);
-  const [menu, setMenu] = useState(false);
+  const [picked, setPicked] = useState<number | null>(seasonParam ? Number(seasonParam) : null);
   useFocusEffect(useCallback(() => { void refetch(); }, [refetch]));
 
   const admin = state.status === 'signedIn' && state.user.role === 'admin';
@@ -143,6 +205,11 @@ export const ShowDetailScreen = () => {
     if (offline && !next) toast('No episodes on this tablet');
     else if (!next || !episodePlay(next.episode)) toast('None of this show’s episodes has a file on the server');
   };
+  /** The row: the episode page (it needs the server, so offline the row plays, as before). */
+  const episodeOpenOrPlay = (episode: IEpisode) => {
+    if (offline) episodeTap(episode);
+    else episodeOpen(episode.id);
+  };
   const episodeTap = (episode: IEpisode) => {
     if (offline && episode.files[0] && !here(episode)) toast(NOT_HERE);
     else if (!episodePlay(episode)) toast('This episode isn’t in your library');
@@ -211,6 +278,18 @@ export const ShowDetailScreen = () => {
               request={request(episodes, show.title)}
               parts={seasons.map((row) => ({ label: seasonLabel(row.seasonNumber), fileIds: request(row.episodes, '').fileIds }))}
             />
+            <ShowMenu
+              show={show}
+              admin={admin}
+              seasonName={season ? seasonLabel(season.seasonNumber) : null}
+              request={season ? request(seasonEpisodes, `${show.title} · ${seasonLabel(season.seasonNumber)}`) : null}
+              done={seasonDone}
+              onWatched={() => {
+                if (season) {
+                  watchedSet(seasonEpisodes, !seasonDone, `Marked ${seasonLabel(season.seasonNumber)} as ${seasonDone ? 'unwatched' : 'watched'}`);
+                }
+              }}
+            />
           </View>
           <Synopsis text={show.overview} />
         </DetailHero>
@@ -219,24 +298,6 @@ export const ShowDetailScreen = () => {
           <View style={styles.epHead}>
             <Text style={styles.epTitle}>Episodes</Text>
             <Text style={styles.epCount}>{seasonEpisodes.length} episodes</Text>
-            <View style={styles.epActions}>
-              <DownloadButton
-                variant="season"
-                request={season ? request(seasonEpisodes, `${show.title} · ${seasonLabel(season.seasonNumber)}`) : null}
-              />
-              <View style={styles.epDivider} />
-              <Pressable
-                onPress={() => season && watchedSet(
-                  seasonEpisodes,
-                  !seasonDone,
-                  `Marked ${seasonLabel(season.seasonNumber)} as ${seasonDone ? 'unwatched' : 'watched'}`,
-                )}
-                style={styles.epAction}
-                accessibilityRole="button"
-              >
-                <Text style={styles.epActionText}>{seasonDone ? 'Mark season unwatched' : 'Mark season watched'}</Text>
-              </Pressable>
-            </View>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.seasons}>
             {seasons.map((row) => {
@@ -264,6 +325,7 @@ export const ShowDetailScreen = () => {
                 stillWidth={narrow ? 128 : 208}
                 dim={offline && !here(episode)}
                 download={request([episode], `${show.title} S${season?.seasonNumber ?? 0} · E${episode.episodeNumber}`)}
+                onOpen={() => episodeOpenOrPlay(episode)}
                 onPlay={() => episodeTap(episode)}
                 onToggle={() => watchedSet([episode], !episode.playback.watched)}
               />
@@ -275,17 +337,7 @@ export const ShowDetailScreen = () => {
         <SimilarRow cards={similar ? similar.map(showCard) : null} />
         {similar && !similar.length ? <View style={styles.bottom} /> : null}
       </ScrollView>
-      <DetailChrome onMore={admin ? () => setMenu(true) : undefined} />
-      {admin ? (
-        <AdminMenu
-          kind="series"
-          id={show.id}
-          title={show.title}
-          sub={showYears(show)}
-          visible={menu}
-          onClose={() => setMenu(false)}
-        />
-      ) : null}
+      <DetailChrome />
     </View>
   );
 };
@@ -297,10 +349,6 @@ const styles = StyleSheet.create({
   epHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12 },
   epTitle: { fontFamily: fonts.displayMedium, fontSize: 22, color: colors.text1 },
   epCount: { fontFamily: fonts.mono, fontSize: 12, color: colors.text3 },
-  epActions: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 12 },
-  epAction: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
-  epActionText: { fontFamily: fonts.uiMedium, fontSize: 14, color: colors.accent },
-  epDivider: { width: 1, height: 18, backgroundColor: colors.line },
   bleed: { marginHorizontal: -32 },
   seasons: { gap: 8, paddingHorizontal: 32 },
   seasonChip: { height: 40, paddingHorizontal: 16, borderRadius: 999, backgroundColor: colors.surface2, justifyContent: 'center' },

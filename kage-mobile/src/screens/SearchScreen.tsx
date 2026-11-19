@@ -8,7 +8,7 @@ import {
 
 import { Art } from '@/components/Art';
 import { SearchIcon } from '@/components/icons';
-import { IPosterCard, PosterCard } from '@/components/PosterCard';
+import { IPosterCard, PosterCard, posterGridWidth } from '@/components/PosterCard';
 import { TextAction } from '@/components/ui';
 import { castTone, toneArt } from '@/lib/art';
 import { movieCard, movieOpen, showCard, showOpen } from '@/lib/cards';
@@ -22,12 +22,6 @@ import { colors, fonts } from '@/theme';
 
 const PAD = 32;
 
-/** CSS `repeat(auto-fill, minmax(min, 1fr))` item width. */
-const gridWidth = (width: number, min: number, gap: number) => {
-  const avail = width - PAD * 2;
-  const cols = Math.max(1, Math.floor((avail + gap) / (min + gap)));
-  return Math.floor((avail - gap * (cols - 1)) / cols);
-};
 
 const Label = ({ children }: { children: string }) => <Text style={styles.label}>{children.toUpperCase()}</Text>;
 
@@ -139,8 +133,8 @@ export const SearchScreen = () => {
   // While typing, the last results stay up; "No results" waits for the search to catch up.
   const settled = !!person || (q.trim() === term && (offline || !quick.isPlaceholderData));
   const none = settled && !loading && !people.length && !movieCards.length && !showCards.length;
-  const posterWidth = gridWidth(width, 148, 16);
-  const tileWidth = gridWidth(width, 200, 12);
+  const posterWidth = posterGridWidth(width, 148, 16, PAD);
+  const tileWidth = posterGridWidth(width, 200, 12, PAD);
 
   const pick = (value: string) => {
     setPerson(null);

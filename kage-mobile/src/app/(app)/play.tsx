@@ -66,6 +66,8 @@ const DECODER_ERRORS = new Set([
   'ERROR_CODE_DECODER_INIT_FAILED', 'ERROR_CODE_DECODER_QUERY_FAILED', 'ERROR_CODE_DECODING_FAILED',
   'ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES', 'ERROR_CODE_DECODING_FORMAT_UNSUPPORTED',
 ]);
+/** Direct play with sound but no picture this long after it starts: the server converts it instead. */
+const NO_PICTURE_MS = 4000;
 /** A converted stream that broke (session reaped while paused, server restarted) restarts at most this often. */
 const HLS_RETRY_MS = 15_000;
 
@@ -249,8 +251,22 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   };
   const hlsRetryAt = useRef(0);
 
+  /**
+   * The device took the video but never shows a frame (DivX / Xvid on some decoders: sound, black
+   * screen, no error): convert on the server, as for a decoder error. Kept per stream.
+   */
+  const [framedUrl, setFramedUrl] = useState<string | null>(null);
+  const framed = Boolean(streamUrl && framedUrl === streamUrl);
+
   // ---- controls: tap toggles them; they hide 4 s after the last touch while playing ----
   const playing = started && !paused && !postPlay;
+  const expectPicture = Boolean(!hls && !framed && playing && !buffering && info?.file.videoCodec);
+  useEffect(() => {
+    if (!expectPicture) return;
+    const timer = setTimeout(() => { fallBackToServer(); }, NO_PICTURE_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expectPicture]);
   const showCtl = ctl && !locked && !postPlay;
   const showUnlock = ctl && locked && !postPlay;
   const touch = () => setNudge((n) => n + 1);
@@ -375,7 +391,8 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const sourceQuality = qualityFromHeight(info?.file.height);
   /** The downloaded copy is what plays (a conversion streams from the server instead). */
   const playingLocal = local && !hls;
-  const playingQuality = info?.quality && info.quality !== 'original'
+  // "Convert on server" is the source's size: badged like the original ("576p · Converted").
+  const playingQuality = info?.quality && info.quality !== 'original' && info.quality !== 'convert'
     ? info.qualities?.find((row) => row.id === info.quality)?.label
     : sourceQuality;
   const badges = playingLocal ? ['Original']
@@ -812,11 +829,15 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
           void save();
           if (total && position >= total - 0.35) openPostPlay();
         }}
+        onFirstFrame={() => setFramedUrl(streamUrl ?? null)}
         onTracks={(list) => {
           setTracks(list);
           // Nothing here decodes the picture (it would play sound only): the server converts it.
           const video = list.filter((track) => track.type === 'video');
           if (video.length && !video.some((track) => track.supported) && fallBackToServer()) return;
+          // The file has a picture but nothing took it (sound only): the same.
+          const audioReady = list.some((track) => track.type === 'audio');
+          if (audioReady && info?.file.videoCodec && !video.some((track) => track.selected) && fallBackToServer()) return;
           const audio = list.filter((track) => track.type === 'audio');
           if (audio.length && !audio.some((track) => track.supported)) {
             setNotice(`This file’s audio (${mimeCodec(audio[0].mimeType) || 'format'}) can’t play on this device yet, so there’s no sound.`);

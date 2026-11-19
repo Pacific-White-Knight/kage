@@ -9,7 +9,7 @@ import {
   ActionButton, CastRow, CollectionRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, SimilarRow, Synopsis,
 } from '@/components/detail';
 import { DownloadButton } from '@/components/DownloadButton';
-import { CheckGlyph, PlayGlyph } from '@/components/icons';
+import { CheckGlyph, MoreIcon, PlayGlyph } from '@/components/icons';
 import { ListSheet } from '@/components/ListSheet';
 import { useToast } from '@/components/Toast';
 import { LoadState, ProgressLine } from '@/components/ui';
@@ -186,6 +186,11 @@ export const MovieDetailScreen = () => {
               variant="hero"
               request={version ? { kind: 'movie', detail: movie, fileIds: [version.fileId], label: movie.title } : null}
             />
+            {admin ? (
+              <ActionButton label="More" square onPress={() => setSheet('menu')}>
+                <MoreIcon size={18} />
+              </ActionButton>
+            ) : null}
           </View>
           <Synopsis text={movie.overview} />
         </DetailHero>
@@ -196,7 +201,7 @@ export const MovieDetailScreen = () => {
         <SimilarRow cards={similarCards} />
         {similarCards && !similarCards.length ? <View style={styles.bottom} /> : null}
       </ScrollView>
-      <DetailChrome onMore={admin ? () => setSheet('menu') : undefined} />
+      <DetailChrome />
 
       <ListSheet
         visible={sheet === 'versions'}

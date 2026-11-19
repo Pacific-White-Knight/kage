@@ -16,7 +16,7 @@ import {
   Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, TmdbCollection, Track,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { ITmdbEpisodeCredits, ITmdbPerson, TmdbService } from '../metadata/tmdb.service';
+import { ITmdbEpisodeCredits, ITmdbPerson, ITmdbTitleCard, TmdbService } from '../metadata/tmdb.service';
 import { TtlCache } from '../common/ttl-cache';
 import { MusicBrainzService } from '../metadata/musicbrainz.service';
 import { RatingsService, RatingsUnavailableError } from '../metadata/ratings.service';
@@ -28,7 +28,7 @@ import { AudioIndexService } from '../audio/audio-index.service';
 import { autostartStatus, productionMode } from './autostart-status';
 import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, qualityFromSize } from './movie-browse';
 import {
-  collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsJson, relatedFieldsParse, relatedRank,
+  collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsFromRaw, relatedFieldsJson, relatedFieldsParse, relatedRank,
 } from './related';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
 import { alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
@@ -88,6 +88,16 @@ const RELATED_BACKFILL_RETRY_MS = 3600_000;
 const COLLECTION_FRESH_MS = 30 * 24 * 3600_000;
 const COLLECTION_UPCOMING_FRESH_MS = 7 * 24 * 3600_000;
 const SIMILAR_LIMIT = 12;
+/** TMDB pages' "More like this" (TMDB sends 20; the library's titles are left out). */
+const TMDB_MORE_LIKE_LIMIT = 16;
+
+/** A card in a TMDB page's "More like this": opens that title's TMDB page. */
+export interface ITmdbMoreLike {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+}
 
 /** Which table a related-titles lookup reads. */
 type RelatedKind = 'movie' | 'tv';
@@ -664,6 +674,17 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     if (!movie) throw new NotFoundException('Movie not found');
     const collection = relatedFieldsParse(movie.listRelated).collection;
     if (!collection) return null;
+    return this.collectionBuild(collection, userId, { id });
+  }
+
+  /**
+   * A collection's films in release order, owned or not. `current`: the film whose page this is,
+   * by library id, or by TMDB id for a film that isn't in the library (its TMDB page).
+   */
+  private async collectionBuild(collection: { id: number; name: string }, userId: string, current: { id?: string; tmdbId?: number }) {
+    const isCurrent = (id: string | null, tmdbId: number | null) => Boolean(
+      (current.id && id === current.id) || (current.tmdbId && tmdbId === current.tmdbId),
+    );
     const members: Array<Record<string, any>> = await this.movies.query(
       `SELECT m.id, m.tmdbId, m.title, m.year, m.posterPath,
               CASE WHEN json_valid(m.providerJson) THEN json_extract(m.providerJson, '$.release_date') END AS releaseDate,
@@ -685,7 +706,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         releaseDate: releaseDate || (row.year ? `${row.year}-12-31` : ''),
         posterUrl: this.imageUrl(row.posterPath),
         owned: true,
-        current: row.id === id,
+        current: isCurrent(row.id, row.tmdbId ?? null),
         watched: Boolean(row.watched),
         progress: !row.watched && duration > 0 ? (Number(row.positionSeconds) || 0) / duration : 0,
       };
@@ -706,7 +727,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         releaseDate: part.releaseDate,
         posterUrl: part.posterPath ? `https://image.tmdb.org/t/p/w342${part.posterPath}` : null,
         owned: false,
-        current: false,
+        current: isCurrent(null, part.tmdbId ?? null),
         watched: false,
         progress: 0,
       };
@@ -1082,14 +1103,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     if (existing) return { libraryId: existing.id };
     const hit = this.tmdbMovieCache.get(tmdbId);
     if (hit) return hit;
-    let detail: Awaited<ReturnType<TmdbService['movieGet']>>;
-    try {
-      detail = await this.tmdb.movieGet(tmdbId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.startsWith('TMDB 404')) throw new NotFoundException('Movie not found on TMDB');
-      throw new ServiceUnavailableException(`TMDB couldn't be reached: ${message}`);
-    }
+    const detail = await this.tmdbDetail('movie', tmdbId);
     const tmdbImage = (pathname: string | null, size: string) => (pathname ? `https://image.tmdb.org/t/p/${size}${pathname}` : null);
     const movie = {
       libraryId: null,
@@ -1100,13 +1114,124 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       overview: detail.overview,
       posterUrl: tmdbImage(detail.posterPath, 'w500'),
       backdropUrl: tmdbImage(detail.backdropPath, 'w1280'),
+      collection: relatedFieldsFromRaw(detail.raw as Record<string, any>).collection,
       ...this.providerPublic(JSON.stringify(detail.raw), { remoteImages: true }),
     };
     this.tmdbMovieCache.set(tmdbId, movie);
     return movie;
   }
 
+  /** A title's full TMDB detail (TMDB pages, and ranking their related titles), kept for a while. */
+  private async tmdbDetail(kind: RelatedKind, tmdbId: number) {
+    const key = `${kind}:${tmdbId}`;
+    const hit = this.tmdbDetailCache.get(key);
+    if (hit) return hit;
+    let detail: Awaited<ReturnType<TmdbService['movieGet']>>;
+    try {
+      detail = kind === 'movie' ? await this.tmdb.movieGet(tmdbId) : await this.tmdb.seriesGet(tmdbId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.startsWith('TMDB 404')) throw new NotFoundException(kind === 'movie' ? 'Movie not found on TMDB' : 'Show not found on TMDB');
+      throw new ServiceUnavailableException(`TMDB couldn't be reached: ${message}`);
+    }
+    this.tmdbDetailCache.set(key, detail);
+    return detail;
+  }
+
+  private readonly tmdbDetailCache = new TtlCache<string, Awaited<ReturnType<TmdbService['movieGet']>>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
+
+  private tmdbIdParse(rawId: string) {
+    const tmdbId = Number(rawId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad TMDB id');
+    return tmdbId;
+  }
+
+  /**
+   * "More like this" on a TMDB page (a title that isn't in the library): TMDB's recommendations (or
+   * similar titles), leaving out what the library has, so every card opens another TMDB page. A
+   * movie's collection is left out too (the collection row shows it). Empty when TMDB can't be reached.
+   */
+  async tmdbMoreLike(kind: RelatedKind, rawId: string): Promise<ITmdbMoreLike[]> {
+    const tmdbId = this.tmdbIdParse(rawId);
+    const key = `${kind}:${tmdbId}`;
+    let list = this.tmdbMoreLikeCache.get(key);
+    if (!list) {
+      try {
+        list = await this.tmdb.moreLikeGet(kind, tmdbId);
+      } catch {
+        return [];
+      }
+      this.tmdbMoreLikeCache.set(key, list);
+    }
+    const table = kind === 'movie' ? 'movies' : 'series';
+    const owned = new Set((await this.movies.query(`SELECT tmdbId FROM ${table} WHERE tmdbId IS NOT NULL`) as Array<{ tmdbId: number }>)
+      .map((row) => Number(row.tmdbId)));
+    const skip = new Set<number>([tmdbId]);
+    if (kind === 'movie') {
+      try {
+        const collection = relatedFieldsFromRaw((await this.tmdbDetail('movie', tmdbId)).raw as Record<string, any>).collection;
+        const parts = collection ? await this.collectionParts(collection.id) : null;
+        for (const part of parts?.parts || []) if (part.tmdbId) skip.add(part.tmdbId);
+      } catch {
+        // No collection to leave out.
+      }
+    }
+    return list
+      .filter((row) => !owned.has(row.tmdbId) && !skip.has(row.tmdbId))
+      .slice(0, TMDB_MORE_LIKE_LIMIT)
+      .map((row) => ({
+        tmdbId: row.tmdbId,
+        title: row.title,
+        year: row.year,
+        posterUrl: row.posterPath ? `https://image.tmdb.org/t/p/w342${row.posterPath}` : null,
+      }));
+  }
+
+  private readonly tmdbMoreLikeCache = new TtlCache<string, ITmdbTitleCard[]>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
+
+  /** The collection of a movie that isn't in the library, this film outlined; null when it has none. */
+  async tmdbMovieCollection(rawId: string, userId: string) {
+    const tmdbId = this.tmdbIdParse(rawId);
+    let raw: Record<string, any>;
+    try { raw = (await this.tmdbDetail('movie', tmdbId)).raw as Record<string, any>; } catch { return null; }
+    const collection = relatedFieldsFromRaw(raw).collection;
+    return collection ? this.collectionBuild(collection, userId, { tmdbId }) : null;
+  }
+
   private readonly tmdbMovieCache = new TtlCache<number, Record<string, unknown>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
+
+  /**
+   * A show that isn't in the library, straight from TMDB (person filmography links here). Shaped
+   * like the library show page without seasons; returns only { libraryId } when we do have it.
+   */
+  async tmdbSeriesGet(rawId: string) {
+    const tmdbId = Number(rawId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad TMDB id');
+    const existing = await this.series.findOne({ where: { tmdbId }, select: ['id'] });
+    if (existing) return { libraryId: existing.id };
+    const hit = this.tmdbSeriesCache.get(tmdbId);
+    if (hit) return hit;
+    const detail = await this.tmdbDetail('tv', tmdbId);
+    const raw = detail.raw as { number_of_seasons?: number; number_of_episodes?: number };
+    const tmdbImage = (pathname: string | null, size: string) => (pathname ? `https://image.tmdb.org/t/p/${size}${pathname}` : null);
+    const show = {
+      libraryId: null,
+      id: `tmdb-${tmdbId}`,
+      tmdbId,
+      title: detail.title,
+      year: detail.year,
+      overview: detail.overview,
+      posterUrl: tmdbImage(detail.posterPath, 'w500'),
+      backdropUrl: tmdbImage(detail.backdropPath, 'w1280'),
+      seasonCount: raw.number_of_seasons || 0,
+      episodeCount: raw.number_of_episodes || 0,
+      ...this.providerPublic(JSON.stringify(detail.raw), { remoteImages: true }),
+    };
+    this.tmdbSeriesCache.set(tmdbId, show);
+    return show;
+  }
+
+  private readonly tmdbSeriesCache = new TtlCache<number, Record<string, unknown>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
   async moviesList(userId: string, unwatched?: boolean) {
     const movies = await this.movies.find({ relations: ['files'], order: { title: 'ASC' } });

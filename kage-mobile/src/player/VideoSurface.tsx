@@ -4,7 +4,7 @@ import type { IVideoSurfaceProps } from './types';
 
 /** Android: Media3 ExoPlayer (modules/kage-player). Picture and subtitles only; no controls. */
 export const VideoSurface = ({
-  ref, source, paused, speed = 1, subtitleLift = 0, style, onStatus, onProgress, onTracks, onError,
+  ref, source, paused, speed = 1, subtitleLift = 0, style, onStatus, onProgress, onTracks, onError, onFirstFrame,
 }: IVideoSurfaceProps) => (
   <KagePlayerNativeView
     ref={ref}
@@ -17,5 +17,6 @@ export const VideoSurface = ({
     onProgress={(e) => onProgress?.(e.nativeEvent)}
     onTracks={(e) => onTracks?.(e.nativeEvent.tracks)}
     onPlaybackError={(e) => onError?.(e.nativeEvent.message, e.nativeEvent.code)}
+    onFirstFrame={() => onFirstFrame?.()}
   />
 );
