@@ -31,7 +31,7 @@ import {
   collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsFromRaw, relatedFieldsJson, relatedFieldsParse, relatedRank,
 } from './related';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
-import { alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
+import { actingCreditsOnly, alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
 import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
 } from './global-search';
@@ -941,7 +941,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async personFromTmdb(person: ITmdbPerson, userId: string) {
-    const credits = personCreditsGroup(person.cast, person.crew);
+    const all = personCreditsGroup(person.cast, person.crew);
+    // Actors: only what they acted in (library titles and filmography alike).
+    const credits = person.knownFor === 'Acting' ? actingCreditsOnly(all) : all;
     const creditByKey = new Map(credits.map((row) => [`${row.kind}:${row.tmdbId}`, row]));
     const [movieIds, seriesIds]: Array<Array<{ id: string; tmdbId: number }>> = await Promise.all([
       this.movies.query(`SELECT id, tmdbId FROM movies WHERE tmdbId IS NOT NULL`),
@@ -1013,7 +1015,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       this.movies.query(`SELECT id, providerJson FROM movies WHERE providerJson LIKE ?`, [like]),
       this.series.query(`SELECT id, providerJson FROM series WHERE providerJson LIKE ?`, [like]),
     ]);
-    const roles = new Map<string, IPersonRole>();
+    const found: Array<{ id: string; credit: NonNullable<ReturnType<typeof personLocalCredit>> }> = [];
     const tmdbIds = new Map<string, number>();
     let name = '';
     for (const row of [...movieRows, ...seriesRows]) {
@@ -1022,10 +1024,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       const credit = personLocalCredit(raw, tmdbId);
       if (!credit) continue;
       name ||= credit.name;
-      roles.set(row.id, credit);
+      found.push({ id: row.id, credit });
       tmdbIds.set(row.id, Number(raw.id) || 0);
     }
     if (!name) throw new NotFoundException('Person not found');
+    // No TMDB "known for" offline: mostly acting credits counts as an actor (see personFromTmdb).
+    const actor = found.filter((row) => row.credit.acted).length * 2 >= found.length;
+    const credits = actor ? actingCreditsOnly(found.map((row) => ({ ...row.credit, id: row.id }))) : found.map((row) => ({ ...row.credit, id: row.id }));
+    const roles = new Map<string, IPersonRole>(credits.map((row) => [row.id, row]));
     const titles = await this.personLibraryTitles(roles, userId);
     return {
       tmdbId,

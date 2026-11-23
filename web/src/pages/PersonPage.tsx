@@ -151,7 +151,8 @@ export const PersonPage = () => {
   const location = useLocation();
   const [person, setPerson] = useState<IPersonDetail | null>(null);
   const [failed, setFailed] = useState(false);
-  const [filter, setFilter] = useState<KindFilter>('all');
+  // Movies first; All when they have no movies outside the library (see `active`).
+  const [filter, setFilter] = useState<KindFilter>('movie');
   const [view, setView] = useState<View>(viewLoad);
 
   useEffect(() => {
@@ -159,7 +160,7 @@ export const PersonPage = () => {
     let cancelled = false;
     setPerson(null);
     setFailed(false);
-    setFilter('all');
+    setFilter('movie');
     getJson<IPersonDetail>(`/api/people/${encodeURIComponent(id)}`)
       .then((data) => { if (!cancelled) setPerson(data); })
       .catch(() => { if (!cancelled) setFailed(true); });
@@ -208,7 +209,8 @@ export const PersonPage = () => {
     movie: others.filter((row) => row.kind === 'movie').length,
     show: others.filter((row) => row.kind === 'show').length,
   };
-  const shown = others.filter((row) => filter === 'all' || row.kind === filter);
+  const active: KindFilter = filter !== 'all' && !counts[filter] ? 'all' : filter;
+  const shown = others.filter((row) => active === 'all' || row.kind === active);
   const label = (person.knownFor && KNOWN_FOR_LABEL[person.knownFor]) || person.knownFor || 'Person';
 
   return (
@@ -307,7 +309,7 @@ export const PersonPage = () => {
               <SectionTitle title="Filmography" count={others.length} />
               <div className="ml-auto">
                 <SegmentedControl<KindFilter>
-                  value={filter}
+                  value={active}
                   onChange={setFilter}
                   options={[
                     { value: 'all', label: 'All', count: counts.all },

@@ -21,6 +21,7 @@
     "server:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backend-prod.ps1 status",
     "setup:desktop": "npm install --prefix desktop-electron && npm run fetch:mpv --prefix desktop-electron",
     "dev:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; npm start --prefix desktop-electron\"",
+    "dev:desktop:watch": "npm run dev --prefix desktop-electron",
     "pack:desktop": "npm run pack --prefix desktop-electron",
     "build": "npm run build -w server && npm run build -w web",
     "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",

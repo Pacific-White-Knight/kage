@@ -27,6 +27,8 @@ export interface IPersonTitleCredit extends IPersonRole {
   votes: number;
   /** Only talk / news / reality or "Self" credits: left out of the filmography. */
   appearance: boolean;
+  /** In the cast (any part, named or not), not only crew. */
+  acted: boolean;
 }
 
 const yearOf = (date: string | null | undefined) => {
@@ -42,13 +44,13 @@ const roleOf = (characters: string[], jobs: string[], episodes: number): IPerson
 
 /** TMDB combined_credits folded to one entry per title, with everything the person did in it. */
 export const personCreditsGroup = (cast: ITmdbPersonCredit[], crew: ITmdbPersonCredit[]): IPersonTitleCredit[] => {
-  interface IAcc { row: ITmdbPersonCredit; characters: string[]; jobs: string[]; episodes: number; selfOnly: boolean }
+  interface IAcc { row: ITmdbPersonCredit; characters: string[]; jobs: string[]; episodes: number; selfOnly: boolean; acted: boolean }
   const byTitle = new Map<string, IAcc>();
   const slot = (row: ITmdbPersonCredit) => {
     const key = `${row.media_type}:${row.id}`;
     let acc = byTitle.get(key);
     if (!acc) {
-      acc = { row, characters: [], jobs: [], episodes: 0, selfOnly: true };
+      acc = { row, characters: [], jobs: [], episodes: 0, selfOnly: true, acted: false };
       byTitle.set(key, acc);
     }
     return acc;
@@ -56,6 +58,7 @@ export const personCreditsGroup = (cast: ITmdbPersonCredit[], crew: ITmdbPersonC
   for (const row of cast) {
     if (!row?.id || (row.media_type !== 'movie' && row.media_type !== 'tv')) continue;
     const acc = slot(row);
+    acc.acted = true;
     acc.characters.push(row.character || '');
     acc.episodes = Math.max(acc.episodes, Number(row.episode_count) || 0);
     if (!SELF_ROLE.test(row.character || '')) acc.selfOnly = false;
@@ -68,7 +71,7 @@ export const personCreditsGroup = (cast: ITmdbPersonCredit[], crew: ITmdbPersonC
     acc.episodes = Math.max(acc.episodes, Number(row.episode_count) || 0);
     acc.selfOnly = false;
   }
-  return [...byTitle.values()].map(({ row, characters, jobs, episodes, selfOnly }) => {
+  return [...byTitle.values()].map(({ row, characters, jobs, episodes, selfOnly, acted }) => {
     const date = row.release_date || row.first_air_date || '';
     return {
       kind: row.media_type === 'movie' ? 'movie' as const : 'show' as const,
@@ -80,9 +83,17 @@ export const personCreditsGroup = (cast: ITmdbPersonCredit[], crew: ITmdbPersonC
       ...roleOf(characters, jobs, row.media_type === 'tv' ? episodes : 0),
       votes: Number(row.vote_count) || 0,
       appearance: selfOnly || (row.genre_ids || []).some((g) => APPEARANCE_GENRES.has(g)),
+      acted,
     };
   }).filter((row) => row.title);
 };
+
+/**
+ * An actor's page lists only what they acted in, without their other jobs (producing, writing…).
+ * Directors, writers etc. keep their crew credits.
+ */
+export const actingCreditsOnly = <T extends IPersonRole & { acted: boolean }>(rows: T[]): T[] =>
+  rows.filter((row) => row.acted).map((row) => ({ ...row, jobs: [] }));
 
 /** Newest first; titles without a date (usually announced, not released) go last. */
 export const creditsByDate = <T extends { date: string; title: string }>(rows: T[]) => [...rows].sort((a, b) => {
@@ -106,14 +117,17 @@ export const personLocalCredit = (raw: Record<string, any>, personId: number) =>
   const jobs: string[] = [];
   let episodes = 0;
   let name = '';
+  let acted = false;
   for (const row of raw.credits?.cast || []) {
     if (row?.id !== personId) continue;
     name ||= row.name || '';
+    acted = true;
     characters.push(row.character || '');
   }
   for (const row of raw.aggregate_credits?.cast || []) {
     if (row?.id !== personId) continue;
     name ||= row.name || '';
+    acted = true;
     for (const role of row.roles || []) characters.push(role.character || '');
     episodes = Math.max(episodes, Number(row.total_episode_count) || 0);
   }
@@ -133,5 +147,5 @@ export const personLocalCredit = (raw: Record<string, any>, personId: number) =>
     for (const job of row.jobs || []) if (job.job && !IGNORED_JOBS.has(job.job)) jobs.push(job.job);
   }
   if (!name) return null;
-  return { name, ...roleOf(characters, jobs, episodes) };
+  return { name, acted, ...roleOf(characters, jobs, episodes) };
 };

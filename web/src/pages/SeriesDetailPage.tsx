@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
-import { FindDownloadButton } from '../components/FindDownloadButton';
+import { FindDownloadMenuItems } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { Menu } from '../components/Menu';
@@ -12,6 +12,7 @@ import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { VideoThumb } from '../components/VideoThumb';
 import { filesByQuality, hdrLabel, playVersionFromFile, preferredFileId, progressRatio, qualityFromHeight, qualityMeta, runtimeLabel, timeLeftLabel, titleScoreChips } from '../lib/format';
+import { useSearchSources } from '../lib/search-sources';
 import { useAuth } from '../store/auth';
 import { IEpisode, ISeriesCard } from '../types';
 
@@ -34,6 +35,8 @@ export const SeriesDetailPage = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
+  // "Find download" lives in the ⋯ menu: load its sites before the menu opens.
+  useSearchSources(admin);
   const [series, setSeries] = useState<ISeriesCard | null>(null);
   const [fixOpen, setFixOpen] = useState(false);
   const [unmatchOpen, setUnmatchOpen] = useState(false);
@@ -171,7 +174,6 @@ export const SeriesDetailPage = () => {
           : ''}
         synopsis={series.overview}
         cast={series.cast}
-        find={<FindDownloadButton kind="tv" title={series.title} year={series.year} />}
         more={admin || season || versions.length > 1 ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
@@ -198,6 +200,7 @@ export const SeriesDetailPage = () => {
                     <div className="mx-1 my-1.5 h-px bg-line" />
                   </>
                 ) : null}
+                <FindDownloadMenuItems kind="tv" title={series.title} year={series.year} onPick={closeMore} />
                 {season ? (
                   <>
                     <div className="px-3 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-text-3">{seasonName}</div>

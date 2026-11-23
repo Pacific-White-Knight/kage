@@ -155,12 +155,24 @@ export interface IPartEntry {
   parsed: IPartName;
 }
 
+/** "007 - Opening Credits" → 7: the number partNameParse strips from the title. */
+const leadingNumber = (baseName: string): number | null => {
+  const m = /^(\d{1,4})\s+-\s+/.exec(spaces(baseName));
+  return m ? Number(m[1]) : null;
+};
+
 /**
  * Orders a folder's parts (air date, then episode number, then title, then file name, each in
- * natural order) and gives repeated or empty titles a "Part N" name.
+ * natural order) and gives repeated or empty titles a "Part N" name. A folder whose files all start
+ * with a different "NNN - " number (chapters split from an M4B: "Opening Credits", "Prologue")
+ * keeps that order instead; numbers that repeat ("00 - 00 - ") are a tagging tool's and ignored.
  */
 export const partsOrder = <T extends IPartEntry>(entries: T[], collectionTitle: string): Array<T & { title: string }> => {
+  const numbers = entries.map((entry) => leadingNumber(entry.baseName));
+  const numbered = entries.length > 1 && numbers.every((n) => n != null) && new Set(numbers).size === numbers.length;
+  const numberOf = new Map(entries.map((entry, index) => [entry, numbers[index] as number]));
   const sorted = [...entries].sort((a, b) => {
+    if (numbered) return numberOf.get(a)! - numberOf.get(b)!;
     const pa = a.parsed;
     const pb = b.parsed;
     if (pa.airDate && pb.airDate && pa.airDate !== pb.airDate) return pa.airDate < pb.airDate ? -1 : 1;

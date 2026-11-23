@@ -13,8 +13,50 @@ const DownIcon = () => (
   </svg>
 );
 
+const ITEM = 'flex h-[38px] w-full items-center gap-3 rounded-md px-3 text-sm hover:bg-surface-3';
+
 /**
- * The detail hero's "Find download" (admins): opens a search site from Settings > Search sites in
+ * "Find download" as a section of the library detail pages' ⋯ menu (admins): one item per search site, then a divider.
+ * `onPick` closes the menu.
+ */
+export const FindDownloadMenuItems = ({ kind, title, year, onPick }: {
+  kind: SearchSourceKind;
+  title: string;
+  year?: number | null;
+  onPick: () => void;
+}) => {
+  const admin = useAuth((s) => s.user?.role === 'admin');
+  const all = useSearchSources(admin);
+  if (!admin || !all) return null;
+  const sources = all.filter((row) => row.kinds.includes(kind));
+  const searchYear = kind === 'movie' ? year : null;
+
+  return (
+    <>
+      <div className="px-3 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-text-3">Find download</div>
+      {sources.length ? sources.map((row) => (
+        <button
+          key={row.id}
+          type="button"
+          className={ITEM}
+          title={`Search ${row.name} for “${title}”`}
+          onClick={() => { onPick(); searchOpen(searchSourceUrl(row.url, title, searchYear)); }}
+        >
+          <span className="min-w-0 flex-1 truncate text-left">{row.name}</span>
+          <span className="font-mono text-[11px] text-text-3">↗</span>
+        </button>
+      )) : (
+        <Link to="/settings#sources" className={`${ITEM} text-text-2 hover:text-text-1`} onClick={onPick}>
+          Add search sites…
+        </Link>
+      )}
+      <div className="mx-1 my-1.5 h-px bg-line" />
+    </>
+  );
+};
+
+/**
+ * The TMDB detail pages' "Find download" button (admins; library pages put it in the ⋯ menu): opens a search site from Settings > Search sites in
  * the browser, searched for this title. One site opens straight away; more pick from a menu.
  */
 export const FindDownloadButton = ({ kind, title, year }: { kind: SearchSourceKind; title: string; year?: number | null }) => {

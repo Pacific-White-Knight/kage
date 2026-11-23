@@ -112,9 +112,11 @@
     // Kage Desktop (desktop-electron/). First time on a PC: npm run setup:desktop.
     // The old desktop-electron-legacy/ and desktop-qt-legacy/ apps have no tasks.
     //   "Kage Desktop · Dev with hot reload"   UI from Vite: save a file in web/src, the app updates.
+    //                                           Save a file in desktop-electron/src (Electron side)
+    //                                           and the app restarts itself with the change.
     //                                           Uses whichever backend is on :18470 (dev or production).
     //   "Kage Desktop · Start (built UI)"      UI from :18470's web/dist, like the installed app.
-    // Changes in desktop-electron/src (Electron side) need the app closed and started again.
+    //                                           No reloading: changes need the app closed and started again.
     // ---------------------------------------------------------------------------------------
     {
       "label": "Kage Desktop · Dev with hot reload (UI from Vite)",
@@ -144,9 +146,10 @@
     },
     {
       // MN_DEVTOOLS opens the DevTools protocol on 127.0.0.1:9225 (for inspecting the UI).
+      // dev:desktop:watch restarts the app when desktop-electron/src changes.
       "label": "Kage Desktop · app on the Vite UI (used by Dev with hot reload)",
       "type": "shell",
-      "command": "npm run dev:desktop",
+      "command": "npm run dev:desktop:watch",
       "options": {
         "env": { "MEDIA_NINJA_URL": "http://127.0.0.1:5173", "MN_DEVTOOLS": "1" }
       },

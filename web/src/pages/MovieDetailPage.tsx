@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
-import { FindDownloadButton } from '../components/FindDownloadButton';
+import { FindDownloadMenuItems } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
 import { CollectionRow } from '../components/CollectionRow';
@@ -13,6 +13,7 @@ import { SoundtrackChip, SoundtrackSection } from '../components/SoundtrackSecti
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
 import { TitleHero } from '../components/TitleHero';
 import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
+import { useSearchSources } from '../lib/search-sources';
 import { useAuth } from '../store/auth';
 import { IMovieCard, IMovieCollection } from '../types';
 
@@ -20,6 +21,8 @@ export const MovieDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
+  // "Find download" lives in the ⋯ menu: load its sites before the menu opens.
+  useSearchSources(admin);
   const [movie, setMovie] = useState<IMovieCard | null>(null);
   // null / undefined while loading: the rows hold their place with skeletons.
   const [similar, setSimilar] = useState<IMovieCard[] | null>(null);
@@ -118,7 +121,6 @@ export const MovieDetailPage = () => {
         progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
         synopsis={movie.overview}
         cast={movie.cast}
-        find={<FindDownloadButton kind="movie" title={movie.title} year={movie.year} />}
         more={admin ? (
           <Menu open={moreOpen} onClose={closeMore}>
             <button
@@ -145,6 +147,7 @@ export const MovieDetailPage = () => {
                     <div className="mx-1 my-1.5 h-px bg-line" />
                   </>
                 ) : null}
+                <FindDownloadMenuItems kind="movie" title={movie.title} year={movie.year} onPick={closeMore} />
                 {admin ? (
                   <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
                 ) : null}

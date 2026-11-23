@@ -252,6 +252,23 @@ const create = () => {
     if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
     return { action: 'deny' };
   });
+  // Right-click: Copy for highlighted text; Cut / Copy / Paste / Select all in text fields.
+  // Nothing (no menu) anywhere else.
+  win.webContents.on('context-menu', (_e, params) => {
+    const flags = params.editFlags;
+    const items = params.isEditable
+      ? [
+        { label: 'Cut', role: 'cut', enabled: flags.canCut },
+        { label: 'Copy', role: 'copy', enabled: flags.canCopy },
+        { label: 'Paste', role: 'paste', enabled: flags.canPaste },
+        { type: 'separator' },
+        { label: 'Select all', role: 'selectAll', enabled: flags.canSelectAll },
+      ]
+      : params.selectionText.trim()
+        ? [{ label: 'Copy', role: 'copy' }]
+        : [];
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
   win.webContents.on('console-message', (_e, level, message) => {
     if (level >= 2 || message.startsWith('[native]')) log('[web]', message);
   });
@@ -386,7 +403,32 @@ app.whenReady().then(() => {
   ]));
   tray.on('click', show);
 });
+
+// Dev (scripts/dev-watch.js sets MN_WATCH): a save in src/ closes the app and exits with
+// RESTART_CODE, which the runner takes as "start me again" with the new code.
+const RESTART_CODE = 75;
+let restarting = false;
+if (process.env.MN_WATCH && !app.isPackaged) {
+  let timer = null;
+  fs.watch(__dirname, (_event, file) => {
+    if (!file || !file.endsWith('.js') || restarting) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      restarting = true;
+      log('restart:', file, 'changed');
+      if (win && !win.isDestroyed()) win.close();
+      else app.exit(RESTART_CODE);
+    }, 300);
+  });
+}
+
 app.on('window-all-closed', () => {
+  if (restarting) {
+    // Exiting now: mpv.quit's grace period wouldn't run, so stop it outright.
+    if (mpv && mpv.proc && mpv.proc.exitCode === null) mpv.proc.kill();
+    app.exit(RESTART_CODE);
+    return;
+  }
   if (mpv) mpv.quit();
   app.quit();
 });
