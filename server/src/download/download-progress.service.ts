@@ -33,6 +33,8 @@ export interface IDownloadPackageDto {
   destDir: string | null;
   error: string | null;
   extractPercent: number;
+  /** Place in the extraction line (1 = next up); null unless the package waits in it. */
+  extractPosition: number | null;
   archivePasswordSet: boolean;
   passwordTriedCount: number;
   onlineCount: number;
@@ -83,6 +85,11 @@ export interface IDownloadIntakeDto {
   createdAt: string;
 }
 
+/** Packages waiting to be extracted, next one first (updatedAt: when each joined the line). */
+export const extractLineOf = (rows: DownloadPackage[]): DownloadPackage[] => rows
+  .filter((pkg) => pkg.status === 'extract_waiting')
+  .sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime());
+
 const BYTE_STATUSES = new Set(['queued', 'downloading']);
 
 export const partDto = (part: DownloadPart): IDownloadPartDto => {
@@ -112,7 +119,7 @@ export const packageNameOf = (pkg: DownloadPackage): string => {
   return count === 1 ? '1 link' : `${count} links`;
 };
 
-export const packageDto = (pkg: DownloadPackage): IDownloadPackageDto => {
+export const packageDto = (pkg: DownloadPackage, extractPosition: number | null = null): IDownloadPackageDto => {
   const parts = (pkg.parts || []).map(partDto);
   const count = (availability: DownloadPart['availability']) => parts.filter((part) => part.availability === availability).length;
   return {
@@ -123,6 +130,7 @@ export const packageDto = (pkg: DownloadPackage): IDownloadPackageDto => {
     destDir: pkg.destDir,
     error: pkg.error,
     extractPercent: pkg.extractPercent || 0,
+    extractPosition,
     archivePasswordSet: Boolean(pkg.archivePassword),
     passwordTriedCount: archivePasswordList().length,
     onlineCount: count('online'),
@@ -223,7 +231,8 @@ export class DownloadProgressService {
 
   fromRows(rows: DownloadPackage[], intakeRows: DownloadIntake[] = []): IDownloadProgressDto {
     const cfg = downloadConfigRead();
-    const packages = rows.map(packageDto);
+    const line = new Map(extractLineOf(rows).map((pkg, index) => [pkg.id, index + 1]));
+    const packages = rows.map((pkg) => packageDto(pkg, line.get(pkg.id) ?? null));
     const live = rows.filter((pkg) => BYTE_STATUSES.has(pkg.status) || (pkg.status === 'collected' && pkgPartial(pkg)));
     let bytesDone = 0;
     let bytesTotal = 0;

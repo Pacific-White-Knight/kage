@@ -26,8 +26,10 @@ import { hostUrlMatch, hostUrlsFromText, IHostUrl, packageKeyFromHits } from './
 
 const CHECK_CONCURRENCY = 4;
 const LIVE_STATUSES: DownloadPackage['status'][] = [
-  'checking', 'incomplete', 'collected', 'queued', 'downloading', 'extracting',
+  'checking', 'incomplete', 'collected', 'queued', 'downloading', 'extract_waiting', 'extracting',
 ];
+/** Waiting for or in the download or the extraction line. */
+const QUEUE_STATUSES: DownloadPackage['status'][] = ['queued', 'downloading', 'extract_waiting', 'extracting'];
 
 @Injectable()
 export class DownloadService implements OnModuleInit {
@@ -54,7 +56,7 @@ export class DownloadService implements OnModuleInit {
     const rows = await this.packages.find({ relations: ['parts'], order: { createdAt: 'DESC' } });
     const intake = await this.intake.find({ order: { createdAt: 'DESC' }, take: 80 });
     const progress = this.progress.fromRows(rows, intake);
-    return { packages: rows.map(packageDto), progress, intake: progress.intake || [] };
+    return { packages: progress.packages, progress, intake: progress.intake || [] };
   }
 
   async settingsGet() {
@@ -239,9 +241,7 @@ export class DownloadService implements OnModuleInit {
 
   async packageStart(id: string) {
     const pkg = await this.packageGet(id);
-    if (pkg.status === 'queued' || pkg.status === 'downloading' || pkg.status === 'extracting') {
-      return packageDto(pkg);
-    }
+    if (QUEUE_STATUSES.includes(pkg.status)) return packageDto(pkg);
     if (pkg.parts.some((part) => part.availability !== 'online')) {
       throw new BadRequestException('Every link must be online before starting');
     }
@@ -257,7 +257,7 @@ export class DownloadService implements OnModuleInit {
   async packageCancel(id: string) {
     const pkg = await this.packageGet(id);
     const running = this.pool.cancel(id);
-    if (!running && (pkg.status === 'queued' || pkg.status === 'downloading' || pkg.status === 'extracting')) {
+    if (!running && QUEUE_STATUSES.includes(pkg.status)) {
       for (const part of pkg.parts) {
         if (part.status === 'downloading') part.status = 'queued';
       }
@@ -272,7 +272,7 @@ export class DownloadService implements OnModuleInit {
 
   async packageRecheck(id: string) {
     const pkg = await this.packageGet(id);
-    if (pkg.status === 'downloading' || pkg.status === 'extracting') {
+    if (QUEUE_STATUSES.includes(pkg.status) && pkg.status !== 'queued') {
       throw new BadRequestException('Stop the download before rechecking');
     }
     pkg.status = 'checking';
@@ -302,7 +302,7 @@ export class DownloadService implements OnModuleInit {
     pkg.archivePassword = value;
     await this.packages.save(pkg);
     if (pkg.status === 'needs_password' || pkg.parts.every((part) => part.status === 'done')) {
-      void this.pool.extractRun(pkg.id);
+      await this.pool.extractEnqueue(pkg.id);
     }
     await this.progress.emit(true);
     return packageDto(await this.packageGet(id));
@@ -314,7 +314,7 @@ export class DownloadService implements OnModuleInit {
       await this.progress.emit(true);
       return { ok: true };
     }
-    if (pkg.status === 'downloading' || pkg.status === 'extracting') this.pool.cancel(id);
+    this.pool.cancel(id);
     await this.inbox.dismissForPackage(pkg.destDir);
     await this.packages.remove(pkg);
     await this.progress.emit(true);
@@ -323,7 +323,7 @@ export class DownloadService implements OnModuleInit {
 
   async partDelete(packageId: string, partId: string) {
     const pkg = await this.packageGet(packageId);
-    if (pkg.status === 'downloading' || pkg.status === 'extracting') {
+    if (QUEUE_STATUSES.includes(pkg.status) && pkg.status !== 'queued') {
       throw new BadRequestException('Stop the download before removing a link');
     }
     const part = pkg.parts.find((row) => row.id === partId);

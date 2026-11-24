@@ -9,7 +9,7 @@ import { ClipboardGrabber } from './ClipboardGrabber';
 import { GlobalSearch } from './GlobalSearch';
 import { MusicPlayer } from './MusicPlayer';
 import { SpokenPlayer } from './SpokenPlayer';
-import { ScanStatus } from './ScanStatus';
+import { TaskStatus } from './TaskStatus';
 import { UserMenu } from './UserMenu';
 import { WindowControls } from './WindowControls';
 
@@ -172,7 +172,7 @@ export const Layout = () => {
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-4">
             <GlobalSearch compact slashShortcut={!ownsSlash} />
             <AudioSessionButton />
-            <ScanStatus />
+            <TaskStatus />
             <UserMenu />
           </div>
           <WindowControls />
@@ -211,7 +211,7 @@ export const Layout = () => {
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
             <GlobalSearch slashShortcut={!ownsSlash} />
             <AudioSessionButton />
-            <ScanStatus />
+            <TaskStatus />
             <UserMenu />
           </div>
         </div>

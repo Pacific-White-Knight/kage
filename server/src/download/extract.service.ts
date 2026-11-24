@@ -68,6 +68,7 @@ export class ExtractService {
     return null;
   }
 
+  /** Tries `passwords` in order ('' = none) until one opens the archive. */
   async extract(
     archivePath: string,
     destDir: string,
@@ -78,8 +79,7 @@ export class ExtractService {
     const bin = await this.sevenZipFind();
     if (!bin) return { ok: false, needsPassword: false, error: '7-Zip was not found. Set the path in Downloader settings.' };
     fs.mkdirSync(destDir, { recursive: true });
-    const tries = ['', ...passwords.filter(Boolean)];
-    const unique = [...new Set(tries)];
+    const unique = [...new Set(passwords)];
     let last: IExtractResult = { ok: false, needsPassword: false, error: 'Extract failed' };
     for (const password of unique) {
       if (signal?.aborted) return { ok: false, needsPassword: false, error: 'Cancelled' };
@@ -129,9 +129,10 @@ export class ExtractService {
     signal?: AbortSignal,
   ): Promise<IExtractResult> {
     return new Promise((resolve) => {
-      const args = ['x', '-y', '-bsp1', `-o${destDir}`, archivePath];
-      if (password) args.splice(3, 0, `-p${password}`);
-      const child = spawn(bin, args, { windowsHide: true });
+      // Always -p, even empty, and no stdin: without it 7-Zip asks for an encrypted archive's
+      // password and waits forever.
+      const args = ['x', '-y', '-bsp1', `-p${password}`, `-o${destDir}`, archivePath];
+      const child = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       const onAbort = () => {
         try { child.kill(); } catch { /* ignore */ }

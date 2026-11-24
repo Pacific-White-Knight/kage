@@ -9,9 +9,8 @@ import {
   IDownloadIntake,
   IDownloadPackage,
   IDownloadPart,
-  IDownloadProgress,
-  IDownloadSnapshot,
 } from '../types';
+import { useDownloads, useDownloadsFeed } from '../store/downloads';
 import { BusyLabel } from '../components/BusyLabel';
 
 const SAMPLE = `Arrival (2016) 1080p BluRay DTS x264
@@ -32,6 +31,7 @@ const CHIP: Record<IDownloadPackage['status'], { label: string; bg: string; fg: 
   collected: { label: 'READY', bg: '#3DD68C22', fg: '#3DD68C' },
   queued: { label: 'QUEUED', bg: '#26262D', fg: '#A8A6A0' },
   downloading: { label: 'DOWNLOADING', bg: '#E8BC5A22', fg: '#E8BC5A' },
+  extract_waiting: { label: 'WAITING TO EXTRACT', bg: '#26262D', fg: '#A8A6A0' },
   extracting: { label: 'EXTRACTING', bg: '#8FB3E322', fg: '#8FB3E3', spin: true },
   extracted: { label: 'EXTRACTED', bg: '#3DD68C22', fg: '#3DD68C' },
   needs_password: { label: 'NEEDS PASSWORD', bg: '#E8BC5A22', fg: '#E8BC5A' },
@@ -197,9 +197,11 @@ const StatusChip = ({ chip }: { chip: { label: string; bg: string; fg: string; s
 );
 
 export const DownloadsPage = () => {
-  const [packages, setPackages] = useState<IDownloadPackage[]>([]);
-  const [progress, setProgress] = useState<IDownloadProgress | null>(null);
-  const [intake, setIntake] = useState<IDownloadIntake[]>([]);
+  useDownloadsFeed(true);
+  const packages = useDownloads((s) => s.packages);
+  const progress = useDownloads((s) => s.progress);
+  const intake = useDownloads((s) => s.intake);
+  const dropPackage = useDownloads((s) => s.drop);
   const [text, setText] = useState('');
   const [archivePassword, setArchivePassword] = useState('');
   const [adding, setAdding] = useState(false);
@@ -229,50 +231,6 @@ export const DownloadsPage = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [addOpen]);
-
-  useEffect(() => {
-    let source: EventSource | null = null;
-    let retry = 0;
-    let stopped = false;
-
-    const applySnapshot = (data: IDownloadSnapshot | IDownloadProgress) => {
-      const next = 'progress' in data ? data.progress : data;
-      setProgress(next);
-      if (Array.isArray(next.packages)) setPackages(next.packages);
-      const nextIntake = 'intake' in data ? data.intake : next.intake;
-      if (nextIntake) setIntake(nextIntake);
-    };
-
-    const pull = () => {
-      void getJson<IDownloadSnapshot>('/api/downloads').then(applySnapshot).catch(() => undefined);
-    };
-
-    const connect = () => {
-      if (stopped) return;
-      source?.close();
-      source = new EventSource('/api/downloads/progress');
-      source.onmessage = (event) => {
-        try {
-          applySnapshot(JSON.parse(event.data) as IDownloadProgress);
-        } catch { /* ignore */ }
-      };
-      source.onerror = () => {
-        source?.close();
-        source = null;
-        if (stopped) return;
-        pull();
-        retry = window.setTimeout(connect, 1000);
-      };
-    };
-
-    pull();
-    connect();
-    return () => {
-      stopped = true;
-      window.clearTimeout(retry);
-      source?.close();
-    };
-  }, []);
 
   useEffect(() => {
     for (const pkg of packages) {
@@ -336,11 +294,6 @@ export const DownloadsPage = () => {
     } finally {
       setScanning(false);
     }
-  };
-
-  const dropPackage = (id: string) => {
-    setPackages((prev) => prev.filter((row) => row.id !== id));
-    setIntake((prev) => prev.filter((row) => row.packageId !== id));
   };
 
   const overall = progress?.overall;
@@ -581,7 +534,7 @@ const PackageCard = ({
   const partial = done > 0 && done < total;
   const canStart = pkg.status === 'collected';
   const showStart = pkg.status === 'checking' || pkg.status === 'incomplete' || pkg.status === 'collected';
-  const showCancel = pkg.status === 'queued' || pkg.status === 'downloading';
+  const showCancel = pkg.status === 'queued' || pkg.status === 'downloading' || pkg.status === 'extract_waiting';
   const showRecheck = pkg.status === 'incomplete' || pkg.status === 'collected' || pkg.status === 'failed';
   const downloading = pkg.status === 'downloading';
   const runningChunks = pkg.parts.filter((part) => part.status === 'downloading').length;
@@ -607,9 +560,11 @@ const PackageCard = ({
       ? 'Remove the bad links and press Recheck, or Recheck later if a file may be back.'
       : pkg.status === 'checking'
         ? 'Checking each link with the host. Start unlocks when every part is online.'
-        : pkg.status === 'extracted'
-          ? 'Extracted with 7-Zip. Archive parts are left in the download folder.'
-          : '';
+        : pkg.status === 'extract_waiting'
+          ? `Downloaded. Archives are extracted one at a time · ${pkg.extractPosition === 1 || !pkg.extractPosition ? 'next in line' : `number ${pkg.extractPosition} in line`}.`
+          : pkg.status === 'extracted'
+            ? 'Extracted with 7-Zip. Archive parts are left in the download folder.'
+            : '';
 
   const run = async (label: string, work: () => Promise<unknown>, ok?: string, kind?: ToastKind) => {
     setBusy(label);
@@ -624,7 +579,7 @@ const PackageCard = ({
 
   const tryPassword = () => {
     if (!password.trim()) return;
-    void run('password', () => postJson(`/api/downloads/${pkg.id}/password`, { password }), 'Password saved to the list · extracting');
+    void run('password', () => postJson(`/api/downloads/${pkg.id}/password`, { password }), 'Trying that password · added to the extraction line');
     onPassword('');
   };
 
@@ -668,9 +623,9 @@ const PackageCard = ({
           {showCancel ? (
             <button
               type="button"
-              title="Stop and keep partial files"
+              title={pkg.status === 'extract_waiting' ? 'Leave the extraction line' : 'Stop and keep partial files'}
               className="flex h-9 items-center gap-[7px] whitespace-nowrap rounded-lg border border-line px-3.5 text-[13px] font-medium hover:border-[#FF636966] hover:bg-[#FF63691a] hover:text-danger"
-              onClick={() => { void run('cancel', () => postJson(`/api/downloads/${pkg.id}/cancel`), 'Stopped · partial files kept for Resume'); }}
+              onClick={() => { void run('cancel', () => postJson(`/api/downloads/${pkg.id}/cancel`), pkg.status === 'extract_waiting' ? 'Stopped · press Start to extract it later' : 'Stopped · partial files kept for Resume'); }}
             >
               <span className="text-[9px]">■</span>Cancel
             </button>
@@ -755,7 +710,7 @@ const PackageCard = ({
 };
 
 const PartTable = ({ pkg }: { pkg: IDownloadPackage }) => {
-  const finishedPkg = pkg.status === 'extracting' || pkg.status === 'extracted' || pkg.status === 'needs_password';
+  const finishedPkg = pkg.status === 'extract_waiting' || pkg.status === 'extracting' || pkg.status === 'extracted' || pkg.status === 'needs_password';
   const canEdit = pkg.status === 'incomplete' || pkg.status === 'collected' || pkg.status === 'checking';
   return (
     <div className="overflow-x-auto border-t border-line">

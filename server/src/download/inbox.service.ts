@@ -599,7 +599,7 @@ export class InboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async destBusy(filePath: string): Promise<boolean> {
-    const rows = await this.packages.find({ where: { status: In(['downloading', 'extracting', 'queued']) } });
+    const rows = await this.packages.find({ where: { status: In(['downloading', 'extract_waiting', 'extracting', 'queued']) } });
     return rows.some((pkg) => pkg.destDir && this.under(filePath, pkg.destDir));
   }
 

@@ -9,7 +9,7 @@ import { ActivityLogService } from '../activity/activity-log.service';
 import { sleep } from '../common/limit';
 import { DownloadPackage, DownloadPart } from '../entities';
 import { archivePasswordList, archivePasswordRemember, downloadConfigRead } from './download-config';
-import { DownloadProgressService } from './download-progress.service';
+import { DownloadProgressService, extractLineOf } from './download-progress.service';
 import { ExtractService } from './extract.service';
 import { HostAuthError } from './hosts/host-adapter';
 import { HostRegistry } from './hosts/host-registry';
@@ -38,6 +38,8 @@ export class DownloadPoolService implements OnModuleInit {
   private readonly logger = new Logger(DownloadPoolService.name);
   private readonly packagesBusy = new Set<string>();
   private readonly aborts = new Map<string, AbortController>();
+  /** The one extraction in progress (id '' while the next one is picked). */
+  private extracting: { id: string; abort: AbortController } | null = null;
   private packageSlots = new SlotGate(5);
   private chunkSlots = new SlotGate(20);
 
@@ -66,9 +68,11 @@ export class DownloadPoolService implements OnModuleInit {
   }
 
   cancel(id: string): boolean {
+    const extracting = this.extracting?.id === id;
+    if (extracting) this.extracting?.abort.abort();
     const running = this.packagesBusy.has(id);
     this.aborts.get(id)?.abort();
-    return running;
+    return running || extracting;
   }
 
   private async recoverOrphans() {
@@ -78,6 +82,10 @@ export class DownloadPoolService implements OnModuleInit {
     });
     if (!stuck.length) return;
     for (const pkg of stuck) {
+      if (pkg.status === 'extracting') {
+        await this.packages.update(pkg.id, { status: 'extract_waiting', error: null });
+        continue;
+      }
       for (const part of pkg.parts || []) {
         if (part.status === 'downloading') part.status = 'queued';
       }
@@ -121,6 +129,7 @@ export class DownloadPoolService implements OnModuleInit {
   }
 
   private async tick() {
+    void this.extractTick();
     this.limitsSync();
     const queued = await this.packages.find({
       where: { status: 'queued' },
@@ -161,34 +170,64 @@ export class DownloadPoolService implements OnModuleInit {
       const pending = pkg.parts.filter((part) => part.status !== 'done');
       await Promise.all(pending.map((part) => this.partDownload(pkg, part, abort.signal)));
       if (abort.signal.aborted) {
-        await this.mark(pkg, 'collected', 'Stopped');
+        await this.mark(id, 'collected', 'Stopped');
         return;
       }
       const failed = pkg.parts.filter((part) => part.status === 'failed');
       if (failed.length) {
-        await this.mark(pkg, 'failed', failed[0].availabilityError || 'A file failed to download');
+        await this.mark(id, 'failed', failed[0].availabilityError || 'A file failed to download');
         return;
       }
-      await this.extractRun(pkg, abort.signal);
+      await this.extractEnqueue(id);
     } catch (err) {
       if (abort.signal.aborted) {
-        await this.mark(pkg, 'collected', 'Stopped');
+        await this.mark(id, 'collected', 'Stopped');
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(message);
-      await this.mark(pkg, 'failed', message);
+      await this.mark(id, 'failed', message);
     }
   }
 
-  async extractRun(idOrPkg: string | DownloadPackage, signal?: AbortSignal) {
-    const pkg = typeof idOrPkg === 'string'
-      ? await this.packages.findOne({ where: { id: idOrPkg }, relations: ['parts'] })
-      : idOrPkg;
-    if (!pkg) return;
+  /**
+   * Puts a downloaded package in the extraction line. Extractions run one at a time (extractTick):
+   * several at once on one hard drive make it seek so much that all of them crawl.
+   */
+  async extractEnqueue(id: string) {
+    const pkg = await this.packages.findOne({ where: { id } });
+    if (!pkg || pkg.status === 'extract_waiting' || pkg.status === 'extracting') return;
+    await this.set(id, { status: 'extract_waiting', extractPercent: 0, error: null });
+    await this.progress.emit(true);
+    void this.extractTick();
+  }
+
+  /** Extracts the next package in line, unless one is being extracted. */
+  private async extractTick() {
+    if (this.extracting) return;
+    const running = { id: '', abort: new AbortController() };
+    this.extracting = running;
+    try {
+      const rows = await this.packages.find({ where: { status: 'extract_waiting' }, relations: ['parts'] });
+      const pkg = extractLineOf(rows)[0];
+      if (!pkg) return;
+      running.id = pkg.id;
+      await this.extractRun(pkg, running.abort.signal);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Extract failed: ${message}`);
+      if (running.id) await this.mark(running.id, 'failed', message).catch(() => undefined);
+    } finally {
+      this.extracting = null;
+      if (running.id) void this.progress.emit(true);
+    }
+  }
+
+  private async extractRun(pkg: DownloadPackage, signal: AbortSignal) {
+    const id = pkg.id;
     const dest = pkg.destDir;
     if (!dest) {
-      await this.mark(pkg, 'failed', 'No download folder for this package');
+      await this.mark(id, 'failed', 'No download folder for this package');
       return;
     }
     const files = (pkg.parts || [])
@@ -196,52 +235,44 @@ export class DownloadPoolService implements OnModuleInit {
       .filter((file): file is string => Boolean(file && fs.existsSync(file)));
     const lead = this.extract.archiveLead(files);
     if (!lead) {
-      pkg.status = 'extracted';
-      pkg.extractPercent = 100;
-      pkg.error = null;
-      pkg.updatedAt = new Date();
-      await this.packages.save(pkg);
+      await this.set(id, { status: 'extracted', extractPercent: 100, error: null });
       this.activity.push('info', 'Download', 'No archive to extract');
       await this.progress.emit(true);
       return;
     }
-    pkg.status = 'extracting';
-    pkg.extractPercent = 0;
-    pkg.error = null;
-    pkg.updatedAt = new Date();
-    await this.packages.save(pkg);
+    // updatedAt stays the time it joined the line, so a restart doesn't cost it its place.
+    const started = await this.packages.update(
+      { id, status: 'extract_waiting' },
+      { status: 'extracting', extractPercent: 0 },
+    );
+    if (!started.affected) return;
     await this.progress.emit(true);
-    const passwords = [pkg.archivePassword || '', ...archivePasswordList()].filter(Boolean);
+    // The package's own password first: on some archives a wrong one costs a full pass.
+    const passwords = [...(pkg.archivePassword ? [pkg.archivePassword] : []), '', ...archivePasswordList()];
+    let shown = -1;
     const result = await this.extract.extract(lead, dest, passwords, (pct) => {
-      pkg.extractPercent = pct;
-      void this.packages.update(pkg.id, { extractPercent: pct });
+      if (pct === shown) return;
+      shown = pct;
+      void this.packages.update(id, { extractPercent: pct });
       void this.progress.emit();
     }, signal);
-    if (signal?.aborted) {
-      await this.mark(pkg, 'collected', 'Stopped');
+    if (signal.aborted) {
+      await this.mark(id, 'collected', 'Stopped');
       return;
     }
     if (result.ok) {
       if (result.password) archivePasswordRemember(result.password);
-      else if (pkg.archivePassword) archivePasswordRemember(pkg.archivePassword);
-      pkg.status = 'extracted';
-      pkg.extractPercent = 100;
-      pkg.error = null;
-      pkg.updatedAt = new Date();
-      await this.packages.save(pkg);
+      await this.set(id, { status: 'extracted', extractPercent: 100, error: null });
       this.activity.push('info', 'Download', 'Extracted archive');
       await this.progress.emit(true);
       return;
     }
     if (result.needsPassword) {
-      pkg.status = 'needs_password';
-      pkg.error = result.error || 'Archive needs a password';
-      pkg.updatedAt = new Date();
-      await this.packages.save(pkg);
+      await this.set(id, { status: 'needs_password', error: result.error || 'Archive needs a password' });
       await this.progress.emit(true);
       return;
     }
-    await this.mark(pkg, 'failed', result.error || 'Extract failed');
+    await this.mark(id, 'failed', result.error || 'Extract failed');
   }
 
   private async partDownload(pkg: DownloadPackage, part: DownloadPart, signal: AbortSignal) {
@@ -354,11 +385,13 @@ export class DownloadPoolService implements OnModuleInit {
     return base || 'file';
   }
 
-  private async mark(pkg: DownloadPackage, status: DownloadPackage['status'], error: string | null) {
-    pkg.status = status;
-    pkg.error = error;
-    pkg.updatedAt = new Date();
-    await this.packages.save(pkg);
+  /** An update, not a save: saving would put back a package deleted meanwhile. */
+  private set(id: string, patch: Partial<Pick<DownloadPackage, 'status' | 'error' | 'extractPercent'>>) {
+    return this.packages.update(id, { ...patch, updatedAt: new Date() });
+  }
+
+  private async mark(id: string, status: DownloadPackage['status'], error: string | null) {
+    await this.set(id, { status, error });
     if (status === 'failed') this.activity.push('error', 'Download', error || 'Failed');
     else if (error === 'Stopped') this.activity.push('info', 'Download', 'Download stopped');
     await this.progress.emit(true);

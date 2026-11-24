@@ -725,6 +725,7 @@ export type DownloadPackageStatus =
   | 'collected'
   | 'queued'
   | 'downloading'
+  | 'extract_waiting'
   | 'extracting'
   | 'extracted'
   | 'needs_password'
@@ -769,6 +770,8 @@ export interface IDownloadPackage {
   destDir: string | null;
   error: string | null;
   extractPercent: number;
+  /** Place in the extraction line (1 = next up); null unless the package waits in it. */
+  extractPosition: number | null;
   archivePasswordSet: boolean;
   passwordTriedCount: number;
   onlineCount: number;

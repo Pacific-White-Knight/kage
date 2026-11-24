@@ -8,6 +8,7 @@ export type DownloadPackageStatus =
   | 'collected'
   | 'queued'
   | 'downloading'
+  | 'extract_waiting'
   | 'extracting'
   | 'extracted'
   | 'needs_password'
