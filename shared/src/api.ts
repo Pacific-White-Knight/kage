@@ -181,7 +181,7 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
      * it can, else transcodes to HLS (also for a lower `quality`); without, always the original.
      */
     videoPlayback: (fileId: string, options: IVideoPlaybackRequest = {}) => {
-      const { startSeconds = 0, caps, quality, audioIndex } = options;
+      const { startSeconds = 0, caps, quality, maxQuality, audioIndex } = options;
       const query = caps
         ? {
           profile: 'mobile',
@@ -189,6 +189,7 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
           codecs: caps.decoders.map((d) => `${d.codec}:${d.width}x${d.height}${d.tenBit ? ':10' : ''}`).join(','),
           hdr: caps.hdr.join(','),
           quality,
+          max: maxQuality && maxQuality !== 'original' ? maxQuality : undefined,
           audio: audioIndex || undefined,
         }
         : { profile: 'native', start: Math.floor(startSeconds) || undefined };

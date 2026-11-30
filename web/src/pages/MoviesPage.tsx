@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getJson, postJson, putJson } from '../api';
+import { DeleteMovieDialog } from '../components/DeleteMovieDialog';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FileInfoDialog } from '../components/FileInfoDialog';
 import { FixMatchModal, IRematchResult, rematchToast, UnmatchDialog } from '../components/FixMatchModal';
 import { FilterMenu, LibrarySegment, LibrarySort, LibraryToolbar } from '../components/LibraryToolbar';
 import { IMatchLinked, MatchModal } from '../components/MatchModal';
@@ -9,7 +11,7 @@ import { PageShell } from '../components/PageShell';
 import { PosterCard, posterRowHeight } from '../components/PosterCard';
 import { LibrarySkeleton } from '../components/Skeleton';
 import { VirtualGrid } from '../components/VirtualGrid';
-import { progressRatio, runtimeLabel } from '../lib/format';
+import { moviePlayTo, movieResumes, progressRatio, runtimeLabel } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { isSign, numberList, oneOf, stringList, useViewState } from '../store/views';
 import { IFacetCount, IMediaFile, IMovieBrowseFacets, IMovieBrowsePage, IMovieCard, MovieBrowseStatus } from '../types';
@@ -70,6 +72,7 @@ const browseUrl = (filters: IBrowseFilters, offset: number, withFacets: boolean)
 };
 
 export const MoviesPage = () => {
+  const navigate = useNavigate();
   const admin = useAuth((s) => s.user?.role === 'admin');
   const [items, setItems] = useState<IMovieCard[]>([]);
   const [total, setTotal] = useState(0);
@@ -92,6 +95,9 @@ export const MoviesPage = () => {
   const [editing, setEditing] = useState<IMovieCard | null>(null);
   const [fixing, setFixing] = useState<IMovieCard | null>(null);
   const [unmatching, setUnmatching] = useState<{ movie: IMovieCard; files: IMediaFile[] } | null>(null);
+  // "Delete from disk" confirm dialog.
+  const [deleting, setDeleting] = useState<IMovieCard | null>(null);
+  const [fileInfo, setFileInfo] = useState<IMovieCard | null>(null);
   // Unmatched from this page (movie id → its files): the card stays where it was, greyed out, with
   // Match… in its menu, until the list reloads (filter or sort change), so the grid doesn't shift.
   const [unmatched, setUnmatched] = useState<ReadonlyMap<string, IMediaFile[]>>(() => new Map());
@@ -142,6 +148,13 @@ export const MoviesPage = () => {
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
+  // A toast handed over by the page that sent us here ("Deleted …" from a movie's page).
+  const location = useLocation();
+  useEffect(() => {
+    const text = (location.state as { toast?: string } | null)?.toast;
+    if (text) flash(text);
+  }, [location.key, location.state, flash]);
+
   const dropMovie = (id: string, fromLibrary = false) => {
     setItems((prev) => prev.filter((row) => row.id !== id));
     setTotal((n) => Math.max(0, n - 1));
@@ -157,6 +170,14 @@ export const MoviesPage = () => {
           : row
       )));
     });
+  };
+
+  // The list has no file ids: load the movie, then play its best version (resuming if part-watched).
+  const playMovie = (movie: IMovieCard) => {
+    setCardMenu(null);
+    void getJson<IMovieCard>(`/api/movies/${movie.id}`).then((full) => {
+      navigate(moviePlayTo(full) || `/movies/${movie.id}`);
+    }).catch(() => flash('Could not start this movie'));
   };
 
   const openEdit = (movie: IMovieCard) => {
@@ -447,6 +468,8 @@ export const MoviesPage = () => {
                   widthClass="w-full"
                   overlaySize="text-[17px]"
                   onEdit={admin ? () => openEdit(movie) : undefined}
+                  onPlay={() => playMovie(movie)}
+                  playTitle={movieResumes(movie) ? 'Resume' : 'Play'}
                   menuOpen={cardMenu === movie.id}
                   onMore={() => { setOpenMenu(null); setSortOpen(false); setCardMenu((id) => id === movie.id ? null : movie.id); }}
                   onMenuClose={() => setCardMenu(null)}
@@ -458,6 +481,13 @@ export const MoviesPage = () => {
                         onClick={() => toggleWatched(movie)}
                       >
                         {movie.watched ? 'Mark as unwatched' : 'Mark as watched'}
+                      </button>
+                      <button
+                        type="button"
+                        className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm hover:bg-surface-3"
+                        onClick={() => { setCardMenu(null); setFileInfo(movie); }}
+                      >
+                        File info
                       </button>
                       {admin ? (
                         <>
@@ -471,6 +501,9 @@ export const MoviesPage = () => {
                           <div className="mx-1 my-1.5 h-px bg-line" />
                           <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm text-danger hover:bg-surface-3" onClick={() => unmatchMovie(movie)}>
                             Unmatch
+                          </button>
+                          <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-left text-sm text-danger hover:bg-surface-3" onClick={() => { setCardMenu(null); setDeleting(movie); }}>
+                            Delete from disk…
                           </button>
                         </>
                       ) : null}
@@ -504,6 +537,22 @@ export const MoviesPage = () => {
           onDone={() => {
             patchMovie(editing.id);
             flash('Metadata saved');
+          }}
+        />
+      ) : null}
+      {fileInfo ? <FileInfoDialog id={fileInfo.id} title={fileInfo.title} onClose={() => setFileInfo(null)} /> : null}
+      {deleting ? (
+        <DeleteMovieDialog
+          id={deleting.id}
+          title={deleting.title}
+          onClose={() => setDeleting(null)}
+          onDone={(result) => {
+            if (!result.removed) return;
+            dropMovie(deleting.id, true);
+            if (!result.failed.length) {
+              setDeleting(null);
+              flash(`Deleted ${deleting.title}`);
+            }
           }}
         />
       ) : null}

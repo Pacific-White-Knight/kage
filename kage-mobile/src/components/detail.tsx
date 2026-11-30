@@ -12,6 +12,7 @@ import { hueFor } from '@/lib/tone';
 import { colors, fonts } from '@/theme';
 
 import { Art } from './Art';
+import { BACKDROP_RATIO, HeroBackdrop, heroIsWide } from './HeroBackdrop';
 import { BackIcon, StarGlyph } from './icons';
 import { IPosterCard, PosterCard, PosterCardSkeleton } from './PosterCard';
 import { useToast } from './Toast';
@@ -34,18 +35,16 @@ export const DetailChrome = () => (
   </View>
 );
 
-/** Backdrops are 16:9 (TMDB's). */
-const BACKDROP_RATIO = 9 / 16;
 
 /**
  * The detail header: backdrop (or its radial placeholder) under the design's two gradients, the
  * 220 px poster (or `art`, `artWidth` wide: an episode's still) with what's under it, and the text
  * column.
  *
- * The backdrop keeps its own 16:9 shape, full width and pinned to the top, and fades into the page
- * at its bottom edge. It is never scaled up to the header's height: the header is usually taller
- * than 16:9 (always in portrait), and covering it zoomed into the middle of the image. A header
- * shorter than the image cuts off its bottom, never its sides.
+ * Backdrop, by the header's shape:
+ * - Taller than a full-width 16:9 (portrait): the image keeps its 16:9, full width and pinned to the
+ *   top, and fades into the page at its bottom edge. Covering the header would zoom into its middle.
+ * - Shorter (a landscape tablet, ~3:1): HeroBackdrop, on the right and fading out under the text.
  */
 export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, art, artWidth, children }: {
   title: string;
@@ -60,10 +59,14 @@ export const DetailHero = ({ title, backdropUrl, posterUrl, width, belowPoster, 
   const stacked = width < DETAIL_STACK_WIDTH;
   const posterWidth = art && artWidth ? artWidth : stacked ? 160 : 220;
   const hue = hueFor(title);
+  const [heroHeight, setHeroHeight] = useState(0);
+  const fullHeight = Math.round(width * BACKDROP_RATIO);
   return (
-    <View style={styles.hero}>
-      {backdropUrl ? (
-        <View style={[styles.backdrop, { width, height: Math.round(width * BACKDROP_RATIO) }]}>
+    <View style={styles.hero} onLayout={(e) => setHeroHeight(Math.round(e.nativeEvent.layout.height))}>
+      {backdropUrl && heroIsWide(width, heroHeight) ? (
+        <HeroBackdrop url={backdropUrl} width={width} height={heroHeight} hue={hue} />
+      ) : backdropUrl ? (
+        <View style={[styles.backdrop, { width, height: fullHeight }]}>
           <Art url={backdropUrl} width={width} backdropHue={hue} outline={false} position="top" style={StyleSheet.absoluteFill} />
           <LinearGradient colors={['#0B0B0D00', '#0B0B0D']} locations={[0.55, 1]} style={StyleSheet.absoluteFill} />
         </View>

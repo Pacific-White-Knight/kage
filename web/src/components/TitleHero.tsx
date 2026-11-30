@@ -1,14 +1,25 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { heroBackdrop, progressRatio, scoreTone, titleSizeFor } from '../lib/format';
 import { ICastMember, IPlayVersion } from '../types';
 import { CastSide } from './CastRow';
+import { Hint } from './Hint';
 import { PlayVersionButton } from './PlayVersionButton';
 import { StarRating } from './StarRating';
+import { TrailerOverlay } from './TrailerOverlay';
 import { artSized } from '../lib/art';
 import { useMyRating } from '../lib/useMyRating';
 
 const SYN_CLAMP = 260;
+
+/** A film frame (sprocket edges) with a play triangle: the Trailer button. */
+const TrailerIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4" />
+    <path d="M10.5 9.6v4.8l3.8-2.4z" fill="currentColor" strokeWidth="1.2" />
+  </svg>
+);
 
 export const TitleHero = ({
   kind = 'movie',
@@ -30,7 +41,7 @@ export const TitleHero = ({
   versionOpen,
   onVersionOpenChange,
   restartTo,
-  trailerUrl,
+  trailerKey,
   watched,
   onToggleWatched,
   watchedTitle,
@@ -45,7 +56,8 @@ export const TitleHero = ({
   kindLabel?: string;
   title: string;
   posterUrl?: string | null;
-  credit?: string;
+  /** Under the title: "Directed by …" (may hold links, see MovieCredit). */
+  credit?: ReactNode;
   meta: string[];
   /** After the rating badge in the meta row (e.g. the movie's "♪ Soundtrack" chip). */
   metaExtra?: ReactNode;
@@ -61,7 +73,8 @@ export const TitleHero = ({
   versionOpen?: boolean;
   onVersionOpenChange?: (open: boolean) => void;
   restartTo?: string | null;
-  trailerUrl?: string | null;
+  /** YouTube id of the trailer; it plays in an overlay. */
+  trailerKey?: string | null;
   watched?: boolean;
   onToggleWatched?: () => void;
   watchedTitle?: string;
@@ -78,18 +91,24 @@ export const TitleHero = ({
   const syn = synopsis || '';
   const synLong = syn.length > SYN_CLAMP;
   const [synOpen, setSynOpen] = useState(false);
+  const [trailerOpen, setTrailerOpen] = useState(false);
   const [mine, setStars] = useMyRating(ratingKey);
   const chips = scores || [];
 
-  useEffect(() => { setSynOpen(false); }, [title]);
+  useEffect(() => { setSynOpen(false); setTrailerOpen(false); }, [title]);
+  const trailerClose = useCallback(() => setTrailerOpen(false), []);
+  const watchedLabel = watchedTitle || (watched ? 'Mark unwatched' : 'Mark watched');
 
   return (
-    <section className="title-hero relative overflow-hidden">
-      <div className="absolute inset-0" style={{ background: heroBackdrop(title, kind) }} />
-      <div
-        className="absolute inset-0"
-        style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)' }}
-      />
+    // Only the backdrop is clipped: the ⋯ menu (admin items, versions) can run past the hero.
+    <section className="title-hero relative">
+      <div className="absolute inset-0 overflow-hidden">
+        <div className="absolute inset-0" style={{ background: heroBackdrop(title, kind) }} />
+        <div
+          className="absolute inset-0"
+          style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dd9 38%,#0B0B0D33 75%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)' }}
+        />
+      </div>
       <div className="relative flex flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <div className={`relative overflow-hidden rounded-[10px] shadow-[0_24px_60px_#00000080] ${posterUrl ? '' : 'art-edge'}`} style={{ aspectRatio: '2 / 3' }}>
@@ -126,7 +145,7 @@ export const TitleHero = ({
           </h1>
           <div className="-mt-1.5 mb-4 min-h-[23px] text-[15px] text-text-2">{credit || '\u00a0'}</div>
           <div className="mb-4 flex flex-wrap items-center gap-x-3.5 gap-y-2 font-mono text-xs text-text-2">
-            {meta.filter(Boolean).map((item) => <span key={item}>{item}</span>)}
+            {meta.filter(Boolean).map((item, index) => <span key={`${item}:${index}`}>{item}</span>)}
             {rating ? (
               <span className="whitespace-nowrap rounded border border-[#4A4943] px-1.5 py-px text-text-1">{rating}</span>
             ) : null}
@@ -154,13 +173,13 @@ export const TitleHero = ({
           ) : null}
           {genres?.length ? (
             <div className="mb-6 flex flex-wrap gap-2">
-              {genres.map((genre) => (
-                <span key={genre} className="flex h-7 items-center rounded bg-white/[0.08] px-2.5 text-[13px]">{genre}</span>
+              {genres.map((genre, index) => (
+                <span key={`${genre}:${index}`} className="flex h-7 items-center rounded bg-white/[0.08] px-2.5 text-[13px]">{genre}</span>
               ))}
             </div>
           ) : null}
           {/* No actions (e.g. a person page): skip the row and its margin. */}
-          {playTo || restartTo || trailerUrl || find || onToggleWatched || more ? (
+          {playTo || restartTo || trailerKey || find || onToggleWatched || more ? (
           <div className="mb-6 flex flex-wrap items-center gap-3">
             {playTo ? (
               <PlayVersionButton
@@ -181,27 +200,31 @@ export const TitleHero = ({
                 Play from start
               </Link>
             ) : null}
-            {trailerUrl ? (
-              <a
-                href={trailerUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-12 items-center whitespace-nowrap rounded-lg bg-white/[0.12] px-5 text-[15px] font-medium text-text-1 hover:bg-white/[0.18] hover:text-text-1"
-              >
-                Trailer
-              </a>
+            {trailerKey ? (
+              <Hint label="Watch trailer">
+                <button
+                  type="button"
+                  aria-label="Watch trailer"
+                  className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-text-1 hover:bg-white/[0.18]"
+                  onClick={() => setTrailerOpen(true)}
+                >
+                  <TrailerIcon />
+                </button>
+              </Hint>
             ) : null}
             {find}
             {onToggleWatched ? (
-              <button
-                type="button"
-                title={watchedTitle || (watched ? 'Mark unwatched' : 'Mark watched')}
-                className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-base hover:bg-white/[0.18]"
-                style={{ color: watched ? '#3DD68C' : '#F2F0EB' }}
-                onClick={onToggleWatched}
-              >
-                ✓
-              </button>
+              <Hint label={watchedLabel}>
+                <button
+                  type="button"
+                  aria-label={watchedLabel}
+                  className="inline-flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.12] text-base hover:bg-white/[0.18]"
+                  style={{ color: watched ? '#3DD68C' : '#F2F0EB' }}
+                  onClick={onToggleWatched}
+                >
+                  ✓
+                </button>
+              </Hint>
             ) : null}
             {more}
           </div>
@@ -229,6 +252,7 @@ export const TitleHero = ({
         </div>
         <CastSide cast={cast} />
       </div>
+      {trailerOpen && trailerKey ? <TrailerOverlay trailerKey={trailerKey} title={title} onClose={trailerClose} /> : null}
     </section>
   );
 };

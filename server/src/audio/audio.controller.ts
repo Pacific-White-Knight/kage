@@ -5,6 +5,7 @@ import { AdminGuard } from '../auth/admin.guard';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
+import { AccessService, accessFilter } from '../access/access.service';
 import { AudioService } from './audio.service';
 
 const imageUpload = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
@@ -17,20 +18,28 @@ const imageUpload = FileInterceptor('file', { storage: memoryStorage(), limits: 
 @Controller('api/audio-library')
 @UseGuards(AuthGuard)
 export class AudioController {
-  constructor(private readonly audio: AudioService) {}
+  constructor(private readonly audio: AudioService, private readonly access: AccessService) {}
 
+  /** Collections in libraries not shared with this profile are left out (continue list too). */
   @Get('collections')
-  list(@CurrentUser() user: IAuthUser) {
-    return this.audio.list(user.id);
+  async list(@CurrentUser() user: IAuthUser) {
+    const [scope, data] = await Promise.all([this.access.scope(user), this.audio.list(user.id)]);
+    if (scope.all) return data;
+    return {
+      collections: accessFilter(scope, 'collections', data.collections, (card) => card.id),
+      continueIds: accessFilter(scope, 'collections', data.continueIds, (id) => id),
+    };
   }
 
   @Get('collections/:id')
-  get(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+  async get(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    await this.access.assert(user, 'collections', id);
     return this.audio.get(id, user.id);
   }
 
   @Put('collections/:id/played')
-  played(@Param('id') id: string, @CurrentUser() user: IAuthUser, @Body() body: { played?: boolean }) {
+  async played(@Param('id') id: string, @CurrentUser() user: IAuthUser, @Body() body: { played?: boolean }) {
+    await this.access.assert(user, 'collections', id);
     return this.audio.playedSet(id, user.id, body?.played !== false);
   }
 

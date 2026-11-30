@@ -1,6 +1,8 @@
 import {
   BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException,
 } from '@nestjs/common';
+import { AccessService } from '../access/access.service';
+import { IAccessScope, accessFilter, accessSees } from '../access/library-access';
 import { InjectRepository } from '@nestjs/typeorm';
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -13,7 +15,7 @@ import { dataDirEnsure } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
 import { recycleBinSend } from '../common/recycle-bin';
 import {
-  Album, Artist, Episode, LibraryRoot, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, TmdbCollection, Track,
+  Album, Artist, Episode, LibraryAccess, LibraryRoot, LibraryRootUser, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, TmdbCollection, Track,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { ITmdbEpisodeCredits, ITmdbPerson, ITmdbTitleCard, TmdbService } from '../metadata/tmdb.service';
@@ -31,7 +33,7 @@ import {
   collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsFromRaw, relatedFieldsJson, relatedFieldsParse, relatedRank,
 } from './related';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
-import { actingCreditsOnly, alsoKnownAsPick, creditsByDate, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
+import { actingCreditsOnly, alsoKnownAsPick, creditsByDate, musicCrewNames, titleCrewLinks, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
 import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
 } from './global-search';
@@ -45,6 +47,7 @@ import { AlbumKind, albumKindInfer, albumKindsRefresh, isAlbumKind } from '../mu
 import {
   ISoundtrackCandidate, soundtrackDiscGroups, soundtrackFit, soundtrackMoviesFor, yearGap,
 } from '../music/soundtrack-link';
+import { IOnlineSoundtrackResult, SoundtrackLookupService } from '../music/soundtrack-lookup.service';
 
 /** One show in the list index (SQL row). */
 interface ISeriesIndexRow {
@@ -102,6 +105,153 @@ export interface ITmdbMoreLike {
 /** Which table a related-titles lookup reads. */
 type RelatedKind = 'movie' | 'tv';
 
+/** "24000/1001" → 23.976 (ffprobe frame rates are fractions; 0/0 when unknown). */
+const frameRateOf = (raw: unknown) => {
+  const [num, den] = String(raw || '').split('/').map(Number);
+  return num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : null;
+};
+
+const numberOr = (raw: unknown) => {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : null;
+};
+
+/** One file for the "File info" dialog: where it is, and its container and streams. */
+const fileInfoOf = (file: MediaFile) => {
+  let probe: { format?: Record<string, any>; streams?: Array<Record<string, any>> } = {};
+  try { probe = file.ffprobeJson ? JSON.parse(file.ffprobeJson) : {}; } catch { probe = {}; }
+  const streams = probe.streams || [];
+  const format = probe.format || {};
+  const tag = (stream: Record<string, any>, key: string) => (stream.tags?.[key] ?? stream.tags?.[key.toUpperCase()] ?? null) as string | null;
+  const flag = (stream: Record<string, any>, key: string) => Boolean(stream.disposition?.[key]);
+  const video = streams.filter((stream) => stream.codec_type === 'video' && !flag(stream, 'attached_pic'));
+  let onDisk: { size: number; modifiedAt: string } | null = null;
+  try {
+    const stat = fs.statSync(file.path);
+    onDisk = { size: stat.size, modifiedAt: stat.mtime.toISOString() };
+  } catch {
+    onDisk = null;
+  }
+  return {
+    id: file.id,
+    path: file.path,
+    folder: path.dirname(file.path),
+    basename: path.basename(file.path),
+    library: file.libraryRoot ? { path: file.libraryRoot.path, kind: file.libraryRoot.kind } : null,
+    size: Number(file.size),
+    /** Null when the file isn't there any more (drive offline, moved, deleted outside the app). */
+    onDisk,
+    modifiedAt: Number.isFinite(Number(file.mtime)) ? new Date(Number(file.mtime)).toISOString() : null,
+    addedAt: file.createdAt ? new Date(file.createdAt).toISOString() : null,
+    duration: file.duration,
+    container: (format.format_long_name || format.format_name || null) as string | null,
+    bitrate: numberOr(format.bit_rate),
+    hdrKind: file.hdrKind,
+    video: video.map((stream) => ({
+      codec: (stream.codec_name || null) as string | null,
+      profile: (stream.profile || null) as string | null,
+      width: numberOr(stream.width),
+      height: numberOr(stream.height),
+      frameRate: frameRateOf(stream.avg_frame_rate) ?? frameRateOf(stream.r_frame_rate),
+      bitDepth: numberOr(stream.bits_per_raw_sample),
+      pixelFormat: (stream.pix_fmt || null) as string | null,
+      bitrate: numberOr(stream.bit_rate),
+    })),
+    audio: streams.filter((stream) => stream.codec_type === 'audio').map((stream) => ({
+      codec: (stream.codec_name || null) as string | null,
+      profile: (stream.profile || null) as string | null,
+      channels: numberOr(stream.channels),
+      channelLayout: (stream.channel_layout || null) as string | null,
+      language: tag(stream, 'language'),
+      title: tag(stream, 'title'),
+      bitrate: numberOr(stream.bit_rate),
+      isDefault: flag(stream, 'default'),
+    })),
+    subtitles: streams.filter((stream) => stream.codec_type === 'subtitle').map((stream) => ({
+      codec: (stream.codec_name || null) as string | null,
+      language: tag(stream, 'language'),
+      title: tag(stream, 'title'),
+      isDefault: flag(stream, 'default'),
+      forced: flag(stream, 'forced'),
+    })),
+    damage: file.damageError || null,
+  };
+};
+
+/** Sidecars deleted with a video when its folder isn't deleted whole: subtitles, metadata, artwork. */
+const SIDECAR_EXT = new Set(['.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt', '.sup', '.nfo', '.txt', '.jpg', '.jpeg', '.png', '.webp', '.tbn']);
+
+/** `Movie.mkv` → `Movie.srt`, `Movie.en.forced.srt`, `Movie.nfo`, `Movie-poster.jpg` next to it. */
+const sidecarsOf = (videoPath: string) => {
+  const dir = path.dirname(videoPath);
+  const stem = path.basename(videoPath, path.extname(videoPath)).toLowerCase();
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names
+    .filter((name) => {
+      const lower = name.toLowerCase();
+      return (lower.startsWith(`${stem}.`) || lower.startsWith(`${stem}-`)) && SIDECAR_EXT.has(path.extname(lower));
+    })
+    .map((name) => path.join(dir, name))
+    .filter((full) => { try { return fs.statSync(full).isFile(); } catch { return false; } });
+};
+
+const FOLDER_EXTRA_EXT = new Set([...SIDECAR_EXT].filter((ext) => ext !== '.txt'));
+
+/** Files listed per folder in the delete dialog; the rest only counted. */
+const FOLDER_LIST_MAX = 300;
+
+/** What a file in a folder about to be deleted is: the movie's video, a known extra, or something else. */
+export type FolderFileRole = 'video' | 'extra' | 'other';
+
+/**
+ * Everything under a folder the delete would take, for the confirm dialog: each file (path
+ * relative to the folder) with its size and role, so files that aren't the movie's stand out.
+ */
+const folderContents = (dir: string, videoPaths: Set<string>) => {
+  let bytes = 0;
+  let files = 0;
+  let others = 0;
+  const list: Array<{ name: string; bytes: number; role: FolderFileRole }> = [];
+  const walk = (at: string) => {
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(at, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(at, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      let size = 0;
+      try { size = fs.statSync(full).size; } catch { /* gone meanwhile */ }
+      const role: FolderFileRole = videoPaths.has(full.toLowerCase())
+        ? 'video'
+        // Subtitles, .nfo, artwork. Not .txt here: a loose text file in the folder may be someone's notes.
+        : FOLDER_EXTRA_EXT.has(path.extname(entry.name).toLowerCase()) ? 'extra' : 'other';
+      files += 1;
+      bytes += size;
+      if (role === 'other') others += 1;
+      if (list.length < FOLDER_LIST_MAX) list.push({ name: path.relative(dir, full), bytes: size, role });
+    }
+  };
+  walk(dir);
+  return { bytes, files, others, list };
+};
+
+export interface IMovieDeleteItem {
+  path: string;
+  /** A folder (the movie's own, deleted whole) or one file. */
+  kind: 'folder' | 'file';
+  bytes: number;
+  fileCount: number;
+  /** Library files that go with it (none for a sidecar). */
+  fileIds: string[];
+  /** Folders: the files inside (the first FOLDER_LIST_MAX), and how many aren't the movie's. */
+  contents?: Array<{ name: string; bytes: number; role: FolderFileRole }>;
+  otherCount?: number;
+}
+
 @Injectable()
 export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LibraryService.name);
@@ -119,6 +269,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @InjectRepository(LibraryRoot) private readonly roots: Repository<LibraryRoot>,
+    @InjectRepository(LibraryRootUser) private readonly rootUsers: Repository<LibraryRootUser>,
     @InjectRepository(MediaFile) private readonly files: Repository<MediaFile>,
     @InjectRepository(Movie) private readonly movies: Repository<Movie>,
     @InjectRepository(Series) private readonly series: Repository<Series>,
@@ -137,13 +288,17 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     private readonly music: MusicService,
     private readonly sweep: TitleSweepService,
     private readonly audioIndex: AudioIndexService,
+    private readonly access: AccessService,
+    private readonly soundtrackLookup: SoundtrackLookupService,
   ) {}
 
-  async serverInfo() {
+  async serverInfo(scope: IAccessScope) {
     const config = appConfigResolved();
     const ffmpeg = await this.ffmpeg.statusGet();
     const dataDir = dataDirEnsure();
-    const libraries = (await this.roots.find({ order: { createdAt: 'ASC' } })).map((root) => ({
+    // A library hidden from this member isn't listed (its folder name alone would say too much).
+    const visibleRoots = (await this.roots.find({ order: { createdAt: 'ASC' } })).filter((root) => !scope.roots.has(root.id));
+    const libraries = visibleRoots.map((root) => ({
       path: root.path,
       kind: root.kind,
       reachable: fs.existsSync(root.path),
@@ -209,6 +364,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       'SELECT libraryRootId, COUNT(*) AS n FROM audio_collections GROUP BY libraryRootId',
     );
     const collectionCounts = new Map(audioCollections.map((row) => [row.libraryRootId, Number(row.n)]));
+    const shares = await this.rootUsers.find();
     return rows.map((root) => {
       const mine = files.filter((file) => file.libraryRootId === root.id);
       const unmatchedCount = mine.filter((file) => !file.movieId && !file.episodeId && !file.trackId && !file.audioPartId && !file.damageError).length;
@@ -223,6 +379,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         path: root.path,
         kind: root.kind,
         lookupCovers: Boolean(root.lookupCovers),
+        access: root.access === 'restricted' ? 'restricted' as const : 'all' as const,
+        userIds: shares.filter((row) => row.libraryRootId === root.id).map((row) => row.userId),
         // Audio: collections (books / shows), not parts.
         itemCount: root.kind === LibraryKind.AUDIO ? collectionCounts.get(root.id) || 0 : matched.size || mine.length,
         fileCount: mine.length,
@@ -248,41 +406,76 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async rootAdd(folderPath: string, kind: LibraryKind, lookupCovers = false) {
+  /**
+   * `access`: 'restricted' shows the library only to admins and `userIds` (set before the first
+   * scan, so its content is never visible to anyone else).
+   */
+  async rootAdd(folderPath: string, kind: LibraryKind, lookupCovers = false, share?: { access?: LibraryAccess; userIds?: string[] }) {
     if (!folderPath) throw new BadRequestException('Path is required');
     if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
       throw new BadRequestException('That folder does not exist on the server');
     }
-    const root = this.roots.create({ path: folderPath, kind, lookupCovers: kind === LibraryKind.AUDIO && lookupCovers });
-    return this.roots.save(root);
+    const root = this.roots.create({
+      path: folderPath,
+      kind,
+      lookupCovers: kind === LibraryKind.AUDIO && lookupCovers,
+      access: share?.access === 'restricted' ? 'restricted' : 'all',
+    });
+    const saved = await this.roots.save(root);
+    if (share?.userIds) await this.rootSharesSet(saved.id, share.userIds);
+    this.access.invalidate();
+    return saved;
   }
 
-  /** Audio libraries: switch Open Library cover lookups on or off (applies on the next scan). */
-  async rootUpdate(id: string, body: { lookupCovers?: boolean }) {
+  /**
+   * Audio libraries: switch Open Library cover lookups on or off (applies on the next scan).
+   * Any library: who sees it (`access`, and the members a restricted one is shared with).
+   */
+  async rootUpdate(id: string, body: { lookupCovers?: boolean; access?: LibraryAccess; userIds?: string[] }) {
     const root = await this.roots.findOne({ where: { id } });
     if (!root) throw new NotFoundException('Library folder not found');
     if (typeof body.lookupCovers === 'boolean') root.lookupCovers = root.kind === LibraryKind.AUDIO && body.lookupCovers;
+    if (body.access === 'all' || body.access === 'restricted') root.access = body.access;
     await this.roots.save(root);
+    if (Array.isArray(body.userIds)) await this.rootSharesSet(root.id, body.userIds);
+    this.access.invalidate();
     return { ok: true };
+  }
+
+  /** Replaces the members a library is shared with (ids that aren't users are ignored). */
+  private async rootSharesSet(rootId: string, userIds: string[]) {
+    const wanted = [...new Set(userIds.filter((id) => typeof id === 'string' && id))];
+    const known: Array<{ id: string }> = wanted.length
+      ? await this.rootUsers.query(`SELECT id FROM users WHERE id IN (${wanted.map(() => '?').join(',')})`, wanted)
+      : [];
+    await this.rootUsers.delete({ libraryRootId: rootId });
+    if (known.length) await this.rootUsers.save(known.map((row) => ({ libraryRootId: rootId, userId: row.id })));
   }
 
   async rootRemove(id: string) {
     const files = await this.files.find({ where: { libraryRootId: id } });
     await this.fileExtrasClear(files.map((file) => file.id));
     await this.files.delete({ libraryRootId: id });
+    await this.rootUsers.delete({ libraryRootId: id });
     await this.roots.delete({ id });
+    this.access.invalidate();
     await this.emptyTitlesSweep();
     await this.audioIndex.orphansRemove();
     return { ok: true };
   }
 
-  async home(userId: string) {
-    const continueWatching = await this.continueWatching(userId);
-    const movies = await this.recentMovieCards(userId, 40);
-    const albums = await this.albums.find({ relations: ['artist'], order: { createdAt: 'DESC' }, take: 40 });
-    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id));
+  async home(userId: string, scope: IAccessScope) {
+    const continueWatching = await this.continueWatching(userId, scope);
+    const movies = await this.recentMovieCards(userId, 40, scope);
+    // A member with hidden libraries: the newest 40 they can see, not the newest 40 minus hidden ones.
+    const albums = accessFilter(
+      scope, 'albums',
+      await this.albums.find({ relations: ['artist'], order: { createdAt: 'DESC' }, take: scope.all ? 40 : undefined }),
+      (album) => album.id,
+    ).slice(0, 40);
+    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id), scope);
     // Newest shows from the lean list index (not full rows: each carries ~270 KB of TMDB JSON).
-    const recentSeries = [...await this.seriesIndex(userId)]
+    const recentSeries = [...await this.seriesIndex(userId, scope)]
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
       .slice(0, 40);
     return {
@@ -373,9 +566,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * One small row per show for the TV grid, Home and "similar shows": list columns plus season,
    * episode and unwatched counts computed by SQLite. No TMDB payload, no episode rows.
    */
-  private async seriesIndex(userId: string): Promise<ISeriesIndexRow[]> {
+  private async seriesIndex(userId: string, scope: IAccessScope): Promise<ISeriesIndexRow[]> {
     await this.listBackfill;
-    return this.series.query(
+    const rows: ISeriesIndexRow[] = await this.series.query(
       `SELECT s.id, s.title, s.year, s.posterPath, s.backdropPath, s.createdAt,
               s.listGenres, s.listRuntime, s.listRating, s.listScore,
               (SELECT COUNT(*) FROM seasons se WHERE se.seriesId = s.id) AS seasonCount,
@@ -390,6 +583,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         ORDER BY s.title ASC`,
       [userId, ItemKind.EPISODE],
     );
+    return accessFilter(scope, 'series', rows, (row) => row.id);
   }
 
   /** Lean show card for lists (the show page has the full one: cast, crew, scores…). */
@@ -414,9 +608,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** One small row per movie for browsing: no TMDB payload, no file probe JSON. */
-  private async movieIndex(userId: string): Promise<IMovieIndexRow[]> {
+  private async movieIndex(userId: string, scope: IAccessScope): Promise<IMovieIndexRow[]> {
     await this.listBackfill;
-    const rows: Array<Record<string, any>> = await this.movies.query(
+    const all: Array<Record<string, any>> = await this.movies.query(
       `SELECT m.id, m.title, m.year, m.createdAt, m.posterPath, m.listGenres, m.listRuntime, m.listRating, m.listScore,
               size.maxWidth, size.maxHeight,
               ps.watched, ps.positionSeconds, ps.durationSeconds, ps.updatedAt AS stateUpdatedAt
@@ -426,7 +620,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
          LEFT JOIN playback_states ps ON ps.itemId = m.id AND ps.userId = ? AND ps.itemKind = ?`,
       [userId, ItemKind.MOVIE],
     );
-    return rows.map((row) => {
+    // Hidden movies go before browsing, so totals and filter counts don't include them.
+    return accessFilter(scope, 'movies', all, (row) => row.id).map((row) => {
       let genres: string[] = [];
       try { genres = row.listGenres ? JSON.parse(row.listGenres) : []; } catch { genres = []; }
       return {
@@ -474,9 +669,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * Newest movies for Home's "Recently added": list columns + this user's playback state in one
    * query (not full rows with files: each movie carries ~60 KB of TMDB JSON).
    */
-  private async recentMovieCards(userId: string, limit: number) {
+  private async recentMovieCards(userId: string, limit: number, scope: IAccessScope) {
     await this.listBackfill;
-    const rows: Array<Record<string, any>> = await this.movies.query(
+    const all: Array<Record<string, any>> = await this.movies.query(
       `SELECT m.id, m.title, m.year, m.posterPath, m.backdropPath, m.createdAt,
               m.listGenres, m.listRuntime, m.listRating, m.listScore,
               ps.watched, ps.positionSeconds, ps.durationSeconds, ps.updatedAt AS stateUpdatedAt
@@ -484,8 +679,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
          LEFT JOIN playback_states ps ON ps.itemId = m.id AND ps.userId = ? AND ps.itemKind = ?
         ORDER BY m.createdAt DESC
         LIMIT ?`,
-      [userId, ItemKind.MOVIE, limit],
+      [userId, ItemKind.MOVIE, scope.all ? limit : -1],
     );
+    const rows = accessFilter(scope, 'movies', all, (row) => row.id).slice(0, limit);
     return rows.map((row) => {
       let genres: string[] = [];
       try { genres = row.listGenres ? JSON.parse(row.listGenres) : []; } catch { genres = []; }
@@ -513,8 +709,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Paged, filtered, sorted movie list for the Movies page (infinite scroll). */
-  async moviesBrowse(userId: string, query: MovieBrowseQuery) {
-    const result = moviesBrowseRun(await this.movieIndex(userId), query);
+  async moviesBrowse(userId: string, query: MovieBrowseQuery, scope: IAccessScope) {
+    const result = moviesBrowseRun(await this.movieIndex(userId, scope), query);
     return {
       items: result.page.map((row) => this.movieIndexCard(row)),
       total: result.total,
@@ -532,29 +728,29 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * movie's collection are left out: the collection row shows them. `next`: the post-play screen
    * wants the collection's next film in the library first.
    */
-  async moviesSimilar(id: string, userId: string, { next = false } = {}) {
+  async moviesSimilar(id: string, userId: string, scope: IAccessScope, { next = false } = {}) {
     await this.relatedEnsure('movie', id);
     const items = await this.relatedItems('movie');
     const collectionId = items.find((row) => row.id === id)?.related.collection?.id;
     const members = new Set(collectionId ? items.filter((row) => row.related.collection?.id === collectionId).map((row) => row.id) : []);
     const picks = relatedRank(items, id, SIMILAR_LIMIT, members);
     if (next && members.size > 1) {
-      const collection = await this.moviesCollection(id, userId);
+      const collection = await this.moviesCollection(id, userId, scope);
       const at = collection ? collection.items.findIndex((item) => item.current) : -1;
       const following = at >= 0 ? collection?.items.slice(at + 1).find((item) => item.owned) : undefined;
       if (following?.id) picks.unshift({ id: following.id, reason: 'Next in collection' });
     }
-    const byId = new Map((await this.movieIndex(userId)).map((row) => [row.id, row]));
+    const byId = new Map((await this.movieIndex(userId, scope)).map((row) => [row.id, row]));
     return picks
       .filter((pick) => byId.has(pick.id))
       .map((pick) => ({ ...this.movieIndexCard(byId.get(pick.id) as IMovieIndexRow), reason: pick.reason }));
   }
 
   /** "More like this" for a show: TMDB's recommendations in the library, then shared keywords and genres. */
-  async seriesSimilar(id: string, userId: string) {
+  async seriesSimilar(id: string, userId: string, scope: IAccessScope) {
     await this.relatedEnsure('tv', id);
     const picks = relatedRank(await this.relatedItems('tv'), id, SIMILAR_LIMIT);
-    const byId = new Map((await this.seriesIndex(userId)).map((row) => [row.id, row]));
+    const byId = new Map((await this.seriesIndex(userId, scope)).map((row) => [row.id, row]));
     return picks
       .filter((pick) => byId.has(pick.id))
       .map((pick) => ({ ...this.seriesListCard(byId.get(pick.id) as ISeriesIndexRow), reason: pick.reason }));
@@ -669,23 +865,28 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * state) and, from TMDB's list, the ones that aren't. Null when the movie isn't in a collection
    * or the collection has a single film.
    */
-  async moviesCollection(id: string, userId: string) {
+  async moviesCollection(id: string, userId: string, scope: IAccessScope) {
     const [movie]: Array<{ listRelated: string | null }> = await this.movies.query('SELECT listRelated FROM movies WHERE id = ?', [id]);
     if (!movie) throw new NotFoundException('Movie not found');
     const collection = relatedFieldsParse(movie.listRelated).collection;
     if (!collection) return null;
-    return this.collectionBuild(collection, userId, { id });
+    return this.collectionBuild(collection, userId, { id }, scope);
   }
 
   /**
    * A collection's films in release order, owned or not. `current`: the film whose page this is,
    * by library id, or by TMDB id for a film that isn't in the library (its TMDB page).
    */
-  private async collectionBuild(collection: { id: number; name: string }, userId: string, current: { id?: string; tmdbId?: number }) {
+  private async collectionBuild(
+    collection: { id: number; name: string },
+    userId: string,
+    current: { id?: string; tmdbId?: number },
+    scope: IAccessScope,
+  ) {
     const isCurrent = (id: string | null, tmdbId: number | null) => Boolean(
       (current.id && id === current.id) || (current.tmdbId && tmdbId === current.tmdbId),
     );
-    const members: Array<Record<string, any>> = await this.movies.query(
+    const allMembers: Array<Record<string, any>> = await this.movies.query(
       `SELECT m.id, m.tmdbId, m.title, m.year, m.posterPath,
               CASE WHEN json_valid(m.providerJson) THEN json_extract(m.providerJson, '$.release_date') END AS releaseDate,
               ps.watched, ps.positionSeconds, ps.durationSeconds
@@ -694,6 +895,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         WHERE CASE WHEN json_valid(m.listRelated) THEN json_extract(m.listRelated, '$.collection.id') END = ?`,
       [userId, ItemKind.MOVIE, collection.id],
     );
+    // A film this user can't see shows as one the library doesn't have (TMDB's entry).
+    const members = accessFilter(scope, 'movies', allMembers, (row) => row.id);
     const tmdb = await this.collectionParts(collection.id);
 
     const owned = (row: Record<string, any>, releaseDate: string) => {
@@ -768,14 +971,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Top-bar search: ranked, grouped results across every library (see global-search.ts). */
-  async searchQuick(raw: unknown): Promise<ISearchQuickResult> {
+  async searchQuick(raw: unknown, scope: IAccessScope): Promise<ISearchQuickResult> {
     const needle = searchNeedle(raw);
     const empty = { total: 0, items: [] };
     if (!needle) return { q: '', movies: empty, shows: empty, episodes: empty, music: empty, people: empty };
     const like = likePattern(needle);
     const sql = <T>(query: string, params: unknown[]) => this.movies.query(query, params) as Promise<T[]>;
 
-    const [movies, shows, episodes, albums, artists, tracks, moviePeople, showPeople] = await Promise.all([
+    const [allMovies, allShows, allEpisodes, allAlbums, allArtists, allTracks, allMoviePeople, allShowPeople] = await Promise.all([
       sql<Record<string, any>>(
         `SELECT m.id, m.title, m.year, m.posterPath, m.listRuntime, size.maxWidth, size.maxHeight
            FROM movies m
@@ -811,6 +1014,15 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       sql<Record<string, any>>(
         `SELECT id, title, year, providerJson FROM series WHERE providerJson LIKE ? ESCAPE '\\'`, [like]),
     ]);
+    const idOf = (row: Record<string, any>) => row.id as string;
+    const movies = accessFilter(scope, 'movies', allMovies, idOf);
+    const shows = accessFilter(scope, 'series', allShows, idOf);
+    const episodes = accessFilter(scope, 'episodes', allEpisodes, idOf);
+    const albums = accessFilter(scope, 'albums', allAlbums, idOf);
+    const artists = accessFilter(scope, 'artists', allArtists, idOf);
+    const tracks = accessFilter(scope, 'tracks', allTracks, idOf);
+    const moviePeople = accessFilter(scope, 'movies', allMoviePeople, idOf);
+    const showPeople = accessFilter(scope, 'series', allShowPeople, idOf);
 
     const movieGroup = rankGroup(movies, needle, (row) => row.title, (row) => ({
       kind: 'movie' as const,
@@ -835,7 +1047,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       title: row.title,
       meta: `${row.seriesTitle} · S${row.seasonNumber} · E${row.episodeNumber}`,
       imageUrl: this.imageUrl(row.stillPath),
-      href: row.fileId ? `/play/${row.fileId}` : `/tv/${row.seriesId}`,
+      href: row.fileId && accessSees(scope, 'files', row.fileId) ? `/play/${row.fileId}` : `/tv/${row.seriesId}`,
     }));
 
     type MusicRow = { kind: 'album' | 'artist' | 'track'; row: Record<string, any> };
@@ -892,7 +1104,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Titles a person directed, created or starred in (target of a People search result). */
-  async searchPerson(rawName: unknown, userId: string) {
+  async searchPerson(rawName: unknown, userId: string, scope: IAccessScope) {
     const name = typeof rawName === 'string' ? rawName.trim().slice(0, 200) : '';
     if (!name) return { name: '', movies: [], series: [] };
     const like = likePattern(name.toLowerCase());
@@ -903,14 +1115,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const movieIds = new Set(movieRows.filter((row) => {
       try { return hasPerson(row.listPeople ? JSON.parse(row.listPeople) : []); } catch { return false; }
     }).map((row) => row.id));
-    const movies = (await this.movieIndex(userId))
+    const movies = (await this.movieIndex(userId, scope))
       .filter((row) => movieIds.has(row.id))
       .sort((a, b) => (b.year || 0) - (a.year || 0))
       .map((row) => this.movieIndexCard(row));
     const seriesRows = await this.series.createQueryBuilder('s')
       .where(`s.providerJson LIKE :like ESCAPE '\\'`, { like })
       .getMany();
-    const series = seriesRows
+    const series = accessFilter(scope, 'series', seriesRows, (row) => row.id)
       .filter((row) => hasPerson(providerListFields(row.providerJson).people))
       .sort((a, b) => (b.year || 0) - (a.year || 0))
       .map((row) => this.seriesCard(row));
@@ -922,7 +1134,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * their full filmography (every role, not just the top billing kept for search). Without TMDB
    * (no key, offline) it falls back to the credits stored with each title.
    */
-  async personGet(rawId: string, userId: string) {
+  async personGet(rawId: string, userId: string, scope: IAccessScope) {
     const tmdbId = Number(rawId);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad person id');
     let person: ITmdbPerson | null = null;
@@ -931,7 +1143,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       this.logger.warn(`Person ${tmdbId} from TMDB failed, using library credits: ${err instanceof Error ? err.message : String(err)}`);
     }
-    return person ? this.personFromTmdb(person, userId) : this.personFromLibrary(tmdbId, userId);
+    return person ? this.personFromTmdb(person, userId, scope) : this.personFromLibrary(tmdbId, userId, scope);
   }
 
   private readonly personCache = new TtlCache<number, ITmdbPerson>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
@@ -940,15 +1152,18 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return this.personCache.through(tmdbId, () => this.tmdb.personGet(tmdbId));
   }
 
-  private async personFromTmdb(person: ITmdbPerson, userId: string) {
+  private async personFromTmdb(person: ITmdbPerson, userId: string, scope: IAccessScope) {
     const all = personCreditsGroup(person.cast, person.crew);
     // Actors: only what they acted in (library titles and filmography alike).
     const credits = person.knownFor === 'Acting' ? actingCreditsOnly(all) : all;
     const creditByKey = new Map(credits.map((row) => [`${row.kind}:${row.tmdbId}`, row]));
-    const [movieIds, seriesIds]: Array<Array<{ id: string; tmdbId: number }>> = await Promise.all([
+    // Titles this user can't see count as not in the library (TMDB links in the filmography).
+    const [allMovieIds, allSeriesIds]: Array<Array<{ id: string; tmdbId: number }>> = await Promise.all([
       this.movies.query(`SELECT id, tmdbId FROM movies WHERE tmdbId IS NOT NULL`),
       this.series.query(`SELECT id, tmdbId FROM series WHERE tmdbId IS NOT NULL`),
     ]);
+    const movieIds = accessFilter(scope, 'movies', allMovieIds, (row) => row.id);
+    const seriesIds = accessFilter(scope, 'series', allSeriesIds, (row) => row.id);
     const roles = new Map<string, IPersonRole>();
     /** "movie:603" → library id. */
     const libraryIdByKey = new Map<string, string>();
@@ -960,7 +1175,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         libraryIdByKey.set(`${kind}:${row.tmdbId}`, row.id);
       }
     }
-    const titles = await this.personLibraryTitles(roles, userId);
+    const titles = await this.personLibraryTitles(roles, userId, scope);
     const titleById = new Map(titles.map((row) => [row.id, row]));
 
     let photoUrl: string | null = null;
@@ -1008,7 +1223,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async personFromLibrary(tmdbId: number, userId: string) {
+  private async personFromLibrary(tmdbId: number, userId: string, scope: IAccessScope) {
     // Person objects in TMDB payloads serialize as {...,"id":123,...}; parsing rules out other ids.
     const like = `%"id":${tmdbId},%`;
     const [movieRows, seriesRows]: Array<Array<{ id: string; providerJson: string | null }>> = await Promise.all([
@@ -1018,7 +1233,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const found: Array<{ id: string; credit: NonNullable<ReturnType<typeof personLocalCredit>> }> = [];
     const tmdbIds = new Map<string, number>();
     let name = '';
-    for (const row of [...movieRows, ...seriesRows]) {
+    const visible = [
+      ...accessFilter(scope, 'movies', movieRows, (row) => row.id),
+      ...accessFilter(scope, 'series', seriesRows, (row) => row.id),
+    ];
+    for (const row of visible) {
       let raw: Record<string, any> = {};
       try { raw = row.providerJson ? JSON.parse(row.providerJson) : {}; } catch { continue; }
       const credit = personLocalCredit(raw, tmdbId);
@@ -1032,7 +1251,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const actor = found.filter((row) => row.credit.acted).length * 2 >= found.length;
     const credits = actor ? actingCreditsOnly(found.map((row) => ({ ...row.credit, id: row.id }))) : found.map((row) => ({ ...row.credit, id: row.id }));
     const roles = new Map<string, IPersonRole>(credits.map((row) => [row.id, row]));
-    const titles = await this.personLibraryTitles(roles, userId);
+    const titles = await this.personLibraryTitles(roles, userId, scope);
     return {
       tmdbId,
       name,
@@ -1061,9 +1280,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Library cards (movies and shows) for the given title ids, newest first, with the person's role. */
-  private async personLibraryTitles(roles: Map<string, IPersonRole>, userId: string) {
+  private async personLibraryTitles(roles: Map<string, IPersonRole>, userId: string, scope: IAccessScope) {
     if (!roles.size) return [];
-    const [movies, shows] = await Promise.all([this.movieIndex(userId), this.seriesIndex(userId)]);
+    const [movies, shows] = await Promise.all([this.movieIndex(userId, scope), this.seriesIndex(userId, scope)]);
     const roleOf = (id: string) => {
       const role = roles.get(id);
       return { character: role?.character || '', jobs: role?.jobs || [], episodes: role?.episodes || 0 };
@@ -1102,11 +1321,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * A movie that isn't in the library, straight from TMDB (person filmography links here). Shaped
    * like the library movie page; returns only { libraryId } when we do have it.
    */
-  async tmdbMovieGet(rawId: string) {
+  async tmdbMovieGet(rawId: string, scope: IAccessScope) {
     const tmdbId = Number(rawId);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad TMDB id');
     const existing = await this.movies.findOne({ where: { tmdbId }, select: ['id'] });
-    if (existing) return { libraryId: existing.id };
+    // Hidden from this user: the TMDB page, as if the library didn't have it.
+    if (existing && accessSees(scope, 'movies', existing.id)) return { libraryId: existing.id };
     const hit = this.tmdbMovieCache.get(tmdbId);
     if (hit) return hit;
     const detail = await this.tmdbDetail('movie', tmdbId);
@@ -1196,12 +1416,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   private readonly tmdbMoreLikeCache = new TtlCache<string, ITmdbTitleCard[]>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
   /** The collection of a movie that isn't in the library, this film outlined; null when it has none. */
-  async tmdbMovieCollection(rawId: string, userId: string) {
+  async tmdbMovieCollection(rawId: string, userId: string, scope: IAccessScope) {
     const tmdbId = this.tmdbIdParse(rawId);
     let raw: Record<string, any>;
     try { raw = (await this.tmdbDetail('movie', tmdbId)).raw as Record<string, any>; } catch { return null; }
     const collection = relatedFieldsFromRaw(raw).collection;
-    return collection ? this.collectionBuild(collection, userId, { tmdbId }) : null;
+    return collection ? this.collectionBuild(collection, userId, { tmdbId }, scope) : null;
   }
 
   private readonly tmdbMovieCache = new TtlCache<number, Record<string, unknown>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
@@ -1210,11 +1430,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * A show that isn't in the library, straight from TMDB (person filmography links here). Shaped
    * like the library show page without seasons; returns only { libraryId } when we do have it.
    */
-  async tmdbSeriesGet(rawId: string) {
+  async tmdbSeriesGet(rawId: string, scope: IAccessScope) {
     const tmdbId = Number(rawId);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) throw new BadRequestException('Bad TMDB id');
     const existing = await this.series.findOne({ where: { tmdbId }, select: ['id'] });
-    if (existing) return { libraryId: existing.id };
+    if (existing && accessSees(scope, 'series', existing.id)) return { libraryId: existing.id };
     const hit = this.tmdbSeriesCache.get(tmdbId);
     if (hit) return hit;
     const detail = await this.tmdbDetail('tv', tmdbId);
@@ -1239,8 +1459,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   private readonly tmdbSeriesCache = new TtlCache<number, Record<string, unknown>>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
-  async moviesList(userId: string, unwatched?: boolean) {
-    const movies = await this.movies.find({ relations: ['files'], order: { title: 'ASC' } });
+  async moviesList(userId: string, unwatched: boolean, scope: IAccessScope) {
+    const movies = accessFilter(scope, 'movies', await this.movies.find({ relations: ['files'], order: { title: 'ASC' } }), (movie) => movie.id);
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.MOVIE } });
     const map = new Map(states.map((row) => [row.itemId, row]));
     let cards = movies.map((movie) => this.movieCard(movie, map.get(movie.id)));
@@ -1248,9 +1468,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return cards;
   }
 
-  async movieGet(id: string, userId: string) {
+  async movieGet(id: string, userId: string, scope: IAccessScope) {
     const movie = await this.movies.findOne({ where: { id }, relations: ['files'] });
-    if (!movie) throw new NotFoundException('Movie not found');
+    if (!movie || !accessSees(scope, 'movies', id)) throw new NotFoundException('Movie not found');
+    // Versions in a library this user can't see aren't offered.
+    movie.files = accessFilter(scope, 'files', movie.files || [], (file) => file.id);
     await this.tmdbDetailsEnsure(movie, 'movie');
     this.ratingsRefreshLater('movie', movie.id);
     const state = await this.states.findOne({ where: { userId, itemKind: ItemKind.MOVIE, itemId: id } });
@@ -1261,18 +1483,19 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       backdropUrl: this.imageUrl(movie.backdropPath),
       files: (movie.files || []).map((file) => this.filePublic(file, true)),
       ...this.providerPublic(movie.providerJson),
-      soundtracks: await this.movieSoundtracks(movie),
+      soundtracks: await this.movieSoundtracks(movie, scope),
       // Lets the page hold the collection row's place while /collection loads.
       collection: relatedFieldsParse(movie.listRelated).collection,
     };
   }
 
   /** A soundtrack album's movies in the library (the reverse of movieSoundtracks), for its page. */
-  private async albumMovies(album: Album) {
+  private async albumMovies(album: Album, scope: IAccessScope) {
     if (this.albumKindOf(album, album.artist?.name || '') !== 'soundtrack') return [];
-    const movies: Array<{ id: string; title: string; year: number | null; posterPath: string | null }> = await this.movies.query(
+    const allMovies: Array<{ id: string; title: string; year: number | null; posterPath: string | null }> = await this.movies.query(
       'SELECT id, title, year, posterPath FROM movies',
     );
+    const movies = accessFilter(scope, 'movies', allMovies, (movie) => movie.id);
     return soundtrackMoviesFor({ id: album.id, title: album.title, year: album.year }, movies)
       .slice(0, 3)
       .map((movie) => ({ id: movie.id, title: movie.title, year: movie.year, posterUrl: this.imageUrl(movie.posterPath) }));
@@ -1283,10 +1506,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * the library under the same title, each album goes to the movie nearest its year. Albums in
    * the result are the ones whose page links back here (albumMovies).
    */
-  private async movieSoundtracks(movie: Movie) {
-    const rows: ISoundtrackCandidate[] = await this.albums.query(
+  private async movieSoundtracks(movie: Movie, scope: IAccessScope) {
+    const allRows: ISoundtrackCandidate[] = await this.albums.query(
       `SELECT id, title, year FROM albums WHERE COALESCE(kindOverride, kind) = 'soundtrack'`,
     );
+    const rows = accessFilter(scope, 'albums', allRows, (album) => album.id);
     const fits = rows
       .map((album) => ({ album, fit: soundtrackFit(album, movie.title, movie.year) }))
       .filter((row) => row.fit > 0);
@@ -1302,7 +1526,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     if (!mine.length) return [];
     const ids = mine.map((row) => row.album.id);
     const albums = await this.albums.find({ where: { id: In(ids) }, relations: ['artist'] });
-    const counts = await this.albumTrackCounts(ids);
+    const counts = await this.albumTrackCounts(ids, scope);
     const byId = new Map(albums.map((album) => [album.id, album]));
     const cards = ids
       .map((albumId) => byId.get(albumId))
@@ -1312,18 +1536,79 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return soundtrackDiscGroups(cards).slice(0, 4);
   }
 
-  /** GET /api/series: every show as a lean card (see seriesIndex). */
-  async seriesList(userId: string) {
-    return (await this.seriesIndex(userId)).map((row) => this.seriesListCard(row));
+  /**
+   * The movie's soundtrack suggestion found online (soundtrack-lookup.service). Null when the
+   * music library already has its soundtrack (the page shows that one: movieSoundtracks) or the
+   * lookup failed.
+   */
+  async movieSoundtracksOnline(id: string, scope: IAccessScope): Promise<IOnlineSoundtrackResult | null> {
+    const movie = await this.movies.findOne({ where: { id } });
+    if (!movie) throw new NotFoundException('Movie not found');
+    if (!movie.tmdbId) return null;
+    if ((await this.movieSoundtracks(movie, scope)).length) return null;
+    let raw: Record<string, any> = {};
+    try { raw = movie.providerJson ? JSON.parse(movie.providerJson) : {}; } catch { /* no credits */ }
+    return this.soundtrackLookup.result(this.soundtrackQuery(movie.tmdbId, movie.title, movie.year, raw)).catch(() => null);
   }
 
-  async seriesGet(id: string, userId: string) {
+  /** A movie not in the library: its soundtrack suggestion found online. */
+  async tmdbMovieSoundtracks(rawId: string): Promise<IOnlineSoundtrackResult | null> {
+    const tmdbId = this.tmdbIdParse(rawId);
+    const detail = await this.tmdbDetail('movie', tmdbId).catch(() => null);
+    if (!detail) return null;
+    return this.soundtrackLookup.result(this.soundtrackQuery(tmdbId, detail.title, detail.year, detail.raw as Record<string, any>)).catch(() => null);
+  }
+
+  /** Admins: pick another album for a movie's soundtrack, confirm the shown one, or hide it. */
+  async soundtrackDecide(rawId: string, body: { choiceId?: unknown; albumLink?: unknown; confirmed?: unknown; hidden?: unknown }) {
+    const tmdbId = this.tmdbIdParse(rawId);
+    const change: { choiceId?: string | null; albumLink?: string; confirmed?: boolean; hidden?: boolean } = {};
+    if (body.choiceId === null || typeof body.choiceId === 'string') change.choiceId = body.choiceId;
+    if (typeof body.albumLink === 'string') change.albumLink = body.albumLink.slice(0, 500);
+    if (typeof body.confirmed === 'boolean') change.confirmed = body.confirmed;
+    if (typeof body.hidden === 'boolean') change.hidden = body.hidden;
+    if (!Object.keys(change).length) throw new BadRequestException('Nothing to change');
+    await this.soundtrackLookup.decide(tmdbId, change);
+    return { ok: true };
+  }
+
+  /** A Deezer track's 30 s preview (a fresh signed URL each time). */
+  soundtrackPreviewUrl(rawId: string) {
+    const trackId = Number(rawId);
+    if (!Number.isInteger(trackId) || trackId <= 0) throw new BadRequestException('Bad track id');
+    return this.soundtrackLookup.previewUrl(trackId);
+  }
+
+  private soundtrackQuery(tmdbId: number, title: string, year: number | null, raw: Record<string, any>) {
+    return {
+      tmdbId,
+      title,
+      year,
+      composers: titleCrewLinks(raw).composers.map((row) => row.name),
+      musicians: musicCrewNames(raw),
+    };
+  }
+
+  /** GET /api/series: every show as a lean card (see seriesIndex). */
+  async seriesList(userId: string, scope: IAccessScope) {
+    return (await this.seriesIndex(userId, scope)).map((row) => this.seriesListCard(row));
+  }
+
+  async seriesGet(id: string, userId: string, scope: IAccessScope) {
     const row = await this.series.findOne({ where: { id } });
-    if (!row) throw new NotFoundException('Series not found');
+    if (!row || !accessSees(scope, 'series', id)) throw new NotFoundException('Series not found');
     await this.tmdbDetailsEnsure(row, 'tv');
     this.ratingsRefreshLater('tv', row.id);
-    const seasons = await this.seasons.find({ where: { seriesId: id }, order: { seasonNumber: 'ASC' } });
-    const episodes = await this.episodes.find({ where: { seriesId: id }, relations: ['files'], order: { episodeNumber: 'ASC' } });
+    // A show split across libraries: only the episodes (and versions) this user can see, and no
+    // season left empty by that.
+    const episodes = accessFilter(
+      scope, 'episodes',
+      await this.episodes.find({ where: { seriesId: id }, relations: ['files'], order: { episodeNumber: 'ASC' } }),
+      (episode) => episode.id,
+    );
+    for (const episode of episodes) episode.files = accessFilter(scope, 'files', episode.files || [], (file) => file.id);
+    const seasons = (await this.seasons.find({ where: { seriesId: id }, order: { seasonNumber: 'ASC' } }))
+      .filter((season) => scope.all || episodes.some((episode) => episode.seasonId === season.id));
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE } });
     const map = new Map(states.map((s) => [s.itemId, s]));
     return {
@@ -1361,11 +1646,17 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    * Episode page: the episode with its files and progress, TMDB's guest stars / director / writers
    * (skipped when TMDB can't be reached), and the rest of its season for the strip below.
    */
-  async episodeDetailGet(id: string, userId: string) {
+  async episodeDetailGet(id: string, userId: string, scope: IAccessScope) {
     const episode = await this.episodes.findOne({ where: { id }, relations: ['files', 'season', 'series'] });
-    if (!episode) throw new NotFoundException('Episode not found');
+    if (!episode || !accessSees(scope, 'episodes', id)) throw new NotFoundException('Episode not found');
+    episode.files = accessFilter(scope, 'files', episode.files || [], (file) => file.id);
     const { season, series } = episode;
-    const siblings = await this.episodes.find({ where: { seasonId: episode.seasonId }, relations: ['files'], order: { episodeNumber: 'ASC' } });
+    const siblings = accessFilter(
+      scope, 'episodes',
+      await this.episodes.find({ where: { seasonId: episode.seasonId }, relations: ['files'], order: { episodeNumber: 'ASC' } }),
+      (row) => row.id,
+    );
+    for (const row of siblings) row.files = accessFilter(scope, 'files', row.files || [], (file) => file.id);
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE, itemId: In(siblings.map((row) => row.id)) } });
     const stateById = new Map(states.map((row) => [row.itemId, row]));
 
@@ -1425,15 +1716,16 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   private readonly tmdbEpisodeCache = new TtlCache<string, ITmdbEpisodeCredits>(TMDB_CACHE_MS, TMDB_CACHE_MAX);
 
-  async albumsList() {
-    const rows = await this.albums.find({ relations: ['artist'], order: { title: 'ASC' } });
-    const countMap = await this.albumTrackCounts(rows.map((row) => row.id));
+  async albumsList(scope: IAccessScope) {
+    const rows = accessFilter(scope, 'albums', await this.albums.find({ relations: ['artist'], order: { title: 'ASC' } }), (row) => row.id);
+    const countMap = await this.albumTrackCounts(rows.map((row) => row.id), scope);
     return rows.map((album) => this.albumCard(album, countMap.get(album.id) || 0));
   }
 
   /** Paged album cards (mobile app library). */
-  async musicAlbumsBrowse(query: IMusicAlbumsQuery) {
-    const sql = musicAlbumsSql(query);
+  async musicAlbumsBrowse(query: IMusicAlbumsQuery, scope: IAccessScope) {
+    // Filtered in SQL (by the hidden libraries), so paging and the total stay right.
+    const sql = musicAlbumsSql(query, [...scope.roots]);
     const [rows, countRows] = await Promise.all([
       this.albums.query(sql.page, sql.pageParams) as Promise<IMusicAlbumRow[]>,
       this.albums.query(sql.count, sql.countParams) as Promise<Array<{ n: number }>>,
@@ -1453,29 +1745,32 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return { items, total: Number(countRows[0]?.n) || 0, offset: query.offset, limit: query.limit };
   }
 
-  async albumGet(id: string, userId: string) {
+  async albumGet(id: string, userId: string, scope: IAccessScope) {
     const album = await this.albums.findOne({
       where: { id },
       relations: ['artist', 'tracks', 'tracks.files', 'tracks.artist'],
     });
-    if (!album) throw new NotFoundException('Album not found');
+    if (!album || !accessSees(scope, 'albums', id)) throw new NotFoundException('Album not found');
+    // Tracks (and copies) only in a library this user can't see aren't listed.
+    album.tracks = accessFilter(scope, 'tracks', album.tracks || [], (track) => track.id);
+    for (const track of album.tracks) track.files = accessFilter(scope, 'files', track.files || [], (file) => file.id);
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.TRACK } });
     const map = new Map(states.map((s) => [s.itemId, s]));
     const tracks = [...(album.tracks || [])].sort((a, b) => (a.discNumber || 0) - (b.discNumber || 0) || (a.trackNumber || 0) - (b.trackNumber || 0));
-    const siblings = await this.albums.find({
+    const siblings = accessFilter(scope, 'albums', await this.albums.find({
       where: { artistId: album.artistId, id: Not(id) },
       relations: ['artist'],
       order: { year: 'DESC' },
-      take: 12,
-    });
+      take: scope.all ? 12 : undefined,
+    }), (row) => row.id).slice(0, 12);
     const firstFile = tracks.find((track) => track.files?.length)?.files?.[0];
-    const siblingCounts = await this.albumTrackCounts(siblings.map((row) => row.id));
+    const siblingCounts = await this.albumTrackCounts(siblings.map((row) => row.id), scope);
     album.coverColor = await this.music.coverColorEnsure(album.id, album.coverPath, album.coverColor);
     return {
       ...this.albumCard(album, tracks.length),
       albumKindDetected: this.albumKindDetected(album, album.artist?.name || ''),
       albumKindOverride: isAlbumKind(album.kindOverride) ? album.kindOverride : null,
-      movies: await this.albumMovies(album),
+      movies: await this.albumMovies(album, scope),
       audioSummary: this.albumAudioSummary(firstFile),
       moreBy: siblings.map((row) => this.albumCard(row, siblingCounts.get(row.id) || 0)),
       tracks: tracks.map((track) => ({
@@ -1499,11 +1794,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async history(userId: string) {
+  async history(userId: string, scope: IAccessScope) {
     const rows = await this.states.find({ where: { userId }, order: { updatedAt: 'DESC' }, take: 200 });
     const items: Array<Record<string, unknown>> = [];
     for (const row of rows) {
-      const hydrated = await this.historyItemHydrate(row);
+      if (!this.stateVisible(row, scope)) continue;
+      const hydrated = await this.historyItemHydrate(row, scope);
       if (hydrated) items.push(hydrated);
     }
     return items;
@@ -1641,6 +1937,101 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         .filter((file) => failedById.has(file.id))
         .map((file) => ({ id: file.id, basename: path.basename(file.path), error: failedById.get(file.id) as string })),
     };
+  }
+
+  /**
+   * What deleting a movie from disk takes, for the confirm dialog and the delete itself: the
+   * movie's own folder when it has one (subtitles, .nfo, artwork go with it), else just its video
+   * files and their same-name sidecars (a library root or a folder shared with other titles).
+   */
+  async movieDeletePlan(id: string) {
+    const movie = await this.movies.findOne({ where: { id }, relations: ['files'] });
+    if (!movie) throw new NotFoundException('Movie not found');
+    const files = movie.files || [];
+    const roots = (await this.roots.find()).map((root) => path.resolve(root.path).toLowerCase());
+    const byDir = new Map<string, MediaFile[]>();
+    for (const file of files) byDir.set(path.dirname(file.path), [...(byDir.get(path.dirname(file.path)) || []), file]);
+
+    const items: IMovieDeleteItem[] = [];
+    /** Files already gone from disk: only their library rows go. */
+    const missing: string[] = [];
+    for (const [dir, list] of byDir) {
+      const present = list.filter((file) => fs.existsSync(file.path));
+      missing.push(...list.filter((file) => !present.includes(file)).map((file) => file.id));
+      if (!present.length) continue;
+      const key = path.resolve(dir).toLowerCase();
+      // Never a library folder itself, or a folder holding one (a library nested in another).
+      const insideRoot = roots.some((root) => key.startsWith(`${root}${path.sep}`))
+        && !roots.some((root) => root === key || root.startsWith(`${key}${path.sep}`));
+      // Anything else of the library in this folder (or below it): another title, an unmatched file.
+      const [{ n: others }]: Array<{ n: number }> = insideRoot
+        ? await this.files.query(
+          `SELECT COUNT(*) AS n FROM media_files WHERE (path LIKE ? OR path LIKE ?) AND (movieId IS NULL OR movieId != ?)`,
+          [`${dir}${path.sep}%`, `${dir}/%`, id],
+        )
+        : [{ n: 1 }];
+      if (insideRoot && !Number(others)) {
+        const inside = folderContents(dir, new Set(list.map((file) => file.path.toLowerCase())));
+        items.push({
+          path: dir,
+          kind: 'folder',
+          bytes: inside.bytes,
+          fileCount: inside.files,
+          fileIds: list.map((file) => file.id),
+          contents: inside.list,
+          otherCount: inside.others,
+        });
+        continue;
+      }
+      for (const file of present) {
+        items.push({ path: file.path, kind: 'file', bytes: fs.statSync(file.path).size, fileCount: 1, fileIds: [file.id] });
+        for (const sidecar of sidecarsOf(file.path)) {
+          if (items.some((item) => item.path === sidecar)) continue;
+          items.push({ path: sidecar, kind: 'file', bytes: fs.statSync(sidecar).size, fileCount: 1, fileIds: [] });
+        }
+      }
+    }
+    return {
+      id: movie.id,
+      title: movie.title,
+      year: movie.year,
+      items,
+      missing,
+      totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    };
+  }
+
+  /**
+   * Moves the movie's files (movieDeletePlan) to the Recycle Bin and removes the movie from the
+   * library. Whatever the Recycle Bin refuses stays, in the library too, and is reported.
+   */
+  async movieDelete(id: string) {
+    const plan = await this.movieDeletePlan(id);
+    const recycled = await recycleBinSend(plan.items.map((item) => item.path));
+    const failed: Array<{ path: string; error: string }> = [];
+    const removed = new Set(plan.missing);
+    plan.items.forEach((item, index) => {
+      const result = recycled[index];
+      if (result?.ok) item.fileIds.forEach((fileId) => removed.add(fileId));
+      else failed.push({ path: item.path, error: result?.error || 'Could not move to the Recycle Bin' });
+    });
+    const ids = [...removed];
+    await this.fileExtrasClear(ids);
+    for (let i = 0; i < ids.length; i += 400) await this.files.delete({ id: In(ids.slice(i, i + 400)) });
+    // A movie with no files left goes, with its watch history and artwork.
+    if (ids.length) await this.emptyTitlesSweep();
+    const gone = !(await this.movies.findOne({ where: { id }, select: ['id'] }));
+    this.logger.log(`Deleted ${plan.title} from disk: ${plan.items.filter((_, index) => recycled[index]?.ok).map((item) => item.path).join(', ') || 'nothing'}${failed.length ? ` (${failed.length} failed)` : ''}`);
+    return { removed: gone, failed };
+  }
+
+  /** "File info": each version of a movie (that this user can see), as ffprobe described it at scan. */
+  async movieFilesInfo(id: string, scope: IAccessScope) {
+    const movie = await this.movies.findOne({ where: { id }, relations: ['files', 'files.libraryRoot'] });
+    if (!movie || !accessSees(scope, 'movies', id)) throw new NotFoundException('Movie not found');
+    return accessFilter(scope, 'files', movie.files || [], (file) => file.id)
+      .sort((a, b) => (b.height || 0) - (a.height || 0) || Number(b.size) - Number(a.size))
+      .map((file) => fileInfoOf(file));
   }
 
   async fileDiagnose(id: string) {
@@ -2033,28 +2424,30 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     await this.series.save(series);
   }
 
-  async search(query: string, userId: string) {
+  async search(query: string, userId: string, scope: IAccessScope) {
     const q = `%${query.trim().toLowerCase()}%`;
     if (!query.trim()) return { movies: [], series: [], albums: [] };
-    const movies = await this.movies.createQueryBuilder('m')
+    // With hidden libraries: the first 24 visible matches, not the first 24 minus hidden ones.
+    const take = scope.all ? 24 : 500;
+    const movies = accessFilter(scope, 'movies', await this.movies.createQueryBuilder('m')
       .where('lower(m.title) like :q', { q })
       .orderBy('m.title', 'ASC')
-      .take(24)
-      .getMany();
-    const series = await this.series.createQueryBuilder('s')
+      .take(take)
+      .getMany(), (row) => row.id).slice(0, 24);
+    const series = accessFilter(scope, 'series', await this.series.createQueryBuilder('s')
       .where('lower(s.title) like :q', { q })
       .orderBy('s.title', 'ASC')
-      .take(24)
-      .getMany();
-    const albums = await this.albums.createQueryBuilder('a')
+      .take(take)
+      .getMany(), (row) => row.id).slice(0, 24);
+    const albums = accessFilter(scope, 'albums', await this.albums.createQueryBuilder('a')
       .leftJoinAndSelect('a.artist', 'artist')
       .where('lower(a.title) like :q OR lower(artist.name) like :q', { q })
       .orderBy('a.title', 'ASC')
-      .take(24)
-      .getMany();
+      .take(take)
+      .getMany(), (row) => row.id).slice(0, 24);
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.MOVIE } });
     const map = new Map(states.map((row) => [row.itemId, row]));
-    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id));
+    const albumCounts = await this.albumTrackCounts(albums.map((album) => album.id), scope);
     return {
       movies: movies.map((movie) => this.movieCard(movie, map.get(movie.id))),
       series: series.map((row) => this.seriesCard(row)),
@@ -2069,7 +2462,15 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return dest;
   }
 
-  private async continueWatching(userId: string) {
+  /** A playback state's title is one this user can see. */
+  private stateVisible(row: PlaybackState, scope: IAccessScope) {
+    if (row.itemKind === ItemKind.MOVIE) return accessSees(scope, 'movies', row.itemId);
+    if (row.itemKind === ItemKind.EPISODE) return accessSees(scope, 'episodes', row.itemId);
+    if (row.itemKind === ItemKind.TRACK) return accessSees(scope, 'tracks', row.itemId);
+    return true;
+  }
+
+  private async continueWatching(userId: string, scope: IAccessScope) {
     const rows = await this.states.find({
       where: { userId, watched: false, itemKind: Not(In([ItemKind.TRACK, ItemKind.AUDIO])) },
       order: { updatedAt: 'DESC' },
@@ -2078,16 +2479,20 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const items: Array<Record<string, unknown>> = [];
     for (const row of rows) {
       if (row.itemKind === ItemKind.TRACK || row.positionSeconds < MIN_PROGRESS_SECONDS) continue;
-      const hydrated = await this.historyItemHydrate(row);
+      if (!this.stateVisible(row, scope)) continue;
+      const hydrated = await this.historyItemHydrate(row, scope);
       if (hydrated) items.push(hydrated);
     }
     return items;
   }
 
-  private async historyItemHydrate(row: PlaybackState) {
+  private async historyItemHydrate(row: PlaybackState, scope: IAccessScope) {
+    // Resume / play a copy this user may stream (a title can have one in a hidden library).
+    const visibleFiles = (files?: MediaFile[]) => accessFilter(scope, 'files', files || [], (file) => file.id);
     if (row.itemKind === ItemKind.MOVIE) {
       const movie = await this.movies.findOne({ where: { id: row.itemId }, relations: ['files'] });
       if (!movie) return null;
+      movie.files = visibleFiles(movie.files);
       return {
         id: row.id,
         itemKind: row.itemKind,
@@ -2113,6 +2518,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         relations: ['series', 'season', 'files'],
       });
       if (!episode) return null;
+      episode.files = visibleFiles(episode.files);
       const runtime = episode.files?.[0]?.duration ? Math.round(episode.files[0].duration / 60) : episode.series?.listRuntime ?? null;
       return {
         id: row.id,
@@ -2140,6 +2546,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     if (row.itemKind !== ItemKind.TRACK) return null;
     const track = await this.tracks.findOne({ where: { id: row.itemId }, relations: ['album', 'artist', 'files'] });
     if (!track) return null;
+    track.files = visibleFiles(track.files);
     return {
       id: row.id,
       itemKind: row.itemKind,
@@ -2379,6 +2786,9 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       directors: [] as string[],
       creators: [] as string[],
       writers: [] as string[],
+      creatorLinks: [] as Array<{ id: number | null; name: string }>,
+      directorLinks: [] as Array<{ id: number | null; name: string }>,
+      composers: [] as Array<{ id: number | null; name: string }>,
       cast: [] as Array<{ id: number | null; name: string; role: string; photoUrl: string | null }>,
       trailerKey: null as string | null,
       status: null as string | null,
@@ -2413,6 +2823,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         ...crew.filter((row: { job?: string }) => row.job === 'Creator').map((row: { name?: string }) => row.name || ''),
       ]);
       const writers = unique(crew.filter((row: { job?: string }) => row.job === 'Writer' || row.job === 'Screenplay').map((row: { name?: string }) => row.name || ''));
+      const { creatorLinks, directorLinks, composers } = titleCrewLinks(raw);
       const trailer = (raw.videos?.results as Array<{ site?: string; type?: string; key?: string }> | undefined)
         ?.find((row) => row.site === 'YouTube' && (row.type === 'Trailer' || row.type === 'Teaser') && row.key);
       const cachedScores = Array.isArray(raw.mnScores) ? raw.mnScores : [];
@@ -2420,7 +2831,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         ? cachedScores
         : (score ? [{ src: 'TMDB', value: `${Math.round(score * 10)}%`, tip: 'TMDB user score' }] : []);
       return {
-        genres, runtime, rating, score, scores, studios, releaseDate, directors, creators, writers, cast,
+        genres, runtime, rating, score, scores, studios, releaseDate, directors, directorLinks, creators, creatorLinks, writers, composers, cast,
         trailerKey: trailer?.key || null,
         status: raw.status || null,
         endYear: Number.isFinite(lastAir) ? lastAir : null,
@@ -2430,8 +2841,19 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async albumTrackCounts(albumIds: string[]) {
+  /** Tracks per album; with hidden libraries, only the tracks this user can see. */
+  private async albumTrackCounts(albumIds: string[], scope: IAccessScope) {
     if (!albumIds.length) return new Map<string, number>();
+    if (!scope.all) {
+      const rows = await this.tracks.createQueryBuilder('t')
+        .select('t.id', 'id')
+        .addSelect('t.albumId', 'albumId')
+        .where('t.albumId IN (:...ids)', { ids: albumIds })
+        .getRawMany<{ id: string; albumId: string }>();
+      const seen = new Map<string, number>();
+      for (const row of accessFilter(scope, 'tracks', rows, (track) => track.id)) seen.set(row.albumId, (seen.get(row.albumId) || 0) + 1);
+      return seen;
+    }
     const counts = await this.tracks.createQueryBuilder('t')
       .select('t.albumId', 'albumId')
       .addSelect('COUNT(*)', 'n')

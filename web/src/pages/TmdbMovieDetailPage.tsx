@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { getJson } from '../api';
 import { CastRow } from '../components/CastRow';
@@ -7,6 +7,9 @@ import { FindDownloadButton } from '../components/FindDownloadButton';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
+import { OnlineSoundtrackSection } from '../components/OnlineSoundtrackSection';
+import { SoundtrackChip } from '../components/SoundtrackSection';
+import { TitleCredit } from '../components/TitleCredit';
 import { TitleHero } from '../components/TitleHero';
 import { runtimeLabel, titleScoreChips } from '../lib/format';
 import { IMovieCollection, ITmdbMovieDetail, ITmdbTitleCard } from '../types';
@@ -23,6 +26,8 @@ export const TmdbMovieDetailPage = () => {
   /** null while loading: the rows hold their place with skeletons. */
   const [similar, setSimilar] = useState<{ id: string; rows: ITmdbTitleCard[] } | null>(null);
   const [collection, setCollection] = useState<{ id: string; row: IMovieCollection | null } | null>(null);
+  const [soundtrackShown, setSoundtrackShown] = useState(false);
+  const soundtrackRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!tmdbId) return;
@@ -63,13 +68,16 @@ export const TmdbMovieDetailPage = () => {
         kindLabel="Not in your library"
         title={movie.title}
         posterUrl={movie.posterUrl}
-        credit={movie.directors?.length ? `Directed by ${movie.directors.join(', ')}` : ''}
+        credit={<TitleCredit directors={movie.directors} directorLinks={movie.directorLinks} composers={movie.composers} />}
         meta={[movie.year ? String(movie.year) : '', runtimeLabel(movie.runtime)]}
+        metaExtra={soundtrackShown ? (
+          <SoundtrackChip onClick={() => soundtrackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+        ) : null}
         rating={movie.rating}
         scores={movie.scores?.length ? movie.scores : titleScoreChips(movie.score)}
         genres={movie.genres}
         playLabel=""
-        trailerUrl={movie.trailerKey ? `https://www.youtube.com/watch?v=${movie.trailerKey}` : null}
+        trailerKey={movie.trailerKey}
         synopsis={movie.overview}
         cast={movie.cast}
         find={<FindDownloadButton kind="movie" title={movie.title} year={movie.year} />}
@@ -77,6 +85,13 @@ export const TmdbMovieDetailPage = () => {
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
+
+        <OnlineSoundtrackSection
+          ref={soundtrackRef}
+          src={`/api/tmdb/movies/${encodeURIComponent(String(movie.tmdbId))}/soundtracks`}
+          tmdbId={movie.tmdbId}
+          onShown={setSoundtrackShown}
+        />
 
         {collectionRow !== undefined ? (
           <CollectionRow collection={collectionRow} />

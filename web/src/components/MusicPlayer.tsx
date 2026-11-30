@@ -125,11 +125,15 @@ export const MusicPlayer = () => {
     else el.pause();
   }, [playing]);
 
+  // The <audio> only exists while something is loaded (the player renders nothing before the
+  // first track and after the queue ends), so the volume is applied again when it appears:
+  // otherwise a new element plays at the browser's 100% whatever the slider shows.
+  const audioMounted = Boolean(current) && !ended;
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     el.volume = muted ? 0 : volume;
-  }, [volume, muted]);
+  }, [volume, muted, audioMounted]);
 
   useEffect(() => {
     const el = audioRef.current;

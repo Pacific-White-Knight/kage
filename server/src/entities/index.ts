@@ -1,6 +1,8 @@
 export { User } from './user.entity';
 export { Session } from './session.entity';
 export { LibraryRoot } from './library-root.entity';
+export type { LibraryAccess } from './library-root.entity';
+export { LibraryRootUser } from './library-root-user.entity';
 export { Movie } from './movie.entity';
 export { Series } from './series.entity';
 export { Season } from './season.entity';
@@ -23,3 +25,5 @@ export { DownloadIntake } from './download-intake.entity';
 export { AudioCollection } from './audio-collection.entity';
 export { AudioPart } from './audio-part.entity';
 export { TmdbCollection } from './tmdb-collection.entity';
+export { SoundtrackChoice } from './soundtrack-choice.entity';
+export { MusicDownload } from './music-download.entity';

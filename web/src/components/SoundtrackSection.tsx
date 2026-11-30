@@ -168,7 +168,10 @@ const SoundtrackCard = ({ soundtrack, backState }: { soundtrack: IMovieSoundtrac
   );
 };
 
-/** "Soundtrack" on the movie page: soundtracks from the music library that name this movie. */
+/**
+ * "Soundtrack" on the movie page: soundtracks from the music library that name this movie
+ * (playable). Without one, the page shows the album found online instead (OnlineSoundtrackSection).
+ */
 export const SoundtrackSection = forwardRef<HTMLElement, {
   soundtracks: IMovieSoundtrack[];
   /** The movie, so the album page's back link returns to it. */

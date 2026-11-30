@@ -75,6 +75,8 @@ const HLS_RETRY_MS = 15_000;
 interface IPlayRequest {
   start: number;
   quality: string;
+  /** True until the viewer picks a quality in the player: Original is then capped by Settings → Playback. */
+  capped: boolean;
   audioIndex: number;
   /** Bumped on every restart, so asking again from the same spot is a new request. */
   attempt: number;
@@ -103,13 +105,15 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const local = Boolean(items[fileId]?.done);
   const here = (id: string | null | undefined) => Boolean(id && items[id]?.done);
 
-  const [req, setReq] = useState<IPlayRequest>({ start, quality: 'original', audioIndex: 0, attempt: 0 });
+  const [req, setReq] = useState<IPlayRequest>({ start, quality: 'original', capped: true, audioIndex: 0, attempt: 0 });
+  const streamMax = settings.streamMax;
   const { data: fetchedInfo, error: loadError, isPlaceholderData: switching } = useQuery({
-    queryKey: ['playback', fileId, req],
+    queryKey: ['playback', fileId, req, streamMax],
     queryFn: async () => api.videoPlayback(fileId, {
       startSeconds: req.start,
       caps: (await deviceVideoCaps()) ?? undefined,
       quality: req.quality,
+      maxQuality: req.capped && streamMax !== 'original' ? streamMax : undefined,
       audioIndex: req.audioIndex,
     }),
     // While a new quality / spot loads, the screen keeps the last answer (the picture stops).
@@ -319,7 +323,7 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
   const qualitySet = (id: string) => {
     touch();
     closeSheet();
-    if (id !== (info?.quality || 'original')) restartAt({ quality: id });
+    if (id !== (info?.quality || 'original')) restartAt({ quality: id, capped: false });
   };
   const audioSet = (track: IVideoTrack) => {
     touch();

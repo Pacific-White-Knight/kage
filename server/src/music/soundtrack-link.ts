@@ -52,6 +52,9 @@ export const soundtrackCoreTitle = (albumTitle: string): string => {
   return title;
 };
 
+/** Comparable soundtrack name: "Dune (Original Motion Picture Soundtrack)" = "Dune – Original Score". */
+export const soundtrackTitleKey = (albumTitle: string): string => norm(soundtrackCoreTitle(albumTitle));
+
 export interface ISoundtrackCandidate {
   id: string;
   title: string;

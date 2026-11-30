@@ -9,6 +9,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimen
 import { Art } from '@/components/Art';
 import { AvatarMenu } from '@/components/AvatarMenu';
 import { CONTINUE_CARD_WIDTH, ContinueCard } from '@/components/ContinueCard';
+import { HeroBackdrop, heroIsWide } from '@/components/HeroBackdrop';
 import { PlayGlyph } from '@/components/icons';
 import { ListSheet, SheetRow } from '@/components/ListSheet';
 import { PosterCard } from '@/components/PosterCard';
@@ -31,6 +32,8 @@ import { colors, fonts } from '@/theme';
 
 const LOGO = require('../../assets/images/kage-logo.png');
 const LOGO_RATIO = 1138 / 256;
+/** The Continue watching hero; on a landscape tablet that's ~3:1, so its backdrop sits on the right (HeroBackdrop). */
+const HERO_HEIGHT = 420;
 
 const itemPlay = (item: IHistoryItem, fromStart = false) => {
   if (item.fileId && (item.itemKind === 'movie' || item.itemKind === 'episode')) {
@@ -167,7 +170,11 @@ export const HomeScreen = () => {
       >
         {hero ? (
           <View style={styles.hero}>
-            <Art url={hero.backdropUrl || hero.stillUrl} width={width} backdropHue={hueFor(hero.title)} outline={false} style={StyleSheet.absoluteFill} />
+            {heroIsWide(width, HERO_HEIGHT) ? (
+              <HeroBackdrop url={hero.backdropUrl || hero.stillUrl} width={width} height={HERO_HEIGHT} hue={hueFor(hero.title)} />
+            ) : (
+              <Art url={hero.backdropUrl || hero.stillUrl} width={width} backdropHue={hueFor(hero.title)} outline={false} style={StyleSheet.absoluteFill} />
+            )}
             <LinearGradient
               colors={['#0B0B0D', '#0B0B0Dcc', '#0B0B0D00']}
               locations={[0, 0.34, 0.72]}
@@ -306,7 +313,7 @@ const styles = StyleSheet.create({
   content: { gap: 36, paddingBottom: 36 },
   flex: { flex: 1 },
   pushRight: { marginLeft: 'auto' },
-  hero: { height: 420, overflow: 'hidden' },
+  hero: { height: HERO_HEIGHT, overflow: 'hidden' },
   heroTop: { position: 'absolute', left: 32, right: 24, top: 12, flexDirection: 'row', alignItems: 'center' },
   heroBody: { position: 'absolute', left: 32, right: 32, bottom: 28 },
   heroKicker: { fontFamily: fonts.mono, fontSize: 12, color: colors.accent, letterSpacing: 0.96, textTransform: 'uppercase', marginBottom: 12 },

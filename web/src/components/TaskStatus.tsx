@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { getJson, postJson } from '../api';
 import { useAuth } from '../store/auth';
 import { useDownloadsFeed } from '../store/downloads';
+import { useMusicDownloadsFeed } from '../store/music-downloads';
 import { ILibraryRoot, IScanProgress, LibraryKind } from '../types';
 import { DownloadTasks, INavTask, useDownloadTasks } from './DownloadTasks';
 
@@ -51,6 +52,7 @@ const unmatchedSum = (roots: ILibraryRoot[]) => roots.reduce((sum, root) => sum 
 export const TaskStatus = () => {
   const admin = useAuth((s) => s.user?.role === 'admin');
   useDownloadsFeed(admin);
+  useMusicDownloadsFeed(admin);
   const { tasks: downloadTasks } = useDownloadTasks();
   const [progress, setProgress] = useState<IScanProgress | null>(null);
   const [roots, setRoots] = useState<ILibraryRoot[]>([]);

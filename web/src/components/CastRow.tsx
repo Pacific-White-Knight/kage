@@ -148,8 +148,8 @@ export const CastSide = ({ cast }: { cast?: ICastMember[] | null }) => {
           scrollPaddingInline: '4px',
         }}
       >
-        {cast.map((member) => (
-          <CastPortrait key={`${member.name}:${member.role}`} member={member} />
+        {cast.map((member, index) => (
+          <CastPortrait key={`${member.name}:${member.role}:${index}`} member={member} />
         ))}
       </div>
     </aside>
@@ -161,8 +161,8 @@ export const CastRow = ({ cast }: { cast?: ICastMember[] | null }) => {
   return (
     <div className="min-[1400px]:hidden">
       <Carousel title="Cast" gapClass="gap-6" headerClass="mb-5">
-        {cast.map((member) => (
-          <PersonLink key={`${member.name}:${member.role}`} member={member} className="block w-[136px] shrink-0 text-center">
+        {cast.map((member, index) => (
+          <PersonLink key={`${member.name}:${member.role}:${index}`} member={member} className="block w-[136px] shrink-0 text-center">
             <CastPhoto member={member} />
             <div className="line-clamp-2 min-h-10 text-sm font-medium leading-snug">{member.name}</div>
             <div className="mt-0.5 line-clamp-2 min-h-8 text-xs leading-snug text-text-3">{member.role}</div>

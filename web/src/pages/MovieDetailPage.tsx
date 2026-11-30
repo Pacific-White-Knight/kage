@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
+import { DeleteMovieDialog } from '../components/DeleteMovieDialog';
 import { EditMetadataModal } from '../components/EditMetadataModal';
+import { FileInfoDialog } from '../components/FileInfoDialog';
 import { FindDownloadMenuItems } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
 import { CastRow } from '../components/CastRow';
@@ -9,10 +11,12 @@ import { CollectionRow } from '../components/CollectionRow';
 import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
+import { OnlineSoundtrackSection } from '../components/OnlineSoundtrackSection';
 import { SoundtrackChip, SoundtrackSection } from '../components/SoundtrackSection';
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
+import { TitleCredit } from '../components/TitleCredit';
 import { TitleHero } from '../components/TitleHero';
-import { audioLabel, filesByQuality, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
+import { audioLabel, filesByQuality, moviePlayTo, movieResumes, playVersionFromFile, preferredFileId, qualityMeta, runtimeLabel, titleScoreChips } from '../lib/format';
 import { useSearchSources } from '../lib/search-sources';
 import { useAuth } from '../store/auth';
 import { IMovieCard, IMovieCollection } from '../types';
@@ -32,12 +36,16 @@ export const MovieDetailPage = () => {
   const [unmatchOpen, setUnmatchOpen] = useState(false);
   const [toast, setToast] = useMatchToast();
   const [editing, setEditing] = useState(false);
+  const [fileInfoOpen, setFileInfoOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const idRef = useRef(id);
   idRef.current = id;
   const soundtrackRef = useRef<HTMLElement>(null);
+  /** The soundtrack suggestion found online is showing (no soundtrack in the music library). */
+  const [onlineShown, setOnlineShown] = useState(false);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -82,8 +90,8 @@ export const MovieDetailPage = () => {
   const soundtracks = movie.soundtracks || [];
   const versions = filesByQuality(movie.files).map(playVersionFromFile);
   const file = movie.files?.find((row) => row.id === fileId) || filesByQuality(movie.files)[0];
-  const resume = Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
-  const playTo = file ? (resume ? `/play/${file.id}?start=${Math.floor(movie.playback?.positionSeconds || 0)}` : `/play/${file.id}`) : null;
+  const resume = movieResumes(movie);
+  const playTo = moviePlayTo(movie, file);
   const audio = file ? audioLabel(file.audioCodecs) : '';
   const meta = [
     movie.year ? String(movie.year) : '',
@@ -98,9 +106,9 @@ export const MovieDetailPage = () => {
         kind="movie"
         title={movie.title}
         posterUrl={movie.posterUrl}
-        credit={movie.directors?.length ? `Directed by ${movie.directors.join(', ')}` : ''}
+        credit={<TitleCredit directors={movie.directors} directorLinks={movie.directorLinks} composers={movie.composers} />}
         meta={meta}
-        metaExtra={soundtracks.length ? (
+        metaExtra={soundtracks.length || onlineShown ? (
           <SoundtrackChip onClick={() => soundtrackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
         ) : null}
         rating={movie.rating}
@@ -115,13 +123,13 @@ export const MovieDetailPage = () => {
         versionOpen={versionOpen}
         onVersionOpenChange={(open) => { setVersionOpen(open); if (open) setMoreOpen(false); }}
         restartTo={resume && file ? `/play/${file.id}` : null}
-        trailerUrl={movie.trailerKey ? `https://www.youtube.com/watch?v=${movie.trailerKey}` : null}
+        trailerKey={movie.trailerKey}
         watched={movie.watched}
         onToggleWatched={() => { void putJson('/api/watched', { itemKind: 'movie', itemId: movie.id, watched: !movie.watched }).then(load); }}
         progress={resume ? { position: movie.playback?.positionSeconds || 0, duration: movie.playback?.durationSeconds || 0 } : null}
         synopsis={movie.overview}
         cast={movie.cast}
-        more={admin ? (
+        more={(
           <Menu open={moreOpen} onClose={closeMore}>
             <button
               type="button"
@@ -147,7 +155,13 @@ export const MovieDetailPage = () => {
                     <div className="mx-1 my-1.5 h-px bg-line" />
                   </>
                 ) : null}
-                <FindDownloadMenuItems kind="movie" title={movie.title} year={movie.year} onPick={closeMore} />
+                <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFileInfoOpen(true); }}>File info</button>
+                {admin ? (
+                  <>
+                    <div className="mx-1 my-1.5 h-px bg-line" />
+                    <FindDownloadMenuItems kind="movie" title={movie.title} year={movie.year} onPick={closeMore} />
+                  </>
+                ) : null}
                 {admin ? (
                   <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
                 ) : null}
@@ -156,18 +170,45 @@ export const MovieDetailPage = () => {
                     <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
                     <div className="mx-1 my-1.5 h-px bg-line" />
                     <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setDeleteOpen(true); }}>Delete from disk…</button>
                   </>
                 ) : null}
               </div>
             ) : null}
           </Menu>
-        ) : null}
+        )}
       />
+      {fileInfoOpen ? <FileInfoDialog id={movie.id} title={movie.title} onClose={() => setFileInfoOpen(false)} /> : null}
+      {deleteOpen ? (
+        <DeleteMovieDialog
+          id={movie.id}
+          title={movie.title}
+          onClose={() => setDeleteOpen(false)}
+          onDone={(result) => {
+            // Gone from the library: this page has nothing left to show. (Failures with the movie
+            // gone are leftover sidecars: subtitles, artwork the Recycle Bin refused.)
+            if (result.removed) {
+              navigate('/movies', {
+                state: { toast: result.failed.length ? `Deleted ${movie.title} · ${result.failed.length} file(s) couldn't be removed` : `Deleted ${movie.title}` },
+              });
+            } else load();
+          }}
+        />
+      ) : null}
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
         <CastRow cast={movie.cast} />
 
-        <SoundtrackSection ref={soundtrackRef} soundtracks={soundtracks} movie={movie} />
+        {soundtracks.length ? (
+          <SoundtrackSection ref={soundtrackRef} soundtracks={soundtracks} movie={movie} />
+        ) : movie.id === id ? (
+          <OnlineSoundtrackSection
+            ref={soundtrackRef}
+            src={`/api/movies/${movie.id}/soundtracks/online`}
+            tmdbId={movie.tmdbId}
+            onShown={setOnlineShown}
+          />
+        ) : null}
 
         {collection !== undefined ? (
           <CollectionRow collection={collection} />

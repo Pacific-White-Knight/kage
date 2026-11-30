@@ -40,10 +40,20 @@ const ageAt = (born: Date, at: Date) => {
   return age;
 };
 
+/** TMDB job names that read long on a card. */
+const JOB_LABEL: Record<string, string> = {
+  'Original Music Composer': 'Composer',
+  'Main Title Theme Composer': 'Theme',
+};
+const jobsLabel = (jobs: string[]) => [...new Set(jobs.map((job) => JOB_LABEL[job] || job))].join(', ');
+/** A Sound person who scored films reads as a composer, not "Sound". */
+const isComposer = (person: IPersonDetail) => person.knownFor === 'Sound'
+  && [...person.titles, ...person.filmography].some((row) => row.jobs.some((job) => job === 'Original Music Composer' || job === 'Music'));
+
 /** "as Neo", "Director", "as Maya · Writer". */
-const roleLabel = (role: IPersonRole) => [role.character ? `as ${role.character}` : '', role.jobs.join(', ')].filter(Boolean).join(' · ');
+const roleLabel = (role: IPersonRole) => [role.character ? `as ${role.character}` : '', jobsLabel(role.jobs)].filter(Boolean).join(' · ');
 /** List column: "Neo", "Director", "Maya · Writer". */
-const roleColumn = (role: IPersonRole) => [role.character, role.jobs.join(', ')].filter(Boolean).join(' · ') || 'Cast';
+const roleColumn = (role: IPersonRole) => [role.character, jobsLabel(role.jobs)].filter(Boolean).join(' · ') || 'Cast';
 const subtitleOf = (row: IPersonRole & { year: number | null }) => [row.year ? String(row.year) : '', roleLabel(row)].filter(Boolean).join(' · ');
 const kindLabel = (row: IPersonCredit) => {
   if (row.kind === 'movie') return 'Movie';
@@ -194,7 +204,7 @@ export const PersonPage = () => {
     person.placeOfBirth || '',
   ].filter(Boolean);
   const facts = [
-    { k: 'Known for', v: person.knownFor },
+    { k: 'Known for', v: isComposer(person) ? 'Film scores' : person.knownFor },
     { k: 'Also known as', v: person.alsoKnownAs.join(', ') },
     { k: 'Born', v: born ? dateLabel(born) : '' },
     { k: 'Died', v: died ? dateLabel(died) : '' },
@@ -211,7 +221,7 @@ export const PersonPage = () => {
   };
   const active: KindFilter = filter !== 'all' && !counts[filter] ? 'all' : filter;
   const shown = others.filter((row) => active === 'all' || row.kind === active);
-  const label = (person.knownFor && KNOWN_FOR_LABEL[person.knownFor]) || person.knownFor || 'Person';
+  const label = isComposer(person) ? 'Composer' : (person.knownFor && KNOWN_FOR_LABEL[person.knownFor]) || person.knownFor || 'Person';
 
   return (
     <div>
@@ -235,7 +245,7 @@ export const PersonPage = () => {
               {meta.length ? (
                 <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 font-mono text-xs text-text-2">
                   {meta.map((item, index) => (
-                    <span key={item} className="contents">
+                    <span key={`${item}:${index}`} className="contents">
                       {index ? <span className="text-[#4A4943]">·</span> : null}
                       <span>{item}</span>
                     </span>

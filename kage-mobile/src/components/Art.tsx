@@ -27,6 +27,8 @@ export const useImageSource = (url: string | null | undefined, width: number) =>
   return { uri, headers: api.token ? { Authorization: `Bearer ${api.token}` } : undefined };
 };
 
+const UPPER = { top: '25%', left: '50%' } as const;
+
 interface IArtProps {
   url: string | null | undefined;
   /** Laid-out width in dp (the image is fetched for this screen's density). */
@@ -37,8 +39,11 @@ interface IArtProps {
   /** The design's 1px #ffffff1a inner outline. */
   outline?: boolean;
   radius?: number;
-  /** Which part of the image stays in view when it's cropped (expo-image `contentPosition`). */
-  position?: 'center' | 'top';
+  /**
+   * Which part of the image stays in view when it's cropped (expo-image `contentPosition`).
+   * `upper`: a quarter of the way down, where a backdrop's faces usually are.
+   */
+  position?: 'center' | 'top' | 'upper';
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
 }
@@ -58,7 +63,7 @@ export const Art = ({ url, width, tone, backdropHue, outline = true, radius = 0,
         <LinearGradient colors={tone.colors} start={tone.start} end={tone.end} style={StyleSheet.absoluteFill} />
       ) : null}
       {source ? (
-        <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={position} cachePolicy="disk" transition={150} recyclingKey={source.uri} />
+        <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={position === 'upper' ? UPPER : position} cachePolicy="disk" transition={150} recyclingKey={source.uri} />
       ) : null}
       {children}
       {outline ? (

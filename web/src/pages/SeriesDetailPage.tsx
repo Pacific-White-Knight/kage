@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { getJson, putJson } from '../api';
+import { getJson, postJson, putJson } from '../api';
 import { EditMetadataModal } from '../components/EditMetadataModal';
 import { FindDownloadMenuItems } from '../components/FindDownloadButton';
 import { FixMatchModal, MatchToast, rematchPath, rematchToast, UnmatchDialog, useMatchToast } from '../components/FixMatchModal';
@@ -9,6 +9,7 @@ import { Menu } from '../components/Menu';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
+import { TitleCredit } from '../components/TitleCredit';
 import { TitleHero } from '../components/TitleHero';
 import { VideoThumb } from '../components/VideoThumb';
 import { filesByQuality, hdrLabel, playVersionFromFile, preferredFileId, progressRatio, qualityFromHeight, qualityMeta, runtimeLabel, timeLeftLabel, titleScoreChips } from '../lib/format';
@@ -140,6 +141,18 @@ export const SeriesDetailPage = () => {
   const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
   const seasonName = season ? season.title || `Season ${season.seasonNumber}` : '';
 
+  // Every episode's intro or credits decided again now (after a detection fix, or a bad result).
+  const detectAgain = (kind: 'intro' | 'credits') => {
+    setMoreOpen(false);
+    if (!series) return;
+    void postJson(`/api/series/${series.id}/detect`, { kind }).then(
+      () => setToast(`Detecting ${kind === 'intro' ? 'intros' : 'credits'} for ${series.title} · progress in Settings → Tasks`),
+      (err) => setToast(err instanceof Error && /already running/i.test(err.message)
+        ? 'Another library job is running: try again when it finishes'
+        : 'Could not start detection'),
+    );
+  };
+
   const markEpisodes = (episodes: IEpisode[], watched: boolean) => {
     void Promise.all(episodes.map((episode) => putJson('/api/watched', { itemKind: 'episode', itemId: episode.id, watched }))).then(load);
   };
@@ -150,9 +163,15 @@ export const SeriesDetailPage = () => {
         kind="tv"
         title={series.title}
         posterUrl={series.posterUrl}
-        credit={series.creators?.length
-          ? `Created by ${series.creators.join(', ')}`
-          : (series.directors?.length ? `Directed by ${series.directors.join(', ')}` : '')}
+        credit={(
+          <TitleCredit
+            creators={series.creators}
+            creatorLinks={series.creatorLinks}
+            directors={series.directors}
+            directorLinks={series.directorLinks}
+            composers={series.composers}
+          />
+        )}
         meta={meta}
         rating={series.rating}
         scores={series.scores?.length ? series.scores : titleScoreChips(series.score)}
@@ -165,7 +184,7 @@ export const SeriesDetailPage = () => {
         onSelectVersion={setFileId}
         versionOpen={versionOpen}
         onVersionOpenChange={(open) => { setVersionOpen(open); if (open) setMoreOpen(false); }}
-        trailerUrl={series.trailerKey ? `https://www.youtube.com/watch?v=${series.trailerKey}` : null}
+        trailerKey={series.trailerKey}
         watched={titleWatched}
         onToggleWatched={() => markEpisodes(allEpisodes.map((row) => row.episode), !titleWatched)}
         progress={inProgress && next ? { position: next.episode.playback.positionSeconds, duration: next.episode.playback.durationSeconds } : null}
@@ -186,7 +205,7 @@ export const SeriesDetailPage = () => {
               ⋯
             </button>
             {moreOpen ? (
-              <div className="absolute left-0 top-14 z-10 w-[220px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
+              <div className="absolute left-0 top-14 z-10 w-[240px] rounded-[10px] border border-line bg-surface-2 p-1.5 shadow-[0_16px_40px_#00000099]">
                 {versions.length > 1 ? (
                   <>
                     <button
@@ -218,6 +237,8 @@ export const SeriesDetailPage = () => {
                     {season ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
                     <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setEditing(true); }}>Edit metadata</button>
                     <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => { setMoreOpen(false); setFixOpen(true); }}>Fix match…</button>
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => detectAgain('intro')}>Detect intros again</button>
+                    <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm hover:bg-surface-3" onClick={() => detectAgain('credits')}>Detect credits again</button>
                     <div className="mx-1 my-1.5 h-px bg-line" />
                     <button type="button" className="flex h-[38px] w-full items-center rounded-md px-3 text-sm text-danger hover:bg-surface-3" onClick={() => { setMoreOpen(false); setUnmatchOpen(true); }}>Unmatch</button>
                   </>
@@ -329,8 +350,8 @@ export const SeriesDetailPage = () => {
                         {isNext ? (
                           <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-on">UP NEXT</span>
                         ) : null}
-                        {chips.map((label) => (
-                          <QualityChip key={label} label={label} />
+                        {chips.map((label, index) => (
+                          <QualityChip key={`${label}:${index}`} label={label} />
                         ))}
                       </div>
                       <div className="mb-2 font-mono text-xs text-text-3">

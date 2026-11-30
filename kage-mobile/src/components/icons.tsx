@@ -82,7 +82,16 @@ export const CheckGlyph = ({ size = 14, color = '#3DD68C', width = 2.6 }: IIconP
   </Svg>
 );
 
-export const StarGlyph = ({ size = 22, color = '#4A4943' }: IIconProps) => (
+/** A film frame (sprocket edges) with a play triangle: the Trailer button. */
+export const TrailerGlyph = ({ size = 20, color = '#F2F0EB' }: IIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <Rect x={3} y={4} width={18} height={16} rx={2.5} />
+    <Path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4" />
+    <Path d="M10.5 9.6v4.8l3.8-2.4z" fill={color} strokeWidth={1.2} />
+  </Svg>
+);
+
+export const StarGlyph =({ size = 22, color = '#4A4943' }: IIconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
     <Path d="M12 2.6l2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.2l-5.8 3.2 1.2-6.5-4.8-4.5 6.5-.8z" />
   </Svg>

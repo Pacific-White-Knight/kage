@@ -6,7 +6,8 @@ import { Repository } from 'typeorm';
 import { fingerprintsDirGet, segmentAudioDirGet } from '../config/data-dir';
 import { Episode, MediaFile, MediaSegment, SchedulerSettings, Season, SegmentAnalysis } from '../entities';
 import { SegmentKind, SegmentSource } from '../entities/media-segment.entity';
-import { SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
+import { CREDITS_ANALYSIS_VERSION, SEGMENT_ANALYSIS_VERSION, SegmentAnalysisStatus } from '../entities/segment-analysis.entity';
+import { creditsLookShort, creditsStartWithDark, creditsUsualSeconds } from './credits-extend';
 import { driveKeyOf, driveLimitText, driveWeightOf } from '../common/drive-limit';
 import { mapPool } from '../common/limit';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
@@ -95,6 +96,10 @@ export interface IDetectRunOptions {
   kinds: DetectKind[];
   shouldPause?: () => boolean | Promise<boolean>;
   limit?: number;
+  /** Only these shows (a show's "Detect intros & credits again"); all shows when left out. */
+  seriesIds?: string[];
+  /** Decide again even where already decided (a fix to try on a show), instead of only what's missing. */
+  force?: boolean;
   /** Once the batch is picked, then after every file. */
   onProgress?: (counts: Map<DetectKind, IDetectCounts>) => void;
 }
@@ -185,7 +190,8 @@ export class SegmentDetectService {
 
   async run(opts: IDetectRunOptions): Promise<IDetectRunResult> {
     const kinds = opts.kinds;
-    const limit = opts.limit ?? DETECT_BATCH_FILES;
+    // One show on request: all of it now, not a nightly-sized slice.
+    const limit = opts.limit ?? (opts.seriesIds ? Number.POSITIVE_INFINITY : DETECT_BATCH_FILES);
     const counts = new Map<DetectKind, IDetectCounts>(kinds.map((kind) => [kind, { total: 0, processed: 0, failed: 0 }]));
     if (!kinds.length) return { stopped: false, more: false, counts, message: 'Nothing to detect' };
     const openings = kinds.includes('opening');
@@ -208,6 +214,10 @@ export class SegmentDetectService {
       },
     });
     this.cachesMigrate();
+    if (opts.seriesIds) {
+      const wanted = new Set(opts.seriesIds);
+      rows.splice(0, rows.length, ...rows.filter((season) => season.series && wanted.has(season.series.id)));
+    }
     rows.sort((a, b) => {
       const title = (a.series?.title || '').localeCompare(b.series?.title || '');
       if (title) return title;
@@ -224,10 +234,11 @@ export class SegmentDetectService {
       if (!row || row.size !== file.size || row.mtime !== file.mtime || (row.version || 0) < SEGMENT_ANALYSIS_VERSION) {
         return kinds.filter((kind) => kind !== 'opening');
       }
-      if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES) return [];
+      if ((row.failures || 0) >= MAX_ANALYSIS_FAILURES && !opts.force) return [];
+      if (opts.force) return kinds.filter((kind) => kind !== 'opening' || row.introStatus != null);
       return kinds.filter((kind) => {
         if (kind === 'intro') return row.introStatus == null;
-        if (kind === 'credits') return row.creditsStatus == null;
+        if (kind === 'credits') return row.creditsStatus == null || (row.creditsVersion || 0) < CREDITS_ANALYSIS_VERSION;
         return row.introStatus != null && row.openingStatus == null;
       });
     };
@@ -330,7 +341,7 @@ export class SegmentDetectService {
   async libraryCounts(): Promise<Record<DetectKind, ILibraryCounts>> {
     const fresh = `a.fileId IS NOT NULL AND a.size = f.size AND a.mtime = f.mtime AND a.version >= ${SEGMENT_ANALYSIS_VERSION}`;
     const intro = `(${fresh} AND a.introStatus IS NOT NULL)`;
-    const credits = `(${fresh} AND a.creditsStatus IS NOT NULL)`;
+    const credits = `(${fresh} AND a.creditsStatus IS NOT NULL AND a.creditsVersion >= ${CREDITS_ANALYSIS_VERSION})`;
     const opening = `(${fresh} AND a.openingStatus IS NOT NULL)`;
     const rows: Array<Record<string, unknown>> = await this.analyses.query(`
       SELECT
@@ -436,6 +447,14 @@ export class SegmentDetectService {
       this.logger.log(`${progress.label}: compared fingerprints in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     }
 
+    // The season's usual audio-credits length: an episode far below it gets its picture checked.
+    const creditsUsual = needPrint && wantCredits
+      ? creditsUsualSeconds(files.map((_, i) => {
+        const span = majoritySpan(tails, tailMatches, i, CREDITS_MIN_SECONDS, CREDITS_MAX_SECONDS);
+        return span ? span.end - span.start : 0;
+      }))
+      : null;
+
     let analyzed = 0;
     await mapPool(pending, slots, async (row) => {
       // Stopped from Settings: files not started yet wait for the next run.
@@ -488,11 +507,26 @@ export class SegmentDetectService {
                 this.logger.debug(`${fileLabel}: credits shared with ${span.votes}/${span.compared} episodes`);
                 let end = Math.min(duration, Math.max(tailOffset + span.start + 1, tailOffset + span.end));
                 if (duration - end <= CREDITS_EOF_SNAP_SECONDS) end = duration;
-                found.set('credits', {
-                  start: Math.max(0, tailOffset + span.start),
-                  end,
-                  source: 'chromaprint',
-                });
+                const credits = { start: Math.max(0, tailOffset + span.start), end, source: 'chromaprint' as SegmentSource };
+                // Only the last seconds matched the season (its own, longer edit of the theme):
+                // a dark credits roll that contains them shows where the credits really start.
+                if (creditsUsual !== null && creditsLookShort(credits, creditsUsual) && caps.blackframe && duration > 0) {
+                  this.emitTask(`${fileLabel} · dark credits`);
+                  try {
+                    const darkStart = creditsStartWithDark(
+                      credits, await this.darkCreditsRun(row.file, fileLabel), duration, creditsUsual, DARK_MERGE_GAP_SECONDS,
+                    );
+                    if (darkStart !== null) {
+                      this.logger.debug(`${fileLabel}: short audio credits from ${credits.start.toFixed(1)}s, dark roll from ${darkStart.toFixed(1)}s`);
+                      credits.start = darkStart;
+                      credits.source = 'blackframe';
+                    }
+                  } catch (err) {
+                    // Keeps the audio credits: they're right, just maybe late.
+                    this.logger.warn(`blackdetect failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
+                  }
+                }
+                found.set('credits', credits);
               }
             }
           }
@@ -502,8 +536,8 @@ export class SegmentDetectService {
           const duration = row.file.duration as number;
           this.emitTask(`${fileLabel} · dark credits`);
           try {
-            const runStart = await this.darkCreditsStart(row.file, fileLabel);
-            if (runStart !== null) found.set('credits', { start: runStart, end: duration, source: 'blackframe' });
+            const run = await this.darkCreditsRun(row.file, fileLabel);
+            if (run) found.set('credits', { start: run.start, end: duration, source: 'blackframe' });
           } catch (err) {
             darkFailed = true;
             this.logger.warn(`blackdetect failed for ${row.file.path}: ${err instanceof Error ? err.message : err}`);
@@ -647,6 +681,7 @@ export class SegmentDetectService {
       // Results for another version of the file (or older logic) don't carry over.
       row.introStatus = null;
       row.creditsStatus = null;
+      row.creditsVersion = 0;
       row.openingStatus = null;
       row.failures = 0;
     }
@@ -656,7 +691,10 @@ export class SegmentDetectService {
     row.analyzedAt = new Date();
     row.failures = failed ? (row.failures || 0) + 1 : 0;
     if (kinds.includes('intro')) row.introStatus = (found.has('intro') ? 'found' : 'none') as SegmentAnalysisStatus;
-    if (kinds.includes('credits')) row.creditsStatus = (found.has('credits') ? 'found' : 'none') as SegmentAnalysisStatus;
+    if (kinds.includes('credits')) {
+      row.creditsStatus = (found.has('credits') ? 'found' : 'none') as SegmentAnalysisStatus;
+      row.creditsVersion = CREDITS_ANALYSIS_VERSION;
+    }
     await this.analyses.save(row);
   }
 
@@ -889,10 +927,10 @@ export class SegmentDetectService {
   }
 
   /**
-   * Start of a credits roll on a dark background: the last long mostly-dark run that lasts
-   * until (nearly) the end of the file. Returns null when credits roll over picture.
+   * A credits roll on a dark background: the last long mostly-dark run that lasts until (nearly)
+   * the end of the file. Returns null when credits roll over picture.
    */
-  private async darkCreditsStart(file: MediaFile, label: string): Promise<number | null> {
+  private async darkCreditsRun(file: MediaFile, label: string): Promise<{ start: number; end: number } | null> {
     const duration = file.duration || 0;
     if (duration <= 0) return null;
     const intervals = await this.darkIntervalsCached(file);
@@ -907,7 +945,7 @@ export class SegmentDetectService {
     ));
     if (!run) return null;
     this.logger.debug(`${label}: dark credits run ${run.start.toFixed(1)}–${run.end.toFixed(1)}s of ${duration.toFixed(1)}s`);
-    return run.start;
+    return run;
   }
 
   /** Dark intervals (absolute seconds) in the final window, cached per file: decoding video is the slow part. */

@@ -4,8 +4,11 @@ import { deleteJson, getJson, putJson } from '../api';
 import { AlbumCard } from '../components/AlbumCard';
 import { AudioCard } from '../components/AudioCard';
 import { audioPlayCollection } from '../lib/audio-play';
+import { artSized } from '../lib/art';
 import { useSpoken } from '../store/spoken';
 import { ContinueCard } from '../components/ContinueCard';
+import { EditMetadataModal } from '../components/EditMetadataModal';
+import { useAuth } from '../store/auth';
 import { PosterCard } from '../components/PosterCard';
 import { HomeSkeleton } from '../components/Skeleton';
 import { Row } from '../components/Row';
@@ -13,6 +16,36 @@ import { heroBackdrop, progressRatio, qualityMeta, runtimeLabel, timeLeftLabel }
 import { IAlbumCard, IAudioCollection, IAudioLibrary, IHistoryItem, IMovieCard, ISeriesCard } from '../types';
 
 type HideKind = 'watched' | 'removed';
+
+/**
+ * The Continue watching hero's backdrop (the movie's, or the episode's series'), over the colour
+ * gradient it replaces. Fades in once decoded; if it doesn't load, the gradient simply stays.
+ * Keyed by src at the call site, so a new hero starts hidden again.
+ *
+ * The hero is ~3.5:1 and backdrops are 16:9: stretched full width, only half the picture's height
+ * showed. So the image takes the right 70% (never narrower than its own 16:9 at the hero's
+ * height), which shows ~3/4 of it, and its left edge fades out under the title.
+ */
+const HERO_IMG_WIDTH = 'max(70%, calc(min(44vh, 420px) * 16 / 9))';
+const HERO_IMG_FADE = 'linear-gradient(to right, transparent 0%, #000 35%)';
+
+const HeroBackdropImage = ({ src }: { src: string }) => {
+  const [shown, setShown] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <img
+      // ~ the image's CSS width (see HERO_IMG_WIDTH); artSized adds screen density.
+      src={artSized(src, Math.max(760, Math.round(window.innerWidth * 0.7)))}
+      alt=""
+      decoding="async"
+      style={{ width: HERO_IMG_WIDTH, maskImage: HERO_IMG_FADE, WebkitMaskImage: HERO_IMG_FADE }}
+      className={`absolute inset-y-0 right-0 h-full max-w-full object-cover object-[center_25%] transition-opacity duration-500 ${shown ? 'opacity-100' : 'opacity-0'}`}
+      onLoad={() => setShown(true)}
+      onError={() => setFailed(true)}
+    />
+  );
+};
 
 interface IContinueMenu {
   item: IHistoryItem;
@@ -72,7 +105,7 @@ const heroMeta = (item: IHistoryItem) => {
 };
 
 const MENU_W = 268;
-const MENU_H = 300;
+const MENU_H = 334;
 
 const detailLabel = (item: IHistoryItem) => {
   if (item.itemKind === 'episode') return 'Episode details';
@@ -84,8 +117,13 @@ const watchedLabel = (item: IHistoryItem) => (
   item.itemKind === 'episode' ? 'Mark episode as watched' : 'Mark as watched'
 );
 
+/** Edit metadata from a Continue watching card: the movie, or the episode's show. */
+type EditTarget = { kind: 'movie'; card: IMovieCard } | { kind: 'series'; card: ISeriesCard };
+
 export const HomePage = () => {
   const navigate = useNavigate();
+  const admin = useAuth((s) => s.user?.role === 'admin');
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const [home, setHome] = useState<IHome | null>(null);
   const [hidden, setHidden] = useState<Record<string, HideKind>>({});
   const [menu, setMenu] = useState<IContinueMenu | null>(null);
@@ -194,6 +232,16 @@ export const HomePage = () => {
     navigate(to);
   };
 
+  // History rows don't carry year / overview / rating: load the title, then open the editor.
+  const editOpen = (item: IHistoryItem) => {
+    setMenu(null);
+    if (item.itemKind === 'movie') {
+      void getJson<IMovieCard>(`/api/movies/${item.itemId}`).then((card) => setEditing({ kind: 'movie', card }));
+    } else if (item.itemKind === 'episode' && item.seriesId) {
+      void getJson<ISeriesCard>(`/api/series/${item.seriesId}`).then((card) => setEditing({ kind: 'series', card }));
+    }
+  };
+
   const playFromStart = (item: IHistoryItem) => {
     if (item.fileId && item.itemKind !== 'track') {
       go(`/play/${item.fileId}`);
@@ -207,6 +255,7 @@ export const HomePage = () => {
       {hero ? (
         <section className="relative min-h-[320px] overflow-hidden" style={{ height: 'min(44vh, 420px)' }}>
           <div className="absolute inset-0" style={{ background: heroBackdrop(hero.title, hero.itemKind === 'episode' ? 'tv' : 'movie') }} />
+          {hero.backdropUrl ? <HeroBackdropImage key={hero.backdropUrl} src={hero.backdropUrl} /> : null}
           <div
             className="absolute inset-0"
             style={{ background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dcc 32%,#0B0B0D00 65%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 40%)' }}
@@ -353,6 +402,9 @@ export const HomePage = () => {
               ...(menu.item.itemKind === 'episode' && menu.item.seriesId
                 ? [{ icon: '▤', label: 'Go to show', run: () => go(`/tv/${menu.item.seriesId}`) }]
                 : []),
+              ...(admin && (menu.item.itemKind === 'movie' || (menu.item.itemKind === 'episode' && menu.item.seriesId))
+                ? [{ icon: '✎', label: menu.item.itemKind === 'episode' ? 'Edit show metadata' : 'Edit metadata', run: () => editOpen(menu.item) }]
+                : []),
               { sep: true, icon: '✓', label: watchedLabel(menu.item), run: () => hideItem(menu.item, 'watched') },
               { icon: '×', label: 'Remove from Continue watching', run: () => hideItem(menu.item, 'removed') },
             ] as Array<{ icon: string; label: string; run: () => void; sep?: boolean }>).map((row) => (
@@ -370,6 +422,21 @@ export const HomePage = () => {
             ))}
           </div>
         </>
+      ) : null}
+
+      {editing ? (
+        <EditMetadataModal
+          kind={editing.kind}
+          id={editing.card.id}
+          title={editing.card.title}
+          year={editing.card.year}
+          overview={editing.card.overview}
+          rating={editing.card.rating}
+          posterUrl={editing.card.posterUrl}
+          backdropUrl={editing.card.backdropUrl}
+          onClose={() => setEditing(null)}
+          onDone={() => { void loadHome(); }}
+        />
       ) : null}
 
       {toast ? (

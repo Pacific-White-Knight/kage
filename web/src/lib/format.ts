@@ -1,4 +1,4 @@
-import { IMediaFile, IPlayVersion } from '../types';
+import { IMediaFile, IMovieCard, IPlayVersion } from '../types';
 
 /**
  * Sort title: leading punctuation and a leading English article are ignored, so "The Sopranos"
@@ -304,6 +304,15 @@ export const fileCanDirectPlay = (file: IMediaFile) => {
 export const filesByQuality = (files: IMediaFile[] = []) => (
   files.slice().sort((a, b) => (b.height || 0) - (a.height || 0) || b.size - a.size)
 );
+
+/** Part-watched (and not marked watched): Play resumes where it stopped. */
+export const movieResumes = (movie: IMovieCard) => Boolean(movie.playback && movie.playback.positionSeconds > 8 && !movie.watched);
+
+/** The player link for a movie: the given version (default the best one), resuming if part-watched. */
+export const moviePlayTo = (movie: IMovieCard, file: IMediaFile | undefined = filesByQuality(movie.files)[0]) => {
+  if (!file) return null;
+  return movieResumes(movie) ? `/play/${file.id}?start=${Math.floor(movie.playback?.positionSeconds || 0)}` : `/play/${file.id}`;
+};
 
 export const preferredFileId = (files: IMediaFile[] = []) => filesByQuality(files)[0]?.id || '';
 

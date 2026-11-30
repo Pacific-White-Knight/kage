@@ -1,3 +1,4 @@
+import { LibraryAccess, LibraryAccessPicker, libraryAccessLabel } from '../components/LibraryAccessPicker';
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
@@ -8,6 +9,7 @@ import { Menu } from '../components/Menu';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
 import { hourLabel, LibraryBar, libraryBarShown, RunTicks, taskStatusLine } from '../components/TaskRuns';
 import { Toggle } from '../components/Toggle';
+import { soundtrackSuggestionsSet, useSoundtrackSuggestions } from '../lib/soundtrack-prefs';
 import { DamagedSection } from '../components/DamagedSection';
 import { UnmatchedSection } from '../components/UnmatchedSection';
 import { appScrollTop } from '../lib/app-scroll';
@@ -47,6 +49,16 @@ const KIND_META: Record<LibraryKind, { label: string; short: string; tint: strin
   mixed: { label: 'Mixed', short: 'MIX', tint: '#A8A6A026', ink: '#A8A6A0', unit: 'files', ph: 'Z:\\media' },
   audio: { label: 'Audio', short: 'AUD', tint: '#C08CF026', ink: '#C9A2F2', unit: 'collections', ph: 'Z:\\audio books' },
 };
+
+/** Last part of a library path, for short labels ("Z:\\music\\sam" → "sam"). */
+const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+
+const LockIcon = () => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </svg>
+);
 
 const TASKS = [
   { id: 'stills', name: 'Generate episode images', desc: 'Grabs a frame from the video for episodes TMDB has no image for', freq: 'nightly' },
@@ -184,6 +196,7 @@ export const SettingsPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const me = useAuth((s) => s.user);
+  const soundtrackSuggestions = useSoundtrackSuggestions();
   const tab = tabFromHash(location.hash);
   const [roots, setRoots] = useState<ILibraryRoot[]>([]);
   const [info, setInfo] = useState<IServerInfo | null>(null);
@@ -191,6 +204,11 @@ export const SettingsPage = () => {
   const [path, setPath] = useState('');
   const [kind, setKind] = useState<LibraryKind>('movie');
   const [lookupCovers, setLookupCovers] = useState(false);
+  // New folder: who sees it (set before its first scan, so nobody else ever sees its content).
+  const [newAccess, setNewAccess] = useState<LibraryAccess>('all');
+  const [newShares, setNewShares] = useState<string[]>([]);
+  // A library whose "Who can see this" editor is open, with the unsaved choice.
+  const [accessEdit, setAccessEdit] = useState<{ id: string; access: LibraryAccess; userIds: string[] } | null>(null);
   // Audio: a books folder ("Z:\audio\audio books") starts with Open Library covers on, others off.
   useEffect(() => {
     if (kind === 'audio') setLookupCovers(/book/i.test(path));
@@ -315,13 +333,31 @@ export const SettingsPage = () => {
     if (!folder || picking) return;
     setFolderMessage('');
     try {
-      const created = await postJson<{ id: string }>('/api/library/roots', { path: folder, kind, lookupCovers: kind === 'audio' && lookupCovers });
+      const created = await postJson<{ id: string }>('/api/library/roots', {
+        path: folder,
+        kind,
+        lookupCovers: kind === 'audio' && lookupCovers,
+        access: newAccess,
+        userIds: newAccess === 'restricted' ? newShares : [],
+      });
       setPath('');
+      setNewAccess('all');
+      setNewShares([]);
       load();
       await startJob('/api/library/scan', { rootId: created.id });
     } catch (err) {
       setFolderMessage(err instanceof Error ? err.message : 'Could not add folder');
     }
+  };
+
+  const accessSave = async () => {
+    if (!accessEdit) return;
+    await putJson(`/api/library/roots/${accessEdit.id}`, {
+      access: accessEdit.access,
+      userIds: accessEdit.access === 'restricted' ? accessEdit.userIds : [],
+    });
+    setAccessEdit(null);
+    load();
   };
 
   const saveKey = async (which: 'tmdb' | 'omdb') => {
@@ -551,6 +587,8 @@ export const SettingsPage = () => {
                   const count = root.fileCount
                     ? `${root.itemCount || root.fileCount} ${meta.unit}`
                     : 'Not scanned yet';
+                  const accessLabel = libraryAccessLabel(root.access, root.userIds, users);
+                  const editing = accessEdit?.id === root.id ? accessEdit : null;
                   return (
                     <div
                       key={root.id}
@@ -567,6 +605,17 @@ export const SettingsPage = () => {
                         <div className="flex flex-wrap items-baseline gap-2.5">
                           <span className="text-[16px] font-semibold">{meta.label}</span>
                           <span className="min-w-0 truncate font-mono text-[13px] text-text-2">{root.path}</span>
+                          {accessLabel ? (
+                            <button
+                              type="button"
+                              title="Who can see this library"
+                              className="flex items-center gap-1.5 self-center rounded bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-text-1 hover:bg-[#33333B]"
+                              onClick={() => setAccessEdit({ id: root.id, access: 'restricted', userIds: root.userIds || [] })}
+                            >
+                              <LockIcon />
+                              {accessLabel}
+                            </button>
+                          ) : null}
                         </div>
                         {scanning && progress ? (
                           <div className="mt-1.5 flex h-5 max-w-[520px] items-center gap-3">
@@ -660,6 +709,17 @@ export const SettingsPage = () => {
                                   </button>
                                 </>
                               )}
+                              <button
+                                type="button"
+                                className="flex min-h-[38px] w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm hover:bg-surface-3"
+                                onClick={() => {
+                                  setMenuId(null);
+                                  setAccessEdit({ id: root.id, access: root.access === 'restricted' ? 'restricted' : 'all', userIds: root.userIds || [] });
+                                }}
+                              >
+                                <span className="min-w-0 flex-1">Who can see this…</span>
+                                <span className="font-mono text-[11px] text-text-3">{root.access === 'restricted' ? 'LIMITED' : 'EVERYONE'}</span>
+                              </button>
                               <div className="mx-1 my-1.5 h-px bg-line" />
                               <button
                                 type="button"
@@ -672,6 +732,26 @@ export const SettingsPage = () => {
                           ) : null}
                         </Menu>
                       </div>
+                      {editing ? (
+                        <div className="col-span-3 flex flex-col gap-4 rounded-lg border border-line bg-bg p-4">
+                          <LibraryAccessPicker
+                            access={editing.access}
+                            userIds={editing.userIds}
+                            users={users}
+                            onChange={(access, userIds) => setAccessEdit({ id: root.id, access, userIds })}
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button type="button" className="h-9 rounded-lg px-3 text-sm text-text-2 hover:text-text-1" onClick={() => setAccessEdit(null)}>Cancel</button>
+                            <button
+                              type="button"
+                              className="h-9 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-on hover:bg-accent-hover"
+                              onClick={() => { void accessSave(); }}
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -711,6 +791,14 @@ export const SettingsPage = () => {
                     >
                       Add & scan
                     </button>
+                  </div>
+                  <div className="rounded-lg border border-line bg-bg px-4 py-3">
+                    <LibraryAccessPicker
+                      access={newAccess}
+                      userIds={newShares}
+                      users={users}
+                      onChange={(access, userIds) => { setNewAccess(access); setNewShares(userIds); }}
+                    />
                   </div>
                   {kind === 'audio' ? (
                     <div className="flex items-center gap-4 rounded-lg border border-line bg-bg px-4 py-3">
@@ -927,6 +1015,18 @@ export const SettingsPage = () => {
                     <button type="button" className="flex h-11 items-center whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover" onClick={() => { void saveKey('omdb'); }}>Save</button>
                   </div>
                 </div>
+                <div className="flex items-center gap-4 rounded-xl border border-line bg-surface-1 p-5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-[16px] font-semibold">Soundtracks</span>
+                      <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-text-3">DEEZER · WIKIDATA</span>
+                    </div>
+                    <div className="mt-1.5 text-[13px] text-text-3">
+                      Suggest a movie’s soundtrack album when it isn’t in your music library, with previews and where to get it. This device only.
+                    </div>
+                  </div>
+                  <Toggle on={soundtrackSuggestions} onToggle={() => soundtrackSuggestionsSet(!soundtrackSuggestions)} title="Soundtrack suggestions" />
+                </div>
               </div>
               {keyMessage ? <p className="mt-3 text-sm text-text-2">{keyMessage}</p> : null}
             </section>
@@ -1040,10 +1140,10 @@ export const SettingsPage = () => {
                   <div className="mb-1 text-[15px] font-medium leading-[normal]">Open on your network</div>
                   <div className="mb-3.5 text-[13px] leading-[normal] text-text-3">Use any of these addresses from another device on the LAN or Tailscale.</div>
                   <div className="flex flex-col gap-2">
-                    {(info?.addresses || []).map((addr) => {
+                    {(info?.addresses || []).map((addr, index) => {
                       const url = `http://${addr}:${info?.port}`;
                       return (
-                        <div key={addr} className="flex h-11 items-center gap-3 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1.5">
+                        <div key={`${addr}:${index}`} className="flex h-11 items-center gap-3 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1.5">
                           <a href={url} className="min-w-0 flex-1 truncate font-mono text-sm">{url}</a>
                           <button
                             type="button"
@@ -1093,6 +1193,14 @@ export const SettingsPage = () => {
                           </span>
                           {you ? <span className="text-xs text-text-3">You</span> : null}
                         </div>
+                        {user.role !== 'admin' ? (() => {
+                          const hidden = roots.filter((root) => root.access === 'restricted' && !(root.userIds || []).includes(user.id));
+                          return hidden.length ? (
+                            <div className="mt-1 truncate text-[12px] text-text-3" title={hidden.map((root) => root.path).join('\n')}>
+                              Doesn&apos;t see: {hidden.map((root) => `${KIND_META[root.kind].label} · ${folderName(root.path)}`).join(', ')}
+                            </div>
+                          ) : null;
+                        })() : null}
                       </div>
                       {user.role !== 'admin' ? (
                         <button type="button" className="text-[13px] text-danger" onClick={() => { void deleteJson(`/api/auth/users/${user.id}`).then(load); }}>

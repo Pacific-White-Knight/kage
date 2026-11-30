@@ -15,6 +15,8 @@ import { AdminGuard } from '../auth/admin.guard';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
+import { AccessKind, AccessService } from '../access/access.service';
+import { LibraryAccess } from '../entities';
 import { LibraryService } from './library.service';
 import { movieBrowseQueryParse } from './movie-browse';
 import { musicAlbumsQueryParse } from './music-browse';
@@ -24,6 +26,15 @@ import { LibraryJobService } from '../scan/library-job.service';
 import { MatchKind, MatchService } from '../scan/match.service';
 import { ScanService } from '../scan/scan.service';
 
+/** Image folders named after the title they belong to (`<kind>/<id>/…`), for the access check. */
+const IMAGE_ACCESS: Record<string, AccessKind | undefined> = {
+  movies: 'movies',
+  series: 'series',
+  episodes: 'episodes',
+  albums: 'albums',
+  audio: 'collections',
+};
+
 @Controller('api')
 @UseGuards(AuthGuard)
 export class LibraryController {
@@ -32,11 +43,12 @@ export class LibraryController {
     private readonly scan: ScanService,
     private readonly matchJob: MatchService,
     private readonly jobs: LibraryJobService,
+    private readonly access: AccessService,
   ) {}
 
   @Get('server')
-  server() {
-    return this.library.serverInfo();
+  async server(@CurrentUser() user: IAuthUser) {
+    return this.library.serverInfo(await this.access.scope(user));
   }
 
   @Put('settings')
@@ -65,13 +77,13 @@ export class LibraryController {
 
   @Post('library/roots')
   @UseGuards(AdminGuard)
-  addRoot(@Body() body: { path: string; kind: LibraryKind; lookupCovers?: boolean }) {
-    return this.library.rootAdd(body.path, body.kind, Boolean(body.lookupCovers));
+  addRoot(@Body() body: { path: string; kind: LibraryKind; lookupCovers?: boolean; access?: LibraryAccess; userIds?: string[] }) {
+    return this.library.rootAdd(body.path, body.kind, Boolean(body.lookupCovers), { access: body.access, userIds: body.userIds });
   }
 
   @Put('library/roots/:id')
   @UseGuards(AdminGuard)
-  updateRoot(@Param('id') id: string, @Body() body: { lookupCovers?: boolean }) {
+  updateRoot(@Param('id') id: string, @Body() body: { lookupCovers?: boolean; access?: LibraryAccess; userIds?: string[] }) {
     return this.library.rootUpdate(id, body || {});
   }
 
@@ -118,95 +130,102 @@ export class LibraryController {
   }
 
   @Get('home')
-  home(@CurrentUser() user: IAuthUser) {
-    return this.library.home(user.id);
+  async home(@CurrentUser() user: IAuthUser) {
+    return this.library.home(user.id, await this.access.scope(user));
   }
 
   @Get('movies')
-  movies(@CurrentUser() user: IAuthUser, @Query('unwatched') unwatched?: string) {
-    return this.library.moviesList(user.id, unwatched === '1' || unwatched === 'true');
+  async movies(@CurrentUser() user: IAuthUser, @Query('unwatched') unwatched?: string) {
+    return this.library.moviesList(user.id, unwatched === '1' || unwatched === 'true', await this.access.scope(user));
   }
 
   /** Paged + filtered list: ?offset&limit&q&status&genres&decades&ratings&quality&sort&dir&facets=1 */
   @Get('movies/browse')
-  moviesBrowse(@CurrentUser() user: IAuthUser, @Query() query: Record<string, unknown>) {
-    return this.library.moviesBrowse(user.id, movieBrowseQueryParse(query));
+  async moviesBrowse(@CurrentUser() user: IAuthUser, @Query() query: Record<string, unknown>) {
+    return this.library.moviesBrowse(user.id, movieBrowseQueryParse(query), await this.access.scope(user));
   }
 
   /** "More like this", each with its reason. ?next=1 (post-play): the collection's next film first. */
   @Get('movies/:id/similar')
-  moviesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser, @Query('next') next?: string) {
-    return this.library.moviesSimilar(id, user.id, { next: next === '1' || next === 'true' });
+  async moviesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser, @Query('next') next?: string) {
+    const scope = await this.access.assert(user, 'movies', id);
+    return this.library.moviesSimilar(id, user.id, scope, { next: next === '1' || next === 'true' });
   }
 
   /** The movie's TMDB collection in release order, films not in the library included; null when none. */
   @Get('movies/:id/collection')
-  moviesCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.moviesCollection(id, user.id);
+  async moviesCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.moviesCollection(id, user.id, await this.access.assert(user, 'movies', id));
+  }
+
+  /** The movie's soundtrack suggestion found online (Deezer / Wikidata); null when the music library has it. */
+  @Get('movies/:id/soundtracks/online')
+  async moviesSoundtracksOnline(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.movieSoundtracksOnline(id, await this.access.assert(user, 'movies', id));
   }
 
   @Get('movies/:id')
-  movie(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.movieGet(id, user.id);
+  async movie(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.movieGet(id, user.id, await this.access.scope(user));
   }
 
   @Get('series')
-  series(@CurrentUser() user: IAuthUser) {
-    return this.library.seriesList(user.id);
+  async series(@CurrentUser() user: IAuthUser) {
+    return this.library.seriesList(user.id, await this.access.scope(user));
   }
 
   /** Episode page: the episode, its guest stars and crew, and the rest of its season. */
   @Get('episodes/:id')
-  episode(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.episodeDetailGet(id, user.id);
+  async episode(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.episodeDetailGet(id, user.id, await this.access.scope(user));
   }
 
   @Get('series/:id/similar')
-  seriesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.seriesSimilar(id, user.id);
+  async seriesSimilar(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.seriesSimilar(id, user.id, await this.access.assert(user, 'series', id));
   }
 
   @Get('series/:id')
-  seriesOne(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.seriesGet(id, user.id);
+  async seriesOne(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.seriesGet(id, user.id, await this.access.scope(user));
   }
 
   @Get('albums')
-  albums() {
-    return this.library.albumsList();
+  async albums(@CurrentUser() user: IAuthUser) {
+    return this.library.albumsList(await this.access.scope(user));
   }
 
   @Get('albums/:id')
-  album(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.albumGet(id, user.id);
+  async album(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.albumGet(id, user.id, await this.access.scope(user));
   }
 
   @Get('search')
-  search(@Query('q') q: string, @CurrentUser() user: IAuthUser) {
-    return this.library.search(q || '', user.id);
+  async search(@Query('q') q: string, @CurrentUser() user: IAuthUser) {
+    return this.library.search(q || '', user.id, await this.access.scope(user));
   }
 
   @Get('history')
-  history(@CurrentUser() user: IAuthUser) {
-    return this.library.history(user.id);
+  async history(@CurrentUser() user: IAuthUser) {
+    return this.library.history(user.id, await this.access.scope(user));
   }
 
   /** Top-bar search: grouped, ranked results (movies, shows, episodes, music, people). */
   @Get('search/quick')
-  searchQuick(@Query('q') q: string) {
-    return this.library.searchQuick(q);
+  async searchQuick(@Query('q') q: string, @CurrentUser() user: IAuthUser) {
+    return this.library.searchQuick(q, await this.access.scope(user));
   }
 
   /** Titles for one person (target of a People result). */
   @Get('search/person')
-  searchPerson(@Query('name') name: string, @CurrentUser() user: IAuthUser) {
-    return this.library.searchPerson(name, user.id);
+  async searchPerson(@Query('name') name: string, @CurrentUser() user: IAuthUser) {
+    return this.library.searchPerson(name, user.id, await this.access.scope(user));
   }
 
   /** A movie not in the library, from TMDB ({ libraryId } when it is in the library). */
   @Get('tmdb/movies/:id')
-  tmdbMovie(@Param('id') id: string) {
-    return this.library.tmdbMovieGet(id);
+  async tmdbMovie(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.tmdbMovieGet(id, await this.access.scope(user));
   }
 
   /** "More like this" for a movie not in the library: TMDB's, without the library's titles. */
@@ -217,8 +236,27 @@ export class LibraryController {
 
   /** The collection of a movie not in the library (null when it has none). */
   @Get('tmdb/movies/:id/collection')
-  tmdbMovieCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.tmdbMovieCollection(id, user.id);
+  async tmdbMovieCollection(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.tmdbMovieCollection(id, user.id, await this.access.scope(user));
+  }
+
+  /** The soundtrack suggestion of a movie not in the library, found online (Deezer / Wikidata). */
+  @Get('tmdb/movies/:id/soundtracks')
+  tmdbMovieSoundtracks(@Param('id') id: string) {
+    return this.library.tmdbMovieSoundtracks(id);
+  }
+
+  /** Admins: a movie's soundtrack suggestion (by TMDB id): { choiceId?, albumLink?, confirmed?, hidden? }. */
+  @Put('soundtracks/:tmdbId')
+  @UseGuards(AdminGuard)
+  soundtrackDecide(@Param('tmdbId') tmdbId: string, @Body() body: { choiceId?: unknown; albumLink?: unknown; confirmed?: unknown; hidden?: unknown }) {
+    return this.library.soundtrackDecide(tmdbId, body || {});
+  }
+
+  /** A 30 s preview of a soundtrack track (Deezer track id): redirects to a fresh preview URL. */
+  @Get('soundtracks/preview/:trackId')
+  async soundtrackPreview(@Param('trackId') trackId: string, @Res() res: Response) {
+    res.redirect(302, await this.library.soundtrackPreviewUrl(trackId));
   }
 
   /** "More like this" for a show not in the library: TMDB's, without the library's titles. */
@@ -229,14 +267,14 @@ export class LibraryController {
 
   /** A show not in the library, from TMDB ({ libraryId } when it is in the library). */
   @Get('tmdb/tv/:id')
-  tmdbSeries(@Param('id') id: string) {
-    return this.library.tmdbSeriesGet(id);
+  async tmdbSeries(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.tmdbSeriesGet(id, await this.access.scope(user));
   }
 
   /** Person page: TMDB profile and the person's titles in the library. */
   @Get('people/:id')
-  person(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
-    return this.library.personGet(id, user.id);
+  async person(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.personGet(id, user.id, await this.access.scope(user));
   }
 
   @Delete('history/:id')
@@ -288,7 +326,8 @@ export class LibraryController {
   }
 
   @Get('files/:id')
-  file(@Param('id') id: string) {
+  async file(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    await this.access.fileAssert(user, id);
     return this.library.fileGet(id);
   }
 
@@ -354,6 +393,27 @@ export class LibraryController {
   @UseGuards(AdminGuard)
   unmatchSeries(@Param('id') id: string) {
     return this.library.titleUnmatch('series', id);
+  }
+
+  /** "File info": each version's location, size, container and streams. */
+  @Get('movies/:id/files')
+  async movieFiles(@Param('id') id: string, @CurrentUser() user: IAuthUser) {
+    return this.library.movieFilesInfo(id, await this.access.scope(user));
+  }
+
+  /** What "Delete from disk" would move to the Recycle Bin (the confirm dialog's list). */
+  @Get('movies/:id/delete-plan')
+  @UseGuards(AdminGuard)
+  async movieDeletePlan(@Param('id') id: string) {
+    const plan = await this.library.movieDeletePlan(id);
+    return { ...plan, items: plan.items.map(({ fileIds, ...item }) => ({ ...item, libraryFiles: fileIds.length })) };
+  }
+
+  /** Moves the movie's files to the Recycle Bin and removes it from the library. */
+  @Post('movies/:id/delete')
+  @UseGuards(AdminGuard)
+  movieDelete(@Param('id') id: string) {
+    return this.library.movieDelete(id);
   }
 
   @Post('movies/:id/refresh')
@@ -473,8 +533,12 @@ export class LibraryController {
     @Query('w') widthRaw: string | undefined,
     @Query('f') formatRaw: string | undefined,
     @Query('v') version: string | undefined,
+    @CurrentUser() user: IAuthUser,
     @Res() res: Response,
   ) {
+    // Artwork of a title this user can't see (other kinds are shared: cast, people, track art by hash).
+    const owner = IMAGE_ACCESS[kind];
+    if (owner) await this.access.assert(user, owner, id);
     const dest = this.library.imagePath(kind, id, file);
     const width = imageWidthPick(widthRaw);
     const format = formatRaw === 'webp' ? 'webp' : 'jpeg';
@@ -496,7 +560,7 @@ export class LibraryController {
 
   /** Paged album cards: ?offset&limit&q&sort=added|title|artist|year&artistId */
   @Get('music/albums')
-  musicAlbums(@Query() query: Record<string, unknown>) {
-    return this.library.musicAlbumsBrowse(musicAlbumsQueryParse(query));
+  async musicAlbums(@Query() query: Record<string, unknown>, @CurrentUser() user: IAuthUser) {
+    return this.library.musicAlbumsBrowse(musicAlbumsQueryParse(query), await this.access.scope(user));
   }
 }

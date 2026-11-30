@@ -187,8 +187,8 @@ export const EpisodeDetailPage = () => {
               <div className="mb-4 flex flex-wrap items-center gap-x-3.5 gap-y-2 font-mono text-xs text-text-2">
                 {airLabel(episode.airDate) ? <span>{airLabel(episode.airDate)}</span> : null}
                 {episode.runtime ? <span>{runtimeLabel(episode.runtime)}</span> : null}
-                {chips.map((chip) => (
-                  <span key={chip} className="whitespace-nowrap rounded border border-[#4A4943] px-1.5 py-px text-text-1">{chip}</span>
+                {chips.map((chip, index) => (
+                  <span key={`${chip}:${index}`} className="whitespace-nowrap rounded border border-[#4A4943] px-1.5 py-px text-text-1">{chip}</span>
                 ))}
               </div>
               <div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2.5">
@@ -257,8 +257,8 @@ export const EpisodeDetailPage = () => {
               <Link to={`/tv/${episode.seriesId}`} className="ml-auto text-[13px] font-medium text-text-2 hover:text-text-1">Series cast ›</Link>
             </div>
             <div className="grid gap-x-3.5 gap-y-[18px]" style={{ gridTemplateColumns: 'repeat(auto-fill, 108px)' }}>
-              {episode.guestStars.map((member) => (
-                <CastPortrait key={`${member.id ?? member.name}:${member.role}`} member={member} roleShown />
+              {episode.guestStars.map((member, index) => (
+                <CastPortrait key={`${member.id ?? member.name}:${member.role}:${index}`} member={member} roleShown />
               ))}
             </div>
           </section>

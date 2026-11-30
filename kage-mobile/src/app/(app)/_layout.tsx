@@ -24,7 +24,7 @@ const Shell = () => {
   // A detail page keeps the tab it was opened from highlighted; Settings highlights none.
   const [lastTab, setLastTab] = useState<TabKey>('home');
   if (pathTab && pathTab !== lastTab) setLastTab(pathTab);
-  const inPlayer = pathname === '/play';
+  const inPlayer = pathname === '/play' || pathname === '/trailer';
   const banner = offline && !inPlayer;
   const page = { backgroundColor: colors.bg, paddingTop: banner ? 0 : insets.top, paddingBottom: TAB_BAR_HEIGHT + insets.bottom };
 
@@ -42,6 +42,7 @@ const Shell = () => {
         <Stack.Screen name="settings" />
         {/* Full screen, no slide-in: the player rotates to landscape as it opens. */}
         <Stack.Screen name="play" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
+        <Stack.Screen name="trailer" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
       </Stack>
       {inPlayer ? null : <TabBar active={pathname === '/settings' ? null : pathTab ?? lastTab} />}
     </View>

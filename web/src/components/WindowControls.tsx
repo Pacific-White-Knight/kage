@@ -54,7 +54,7 @@ export const WindowControls = ({ floating = false }: { floating?: boolean }) => 
   const fullscreen = useFullscreen();
   if (!api || fullscreen) return null;
   return (
-    <div className={`mn-no-drag flex self-stretch ${floating ? 'fixed right-0 top-0 z-[80] h-16' : 'ml-1 border-l border-surface-2 pl-3'}`}>
+    <div className={`mn-no-drag flex self-stretch ${floating ? 'fixed right-0 top-0 z-[60] h-16' : 'ml-1 border-l border-surface-2 pl-3'}`}>
       <Btn title="Minimise" onClick={() => { void api.minimize(); }}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" /></svg>
       </Btn>

@@ -1,3 +1,4 @@
+import { MusicDownloadsSection } from '../components/MusicDownloadsSection';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteJson, getJson, postJson } from '../api';
@@ -367,6 +368,8 @@ export const DownloadsPage = () => {
             <span className="ml-auto font-mono text-text-3">{etaLabel(overall?.etaSeconds)}</span>
           </div>
         </div>
+
+        <MusicDownloadsSection />
 
         {loose.map((block) => (
           <ScanCard key={block.key} block={block} />

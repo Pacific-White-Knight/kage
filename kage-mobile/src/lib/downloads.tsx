@@ -36,14 +36,19 @@ export interface IDlItem {
   done: boolean;
 }
 
+/** Streaming ceiling: 'original' plays every file as it is; '1080' / '720' convert only bigger files. */
+export type StreamMax = 'original' | '1080' | '720';
+
 export interface IDeviceSettings {
   /** Download over Wi-Fi only (design default: on). */
   wifiOnly: boolean;
   /** Remove an episode's download once it's watched (default off). */
   autoDelete: boolean;
+  /** Streaming quality ceiling for this device (Settings → Playback). */
+  streamMax: StreamMax;
 }
 
-const SETTINGS_DEFAULT: IDeviceSettings = { wifiOnly: true, autoDelete: false };
+const SETTINGS_DEFAULT: IDeviceSettings = { wifiOnly: true, autoDelete: false, streamMax: 'original' };
 
 export interface IEnqueue {
   kind: TitleKind;

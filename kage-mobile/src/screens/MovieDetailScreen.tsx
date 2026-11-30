@@ -2,14 +2,14 @@ import type { IMovieCard } from '@media-ninja/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { AdminMenu } from '@/components/AdminMenu';
 import {
   ActionButton, CastRow, CollectionRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow, SimilarRow, Synopsis,
 } from '@/components/detail';
 import { DownloadButton } from '@/components/DownloadButton';
-import { CheckGlyph, MoreIcon, PlayGlyph } from '@/components/icons';
+import { CheckGlyph, MoreIcon, PlayGlyph, TrailerGlyph } from '@/components/icons';
 import { ListSheet } from '@/components/ListSheet';
 import { useToast } from '@/components/Toast';
 import { LoadState, ProgressLine } from '@/components/ui';
@@ -21,6 +21,7 @@ import { offlineRefreshDetail, storedMovie, useOfflineIndex } from '@/lib/offlin
 import { watchedSave } from '@/lib/pending-sync';
 import { playOpen } from '@/lib/play';
 import { useApi, useSession } from '@/lib/session';
+import { trailerOpen } from '@/lib/trailer';
 import { filesByQuality, hoursMinutes, inProgress, leftText, playVersionFromFile, ratioOf } from '@/lib/video';
 import { colors } from '@/theme';
 
@@ -176,8 +177,11 @@ export const MovieDetailScreen = () => {
             {movie.trailerKey ? (
               <ActionButton
                 label="Trailer"
-                onPress={() => (offline ? toast('Trailers need a connection') : void Linking.openURL(`https://www.youtube.com/watch?v=${movie.trailerKey}`))}
-              />
+                square
+                onPress={() => (offline ? toast('Trailers need a connection') : trailerOpen(movie.trailerKey, movie.title))}
+              >
+                <TrailerGlyph />
+              </ActionButton>
             ) : null}
             <ActionButton label={watched ? 'Mark as unwatched' : 'Mark as watched'} square onPress={toggleWatched}>
               <CheckGlyph size={18} color={watched ? colors.green : colors.text1} width={2.4} />

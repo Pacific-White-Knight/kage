@@ -7,10 +7,12 @@ import path from 'path';
 import { DataSource } from 'typeorm';
 import { mapPool } from '../common/limit';
 import { dataDirEnsure } from '../config/data-dir';
+import { ACCESS_ALL, IAccessScope, accessFilter, accessSees } from '../access/library-access';
 import { likePattern, searchNeedle } from '../library/global-search';
 import { albumKindsRefresh } from './album-kind';
 import { albumDiscsMerge, albumsSplitMerge } from './album-merge';
 import { imageTint, trackArtStore } from './cover-art';
+import { IMusicVisibility, MUSIC_VISIBLE_ALL, musicVisibility } from './music-access';
 import { albumFromFolder } from './folder-tags';
 import { genreClean, genreForTrack, RARE_GENRE_MAX } from './genre';
 import { RadioService, RadioType } from './radio.service';
@@ -85,24 +87,25 @@ const TRACK_SELECT = `
     JOIN albums a ON a.id = t.albumId
     JOIN artists ar ON ar.id = a.artistId`;
 
-const ALBUM_SELECT = `
+/** Counts only what the user can see (`v`: see music-access.ts). */
+const albumSelect = (v: IMusicVisibility) => `
   SELECT a.id, a.title, a.year, a.coverPath, a.coverColor, a.createdAt, a.artistId, ar.name AS artistName,
-         (SELECT COUNT(*) FROM tracks t WHERE t.albumId = a.id) AS trackCount
+         (SELECT COUNT(*) FROM tracks t WHERE t.albumId = a.id AND ${v.track('t.id')}) AS trackCount
     FROM albums a
     JOIN artists ar ON ar.id = a.artistId`;
 
 /** Artist with their most common genre (window function picks the top genre per artist). */
-const ARTIST_SELECT = `
+const artistSelect = (v: IMusicVisibility) => `
   SELECT ar.id, ar.name, g.genre,
          (SELECT e.photoPath FROM artist_external e WHERE e.artistId = ar.id) AS photoPath,
-         (SELECT COUNT(*) FROM albums a WHERE a.artistId = ar.id) AS albumCount,
-         (SELECT COUNT(*) FROM tracks t JOIN albums a ON a.id = t.albumId WHERE a.artistId = ar.id) AS trackCount
+         (SELECT COUNT(*) FROM albums a WHERE a.artistId = ar.id AND ${v.album('a.id')}) AS albumCount,
+         (SELECT COUNT(*) FROM tracks t JOIN albums a ON a.id = t.albumId WHERE a.artistId = ar.id AND ${v.track('t.id')}) AS trackCount
     FROM artists ar
     LEFT JOIN (
       SELECT artistId, genre FROM (
         SELECT a.artistId, t.genre, ROW_NUMBER() OVER (PARTITION BY a.artistId ORDER BY COUNT(*) DESC, t.genre) AS rn
           FROM tracks t JOIN albums a ON a.id = t.albumId
-         WHERE t.genre IS NOT NULL AND t.genre <> ''
+         WHERE t.genre IS NOT NULL AND t.genre <> '' AND ${v.track('t.id')}
          GROUP BY a.artistId, t.genre
       ) WHERE rn = 1
     ) g ON g.artistId = ar.id`;
@@ -141,57 +144,59 @@ export class MusicService implements OnModuleInit {
 
   // ---------- home ----------
 
-  async home(userId: string) {
+  async home(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const [recentlyPlayed, recentlyAdded, topArtists, stations] = await Promise.all([
-      this.recentlyPlayedAlbums(userId, 6),
-      this.albumRows(`${ALBUM_SELECT} ORDER BY a.createdAt DESC, a.title COLLATE NOCASE LIMIT 10`, []),
-      this.topArtists(userId, 3),
-      this.stations(userId),
+      this.recentlyPlayedAlbums(userId, 6, v),
+      this.albumRows(`${albumSelect(v)} WHERE ${v.album('a.id')} ORDER BY a.createdAt DESC, a.title COLLATE NOCASE LIMIT 10`, []),
+      this.topArtists(userId, 3, v),
+      this.stations(userId, scope),
     ]);
     return { recentlyPlayed, recentlyAdded, topArtists, stations };
   }
 
-  private async recentlyPlayedAlbums(userId: string, limit: number) {
+  private async recentlyPlayedAlbums(userId: string, limit: number, v: IMusicVisibility) {
     return this.albumRows(`
-      ${ALBUM_SELECT}
+      ${albumSelect(v)}
       JOIN (SELECT albumId, MAX(playedAt) AS lastPlayed FROM music_plays WHERE userId = ? GROUP BY albumId) p
         ON p.albumId = a.id
+      WHERE ${v.album('a.id')}
       ORDER BY p.lastPlayed DESC
       LIMIT ?`, [userId, limit]);
   }
 
-  private async topArtists(userId: string, limit: number) {
-    const artists = await this.topArtistRows(userId, limit);
-    return Promise.all(artists.map(async (artist) => ({ ...artist, similarNames: await this.similarNames(artist.id, 2) })));
+  private async topArtists(userId: string, limit: number, v: IMusicVisibility) {
+    const artists = await this.topArtistRows(userId, limit, v);
+    return Promise.all(artists.map(async (artist) => ({ ...artist, similarNames: await this.similarNames(artist.id, 2, v) })));
   }
 
-  private async similarNames(artistId: string, limit: number): Promise<string[]> {
+  private async similarNames(artistId: string, limit: number, v: IMusicVisibility): Promise<string[]> {
     const ids = await this.similar.similarIds(artistId, limit);
     if (!ids.length) return [];
     const rows: Array<{ id: string; name: string }> = await this.db.query(
-      `SELECT id, name FROM artists WHERE id IN (${ids.map(() => '?').join(',')})`, ids,
+      `SELECT ar.id, ar.name FROM artists ar WHERE ar.id IN (${ids.map(() => '?').join(',')}) AND ${v.artist('ar.id')}`, ids,
     );
     return ids.map((id) => rows.find((r) => r.id === id)?.name).filter((n): n is string => !!n);
   }
 
-  private async topArtistRows(userId: string, limit: number) {
+  private async topArtistRows(userId: string, limit: number, v: IMusicVisibility) {
     const played = await this.artistRows(`
-      ${ARTIST_SELECT}
+      ${artistSelect(v)}
       JOIN (SELECT a.artistId, COUNT(*) AS n FROM music_plays p JOIN albums a ON a.id = p.albumId
              WHERE p.userId = ? GROUP BY a.artistId) pc ON pc.artistId = ar.id
-      WHERE ${NOT_REAL_ARTIST}
+      WHERE ${NOT_REAL_ARTIST} AND ${v.artist('ar.id')}
       ORDER BY pc.n DESC
       LIMIT ?`, [userId, limit]);
     if (played.length >= limit) return played;
-    const fill = await this.artistRows(`${ARTIST_SELECT} WHERE ${NOT_REAL_ARTIST} ORDER BY trackCount DESC, ar.name COLLATE NOCASE LIMIT ?`, [limit * 2]);
+    const fill = await this.artistRows(`${artistSelect(v)} WHERE ${NOT_REAL_ARTIST} AND ${v.artist('ar.id')} ORDER BY trackCount DESC, ar.name COLLATE NOCASE LIMIT ?`, [limit * 2]);
     const seen = new Set(played.map((row) => row.id));
     return [...played, ...fill.filter((row) => !seen.has(row.id))].slice(0, limit);
   }
 
   // ---------- stations ----------
 
-  async stations(userId: string) {
-    const rediscover = await this.rediscoverCount(userId);
+  async stations(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    const rediscover = await this.rediscoverCount(userId, musicVisibility(scope));
     return [
       { key: 'library' as const, name: 'Library radio', sub: 'Everything you own, shuffled', available: true },
       { key: 'deep-cuts' as const, name: 'Deep cuts', sub: 'Album tracks you rarely play', available: true },
@@ -212,7 +217,8 @@ export class MusicService implements OnModuleInit {
     ];
   }
 
-  async stationTracks(userId: string, keyRaw: string) {
+  async stationTracks(userId: string, keyRaw: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const key = STATION_KEYS.find((k) => k === keyRaw);
     if (!key) throw new NotFoundException('Unknown station');
     const names: Record<MusicStationKey, string> = {
@@ -223,19 +229,19 @@ export class MusicService implements OnModuleInit {
     };
     let tracks: ReturnType<MusicService['trackPublic']>[] = [];
     if (key === 'library') {
-      tracks = await this.trackRows(`${TRACK_SELECT} WHERE ${PLAYABLE} ORDER BY RANDOM() LIMIT ?`, [STATION_TRACKS]);
+      tracks = await this.trackRows(`${TRACK_SELECT} WHERE ${PLAYABLE} AND ${v.track('t.id')} ORDER BY RANDOM() LIMIT ?`, [STATION_TRACKS]);
     } else if (key === 'deep-cuts') {
       // Past the opening tracks, never or barely played by this user.
       tracks = await this.trackRows(`
         ${TRACK_SELECT}
-        WHERE ${PLAYABLE} AND COALESCE(t.trackNumber, 99) > 3
+        WHERE ${PLAYABLE} AND ${v.track('t.id')} AND COALESCE(t.trackNumber, 99) > 3
           AND (SELECT COUNT(*) FROM music_plays p WHERE p.trackId = t.id AND p.userId = ?) < 2
         ORDER BY RANDOM() LIMIT ?`, [userId, STATION_TRACKS]);
     } else if (key === 'rediscover') {
       tracks = await this.trackRows(`
         ${TRACK_SELECT}
         JOIN (${this.rediscoverAlbumsSql()}) r ON r.albumId = t.albumId
-        WHERE ${PLAYABLE}
+        WHERE ${PLAYABLE} AND ${v.track('t.id')}
         ORDER BY RANDOM() LIMIT ?`, [userId, STATION_TRACKS]);
     }
     return { key, name: names[key], tracks };
@@ -247,35 +253,37 @@ export class MusicService implements OnModuleInit {
             HAVING MAX(playedAt) < datetime('now', '-${REDISCOVER_DAYS} days')`;
   }
 
-  private async rediscoverCount(userId: string) {
-    const rows = await this.db.query(`SELECT COUNT(*) AS n FROM (${this.rediscoverAlbumsSql()})`, [userId]);
+  private async rediscoverCount(userId: string, v: IMusicVisibility) {
+    const rows = await this.db.query(`SELECT COUNT(*) AS n FROM (${this.rediscoverAlbumsSql()}) r WHERE ${v.album('r.albumId')}`, [userId]);
     return Number(rows[0]?.n) || 0;
   }
 
   // ---------- artists ----------
 
-  async artists(query: Record<string, unknown>) {
+  async artists(query: Record<string, unknown>, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const offset = intParam(query.offset, 0, 0, 1_000_000);
     const limit = intParam(query.limit, 60, 1, PAGE_MAX);
     const q = searchNeedle(query.q);
-    const where = q ? `WHERE LOWER(ar.name) LIKE ? ESCAPE '\\'` : '';
+    const where = `WHERE ${v.artist('ar.id')}${q ? ` AND LOWER(ar.name) LIKE ? ESCAPE '\\'` : ''}`;
     const params = q ? [likePattern(q)] : [];
     const [items, count] = await Promise.all([
-      this.artistRows(`${ARTIST_SELECT} ${where} ORDER BY ${sortTitleSql('ar.name')} COLLATE NOCASE, ar.name COLLATE NOCASE LIMIT ? OFFSET ?`, [...params, limit, offset]),
+      this.artistRows(`${artistSelect(v)} ${where} ORDER BY ${sortTitleSql('ar.name')} COLLATE NOCASE, ar.name COLLATE NOCASE LIMIT ? OFFSET ?`, [...params, limit, offset]),
       this.db.query(`SELECT COUNT(*) AS n FROM artists ar ${where}`, params),
     ]);
     return { items, total: Number(count[0]?.n) || 0, offset, limit };
   }
 
-  async artist(userId: string, id: string) {
-    const [artist] = await this.artistRows(`${ARTIST_SELECT} WHERE ar.id = ?`, [id]);
+  async artist(userId: string, id: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
+    const [artist] = await this.artistRows(`${artistSelect(v)} WHERE ar.id = ? AND ${v.artist('ar.id')}`, [id]);
     if (!artist) throw new NotFoundException('Artist not found');
     const [albums, mostPlayed] = await Promise.all([
-      this.albumRows(`${ALBUM_SELECT} WHERE a.artistId = ? ORDER BY a.year IS NULL, a.year DESC, a.title COLLATE NOCASE`, [id]),
+      this.albumRows(`${albumSelect(v)} WHERE a.artistId = ? AND ${v.album('a.id')} ORDER BY a.year IS NULL, a.year DESC, a.title COLLATE NOCASE`, [id]),
       this.trackRows(`
         ${TRACK_SELECT}
         JOIN (SELECT trackId, COUNT(*) AS n FROM music_plays WHERE userId = ? GROUP BY trackId) pc ON pc.trackId = t.id
-        WHERE a.artistId = ? AND ${PLAYABLE}
+        WHERE a.artistId = ? AND ${PLAYABLE} AND ${v.track('t.id')}
         ORDER BY pc.n DESC LIMIT ?`, [userId, id, POPULAR_COUNT]),
     ]);
     let popular = mostPlayed;
@@ -283,7 +291,7 @@ export class MusicService implements OnModuleInit {
       // Before there's history: the opening tracks of each album, newest album first.
       const openers = await this.trackRows(`
         ${TRACK_SELECT}
-        WHERE a.artistId = ? AND ${PLAYABLE}
+        WHERE a.artistId = ? AND ${PLAYABLE} AND ${v.track('t.id')}
         ORDER BY COALESCE(t.trackNumber, 99), a.year IS NULL, a.year DESC
         LIMIT ?`, [id, POPULAR_COUNT * 2]);
       const seen = new Set(popular.map((row) => row.id));
@@ -291,7 +299,7 @@ export class MusicService implements OnModuleInit {
     }
     const similarIds = await this.similar.similarIds(id, 10);
     const similar = similarIds.length
-      ? (await this.artistRows(`${ARTIST_SELECT} WHERE ar.id IN (${similarIds.map(() => '?').join(',')})`, similarIds))
+      ? (await this.artistRows(`${artistSelect(v)} WHERE ar.id IN (${similarIds.map(() => '?').join(',')}) AND ${v.artist('ar.id')}`, similarIds))
         .sort((a, b) => similarIds.indexOf(a.id) - similarIds.indexOf(b.id))
       : [];
     return { ...artist, albums, popular, similar };
@@ -299,34 +307,38 @@ export class MusicService implements OnModuleInit {
 
   // ---------- radios ----------
 
-  async radio(userId: string, typeRaw: unknown, idRaw: unknown) {
+  /** The seed (track / album / artist) is checked by the controller; the queue only draws visible tracks. */
+  async radio(userId: string, typeRaw: unknown, idRaw: unknown, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const types: RadioType[] = ['track', 'album', 'artist', 'playlist', 'mix', 'mood'];
     const type = types.find((t) => t === typeRaw);
     if (!type || typeof idRaw !== 'string' || !idRaw) throw new BadRequestException('type and id are required');
-    const built = await this.radios.build(userId, type, idRaw);
-    return { name: built.name, kind: built.kind, tracks: await this.tracksByIds(built.trackIds) };
+    const built = await this.radios.build(userId, type, idRaw, v);
+    return { name: built.name, kind: built.kind, tracks: await this.tracksByIds(built.trackIds, v) };
   }
 
   /** Albums by artists similar to this album's artist ("Sonically similar" on the album page). */
-  async albumSimilar(albumId: string) {
+  async albumSimilar(albumId: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const [album] = await this.db.query('SELECT artistId FROM albums WHERE id = ?', [albumId]);
     if (!album) throw new NotFoundException('Album not found');
     const ids = await this.similar.similarIds(album.artistId, 8);
     if (!ids.length) return [];
-    return this.albumRows(`${ALBUM_SELECT} WHERE a.artistId IN (${ids.map(() => '?').join(',')}) ORDER BY RANDOM() LIMIT 12`, ids);
+    return this.albumRows(`${albumSelect(v)} WHERE a.artistId IN (${ids.map(() => '?').join(',')}) AND ${v.album('a.id')} ORDER BY RANDOM() LIMIT 12`, ids);
   }
 
   /** Track rows in the given order (radio queues). */
-  private async tracksByIds(ids: string[]) {
+  private async tracksByIds(ids: string[], v: IMusicVisibility = MUSIC_VISIBLE_ALL) {
     if (!ids.length) return [];
-    const rows = await this.trackRows(`${TRACK_SELECT} WHERE t.id IN (${ids.map(() => '?').join(',')})`, ids);
+    const rows = await this.trackRows(`${TRACK_SELECT} WHERE t.id IN (${ids.map(() => '?').join(',')}) AND ${v.track('t.id')}`, ids);
     const byId = new Map(rows.map((r) => [r.id, r]));
     return ids.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => !!r);
   }
 
   // ---------- tracks ----------
 
-  async tracks(query: Record<string, unknown>) {
+  async tracks(query: Record<string, unknown>, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const offset = intParam(query.offset, 0, 0, 1_000_000);
     const limit = intParam(query.limit, 100, 1, PAGE_MAX);
     const q = searchNeedle(query.q);
@@ -336,7 +348,7 @@ export class MusicService implements OnModuleInit {
     const order = query.sort === 'album'
       ? 'a.year IS NULL, a.year, a.title COLLATE NOCASE, COALESCE(t.discNumber, 1), COALESCE(t.trackNumber, 999)'
       : 't.title COLLATE NOCASE, ar.name COLLATE NOCASE';
-    const clauses = [PLAYABLE];
+    const clauses = [PLAYABLE, v.track('t.id')];
     const params: unknown[] = [];
     if (q) {
       clauses.push(`(LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\')`);
@@ -360,36 +372,38 @@ export class MusicService implements OnModuleInit {
 
   // ---------- search + genres ----------
 
-  async search(raw: unknown) {
+  async search(raw: unknown, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const q = searchNeedle(raw);
     if (!q) return { artists: [], albums: [], tracks: [] };
     const like = likePattern(q);
     const [artists, albums, tracks] = await Promise.all([
       this.artistRows(`
-        ${ARTIST_SELECT}
-        WHERE LOWER(ar.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(g.genre, '')) = ?
+        ${artistSelect(v)}
+        WHERE (LOWER(ar.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(g.genre, '')) = ?) AND ${v.artist('ar.id')}
         ORDER BY (LOWER(ar.name) = ?) DESC, (LOWER(ar.name) LIKE ? ESCAPE '\\') DESC, trackCount DESC
         LIMIT 6`, [like, q, q, `${q}%`]),
       this.albumRows(`
-        ${ALBUM_SELECT}
-        WHERE LOWER(a.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\'
-           OR EXISTS (SELECT 1 FROM tracks gt WHERE gt.albumId = a.id AND LOWER(gt.genre) = ?)
+        ${albumSelect(v)}
+        WHERE (LOWER(a.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\'
+           OR EXISTS (SELECT 1 FROM tracks gt WHERE gt.albumId = a.id AND LOWER(gt.genre) = ?)) AND ${v.album('a.id')}
         ORDER BY (LOWER(a.title) = ?) DESC, (LOWER(a.title) LIKE ? ESCAPE '\\') DESC, a.year DESC
         LIMIT 10`, [like, like, q, q, `${q}%`]),
       this.trackRows(`
         ${TRACK_SELECT}
-        WHERE ${PLAYABLE} AND (LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\' OR LOWER(t.genre) = ?)
+        WHERE ${PLAYABLE} AND ${v.track('t.id')} AND (LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\' OR LOWER(t.genre) = ?)
         ORDER BY (LOWER(t.title) = ?) DESC, (LOWER(t.title) LIKE ? ESCAPE '\\') DESC, t.title COLLATE NOCASE
         LIMIT 8`, [like, like, q, q, `${q}%`]),
     ]);
     return { artists, albums, tracks };
   }
 
-  async genres() {
+  async genres(scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const rows = await this.db.query(`
       SELECT t.genre AS name, COUNT(*) AS trackCount
         FROM tracks t
-       WHERE t.genre IS NOT NULL AND t.genre <> '' AND ${PLAYABLE}
+       WHERE t.genre IS NOT NULL AND t.genre <> '' AND ${PLAYABLE} AND ${v.track('t.id')}
        GROUP BY t.genre COLLATE NOCASE
        ORDER BY trackCount DESC
        LIMIT 12`);
@@ -398,9 +412,9 @@ export class MusicService implements OnModuleInit {
 
   // ---------- likes ----------
 
-  async likedIds(userId: string) {
+  async likedIds(userId: string, scope: IAccessScope = ACCESS_ALL) {
     const rows = await this.db.query('SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId]);
-    return { trackIds: rows.map((row: { trackId: string }) => row.trackId) };
+    return { trackIds: accessFilter(scope, 'tracks', rows.map((row: { trackId: string }) => row.trackId) as string[], (id) => id) };
   }
 
   async likeSet(userId: string, trackId: string, liked: boolean) {
@@ -419,10 +433,11 @@ export class MusicService implements OnModuleInit {
 
   // ---------- ratings (1–5 stars, per profile) ----------
 
-  async ratingList(userId: string) {
-    const rows: Array<{ trackId: string; stars: number }> = await this.db.query(
+  async ratingList(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    const all: Array<{ trackId: string; stars: number }> = await this.db.query(
       'SELECT trackId, stars FROM track_ratings WHERE userId = ? ORDER BY updatedAt DESC', [userId],
     );
+    const rows = accessFilter(scope, 'tracks', all, (row) => row.trackId);
     return { ratings: rows.map((row) => ({ trackId: row.trackId, stars: Number(row.stars) })) };
   }
 
@@ -444,26 +459,29 @@ export class MusicService implements OnModuleInit {
 
   // ---------- playlists ----------
 
-  async playlists(userId: string) {
+  /** Counts, durations and track ids leave out tracks the user can't see (the playlist itself stays). */
+  async playlists(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const likedRows: Array<{ trackId: string }> = await this.db.query(
       'SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId],
     );
-    const likedIds = likedRows.map((row) => row.trackId);
+    const likedIds = accessFilter(scope, 'tracks', likedRows.map((row) => row.trackId), (id) => id);
     const likedDur = likedIds.length
       ? await this.db.query(`SELECT COALESCE(SUM(t.duration), 0) AS d FROM tracks t WHERE t.id IN (${likedIds.map(() => '?').join(',')})`, likedIds)
       : [{ d: 0 }];
     const own = await this.db.query(`
       SELECT p.id, p.name, p.description,
-             (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlistId = p.id) AS n,
-             (SELECT COALESCE(SUM(t.duration), 0) FROM playlist_tracks pt JOIN tracks t ON t.id = pt.trackId WHERE pt.playlistId = p.id) AS d
+             (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlistId = p.id AND ${v.track('pt.trackId')}) AS n,
+             (SELECT COALESCE(SUM(t.duration), 0) FROM playlist_tracks pt JOIN tracks t ON t.id = pt.trackId
+               WHERE pt.playlistId = p.id AND ${v.track('t.id')}) AS d
         FROM playlists p WHERE p.userId = ? ORDER BY p.updatedAt DESC`, [userId]);
     const ownIds = own.map((row: { id: string }) => row.id);
-    const listTracks: Array<{ playlistId: string; trackId: string }> = ownIds.length
+    const listTracks: Array<{ playlistId: string; trackId: string }> = accessFilter(scope, 'tracks', ownIds.length
       ? await this.db.query(
         `SELECT playlistId, trackId FROM playlist_tracks WHERE playlistId IN (${ownIds.map(() => '?').join(',')}) ORDER BY position`,
         ownIds,
       )
-      : [];
+      : [], (row: { playlistId: string; trackId: string }) => row.trackId);
     const idsByList = new Map<string, string[]>();
     listTracks.forEach((row) => {
       const ids = idsByList.get(row.playlistId) || [];
@@ -492,16 +510,17 @@ export class MusicService implements OnModuleInit {
     ];
   }
 
-  async playlist(userId: string, id: string) {
-    const list = (await this.playlists(userId)).find((row) => row.id === id);
+  async playlist(userId: string, id: string, scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
+    const list = (await this.playlists(userId, scope)).find((row) => row.id === id);
     if (!list) throw new NotFoundException('Playlist not found');
     const tracks = id === 'liked'
-      ? await this.trackRows(`${TRACK_SELECT} JOIN track_likes l ON l.trackId = t.id WHERE l.userId = ? AND ${PLAYABLE} ORDER BY l.createdAt DESC`, [userId])
-      : await this.trackRows(`${TRACK_SELECT} JOIN playlist_tracks pt ON pt.trackId = t.id WHERE pt.playlistId = ? AND ${PLAYABLE} ORDER BY pt.position`, [id]);
+      ? await this.trackRows(`${TRACK_SELECT} JOIN track_likes l ON l.trackId = t.id WHERE l.userId = ? AND ${PLAYABLE} AND ${v.track('t.id')} ORDER BY l.createdAt DESC`, [userId])
+      : await this.trackRows(`${TRACK_SELECT} JOIN playlist_tracks pt ON pt.trackId = t.id WHERE pt.playlistId = ? AND ${PLAYABLE} AND ${v.track('t.id')} ORDER BY pt.position`, [id]);
     return { ...list, tracks };
   }
 
-  async playlistCreate(userId: string, nameRaw: unknown, trackIdsRaw: unknown) {
+  async playlistCreate(userId: string, nameRaw: unknown, trackIdsRaw: unknown, scope: IAccessScope = ACCESS_ALL) {
     const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
     if (!name) throw new BadRequestException('Name is required');
     const id = randomUUID();
@@ -510,11 +529,11 @@ export class MusicService implements OnModuleInit {
        VALUES (?, ?, ?, NULL, datetime('now'), datetime('now'))`,
       [id, userId, name.slice(0, 80)],
     );
-    await this.playlistAddTracks(userId, id, trackIdsRaw);
-    return this.playlist(userId, id);
+    await this.playlistAddTracks(userId, id, trackIdsRaw, scope);
+    return this.playlist(userId, id, scope);
   }
 
-  async playlistRename(userId: string, id: string, nameRaw: unknown) {
+  async playlistRename(userId: string, id: string, nameRaw: unknown, scope: IAccessScope = ACCESS_ALL) {
     this.playlistMutable(id);
     const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
     if (!name) throw new BadRequestException('Name is required');
@@ -523,7 +542,7 @@ export class MusicService implements OnModuleInit {
       `UPDATE playlists SET name = ?, updatedAt = datetime('now') WHERE id = ? AND userId = ?`,
       [name.slice(0, 80), id, userId],
     );
-    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    const list = (await this.playlists(userId, scope)).find((row) => row.id === id);
     if (!list) throw new NotFoundException('Playlist not found');
     return list;
   }
@@ -536,11 +555,11 @@ export class MusicService implements OnModuleInit {
     return { ok: true };
   }
 
-  async playlistAddTracks(userId: string, id: string, trackIdsRaw: unknown) {
+  async playlistAddTracks(userId: string, id: string, trackIdsRaw: unknown, scope: IAccessScope = ACCESS_ALL) {
     const ids = this.trackIdsClean(trackIdsRaw);
     if (id === 'liked') {
       for (const trackId of ids) await this.likeSet(userId, trackId, true);
-      const list = (await this.playlists(userId)).find((row) => row.id === 'liked');
+      const list = (await this.playlists(userId, scope)).find((row) => row.id === 'liked');
       if (!list) throw new NotFoundException('Playlist not found');
       return list;
     }
@@ -561,16 +580,16 @@ export class MusicService implements OnModuleInit {
       );
     }
     if (add.length) await this.db.query(`UPDATE playlists SET updatedAt = datetime('now') WHERE id = ?`, [id]);
-    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    const list = (await this.playlists(userId, scope)).find((row) => row.id === id);
     if (!list) throw new NotFoundException('Playlist not found');
     return list;
   }
 
-  async playlistRemoveTracks(userId: string, id: string, trackIdsRaw: unknown) {
+  async playlistRemoveTracks(userId: string, id: string, trackIdsRaw: unknown, scope: IAccessScope = ACCESS_ALL) {
     const ids = this.trackIdsClean(trackIdsRaw);
     if (id === 'liked') {
       for (const trackId of ids) await this.likeSet(userId, trackId, false);
-      const liked = (await this.playlists(userId)).find((row) => row.id === 'liked');
+      const liked = (await this.playlists(userId, scope)).find((row) => row.id === 'liked');
       if (!liked) throw new NotFoundException('Playlist not found');
       return liked;
     }
@@ -588,13 +607,14 @@ export class MusicService implements OnModuleInit {
       }
       await this.db.query(`UPDATE playlists SET updatedAt = datetime('now') WHERE id = ?`, [id]);
     }
-    const list = (await this.playlists(userId)).find((row) => row.id === id);
+    const list = (await this.playlists(userId, scope)).find((row) => row.id === id);
     if (!list) throw new NotFoundException('Playlist not found');
     return list;
   }
 
   /** Every playable track, for the web Tracks table. */
-  async libraryTracks() {
+  async libraryTracks(scope: IAccessScope = ACCESS_ALL) {
+    const v = musicVisibility(scope);
     const rows: Array<ITrackRow & { albumYear: number | null; createdAt: string | null; filePath: string | null; rootPath: string | null }> = await this.db.query(`
       SELECT t.id, t.title, t.duration, t.trackNumber, t.discNumber, NULLIF(t.genre, '') AS genre,
              t.albumId, a.title AS albumTitle, a.year AS albumYear, a.createdAt,
@@ -605,9 +625,9 @@ export class MusicService implements OnModuleInit {
         FROM tracks t
         JOIN albums a ON a.id = t.albumId
         JOIN artists ar ON ar.id = a.artistId
-        JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = t.id LIMIT 1)
+        JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = t.id AND ${v.file('f2')} LIMIT 1)
         LEFT JOIN library_roots r ON r.id = f.libraryRootId
-       WHERE ${PLAYABLE}`);
+       WHERE ${PLAYABLE} AND ${v.track('t.id')}`);
     return rows.map((row) => ({
       ...this.trackPublic(row),
       albumYear: row.albumYear ?? null,
@@ -649,28 +669,30 @@ export class MusicService implements OnModuleInit {
    * repeated keys). `version` is a hash of the content; the app sends it back as If-None-Match and
    * gets 304 when nothing changed. Only playable tracks (with a file) are included.
    */
-  async sync(userId: string) {
+  async sync(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    // Only what this profile may see: the phone keeps its own copy, so nothing hidden may reach it.
+    const v = musicVisibility(scope);
     const artists: Array<{ id: string; name: string; genre: string | null; photoPath: string | null }> = await this.db.query(`
       SELECT ar.id, ar.name, g.genre, g.photoPath FROM artists ar
-      LEFT JOIN (${ARTIST_SELECT}) g ON g.id = ar.id
-      WHERE EXISTS (SELECT 1 FROM albums a WHERE a.artistId = ar.id)
+      LEFT JOIN (${artistSelect(v)}) g ON g.id = ar.id
+      WHERE EXISTS (SELECT 1 FROM albums a WHERE a.artistId = ar.id AND ${v.album('a.id')})
       ORDER BY ar.name COLLATE NOCASE`);
-    const albums: IAlbumRow[] = await this.db.query(`${ALBUM_SELECT} ORDER BY a.title COLLATE NOCASE`);
+    const albums: IAlbumRow[] = await this.db.query(`${albumSelect(v)} WHERE ${v.album('a.id')} ORDER BY a.title COLLATE NOCASE`);
     const tracks: Array<ITrackRow & { size: number | null; path: string | null }> = await this.db.query(`
-      SELECT q.*, f.size, f.path FROM (${TRACK_SELECT} WHERE ${PLAYABLE}) q
-      JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = q.id LIMIT 1)`);
-    const likes: Array<{ trackId: string }> = await this.db.query(
+      SELECT q.*, f.size, f.path FROM (${TRACK_SELECT} WHERE ${PLAYABLE} AND ${v.track('t.id')}) q
+      JOIN media_files f ON f.id = (SELECT f2.id FROM media_files f2 WHERE f2.trackId = q.id AND ${v.file('f2')} LIMIT 1)`);
+    const likes: Array<{ trackId: string }> = accessFilter(scope, 'tracks', await this.db.query(
       'SELECT trackId FROM track_likes WHERE userId = ? ORDER BY createdAt DESC', [userId],
-    );
-    const ratings: Array<{ trackId: string; stars: number }> = await this.db.query(
+    ), (row: { trackId: string }) => row.trackId);
+    const ratings: Array<{ trackId: string; stars: number }> = accessFilter(scope, 'tracks', await this.db.query(
       'SELECT trackId, stars FROM track_ratings WHERE userId = ?', [userId],
-    );
+    ), (row: { trackId: string; stars: number }) => row.trackId);
     const lists: Array<{ id: string; name: string; description: string | null }> = await this.db.query(
       'SELECT id, name, description FROM playlists WHERE userId = ? ORDER BY updatedAt DESC', [userId],
     );
-    const listTracks: Array<{ playlistId: string; trackId: string }> = lists.length
+    const listTracks: Array<{ playlistId: string; trackId: string }> = accessFilter(scope, 'tracks', lists.length
       ? await this.db.query(`SELECT playlistId, trackId FROM playlist_tracks WHERE playlistId IN (${lists.map(() => '?').join(',')}) ORDER BY position`, lists.map((l) => l.id))
-      : [];
+      : [], (row: { playlistId: string; trackId: string }) => row.trackId);
 
     const body = {
       artists: {
@@ -708,17 +730,17 @@ export class MusicService implements OnModuleInit {
    * How often this profile played each track, for the app's "Most played" sort. Kept apart from
    * the catalogue sync so a listen doesn't make the phone download the whole catalogue again.
    */
-  async playCounts(userId: string) {
-    const rows: Array<{ trackId: string; n: number }> = await this.db.query(
+  async playCounts(userId: string, scope: IAccessScope = ACCESS_ALL) {
+    const rows: Array<{ trackId: string; n: number }> = accessFilter(scope, 'tracks', await this.db.query(
       'SELECT trackId, COUNT(*) AS n FROM music_plays WHERE userId = ? AND trackId IS NOT NULL GROUP BY trackId', [userId],
-    );
+    ), (row: { trackId: string; n: number }) => row.trackId);
     const json = JSON.stringify({ counts: Object.fromEntries(rows.map((row) => [row.trackId, Number(row.n)])) });
     return { version: createHash('sha1').update(json).digest('hex'), json };
   }
 
   // ---------- plays ----------
 
-  async playsRecord(userId: string, body: { plays?: unknown }) {
+  async playsRecord(userId: string, body: { plays?: unknown }, scope: IAccessScope = ACCESS_ALL) {
     if (!Array.isArray(body?.plays)) throw new BadRequestException('plays must be an array');
     let saved = 0;
     for (const raw of body.plays.slice(0, 500)) {
@@ -726,6 +748,8 @@ export class MusicService implements OnModuleInit {
       const seconds = Number(play.playedSeconds) || 0;
       const completed = play.completed === true;
       if (typeof play.trackId !== 'string' || (!completed && seconds < PLAY_MIN_SECONDS)) continue;
+      // Skipped, not refused: the engine resends a rejected batch forever.
+      if (!accessSees(scope, 'tracks', play.trackId)) continue;
       const when = new Date(typeof play.playedAt === 'string' ? play.playedAt : Date.now());
       const playedAt = Number.isNaN(when.getTime()) ? new Date() : when;
       const track = await this.db.query('SELECT albumId FROM tracks WHERE id = ?', [play.trackId]);

@@ -59,10 +59,22 @@ export const sqliteDate = (raw: string | null | undefined): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-/** Builds the WHERE clause + params shared by the page query and the count query. */
-export const musicAlbumsWhere = (query: IMusicAlbumsQuery): { where: string; params: unknown[] } => {
+/** 1 for a file in a library the user can see (access/library-access.ts); `marks` are the hidden libraries. */
+const seenSql = (marks: string) => `CASE WHEN f.libraryRootId IN (${marks}) THEN 0 ELSE 1 END`;
+
+/**
+ * Builds the WHERE clause + params shared by the page query and the count query. `hiddenRoots`:
+ * libraries this user can't see; albums with no track outside them are left out.
+ */
+export const musicAlbumsWhere = (query: IMusicAlbumsQuery, hiddenRoots: string[] = []): { where: string; params: unknown[] } => {
   const clauses: string[] = [];
   const params: unknown[] = [];
+  if (hiddenRoots.length) {
+    const marks = hiddenRoots.map(() => '?').join(',');
+    clauses.push(`a.id NOT IN (SELECT t.albumId FROM tracks t JOIN media_files f ON f.trackId = t.id
+                                GROUP BY t.albumId HAVING SUM(${seenSql(marks)}) = 0)`);
+    params.push(...hiddenRoots);
+  }
   if (query.q) {
     const like = likePattern(query.q);
     clauses.push(`(LOWER(a.title) LIKE ? ESCAPE '\\' OR LOWER(ar.name) LIKE ? ESCAPE '\\')`);
@@ -75,18 +87,26 @@ export const musicAlbumsWhere = (query: IMusicAlbumsQuery): { where: string; par
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 };
 
-export const musicAlbumsSql = (query: IMusicAlbumsQuery) => {
-  const { where, params } = musicAlbumsWhere(query);
+export const musicAlbumsSql = (query: IMusicAlbumsQuery, hiddenRoots: string[] = []) => {
+  const { where, params } = musicAlbumsWhere(query, hiddenRoots);
+  // Track counts leave out tracks only in hidden libraries.
+  const marks = hiddenRoots.map(() => '?').join(',');
+  const counted = hiddenRoots.length
+    ? `SELECT albumId, COUNT(*) AS n FROM tracks
+        WHERE id NOT IN (SELECT f.trackId FROM media_files f WHERE f.trackId IS NOT NULL
+                          GROUP BY f.trackId HAVING SUM(${seenSql(marks)}) = 0)
+        GROUP BY albumId`
+    : 'SELECT albumId, COUNT(*) AS n FROM tracks GROUP BY albumId';
   return {
     page: `SELECT a.id, a.title, a.year, a.coverPath, a.coverColor, a.kind, a.kindOverride, a.createdAt, a.artistId, ar.name AS artistName,
                   COALESCE(tc.n, 0) AS trackCount
              FROM albums a
              JOIN artists ar ON ar.id = a.artistId
-             LEFT JOIN (SELECT albumId, COUNT(*) AS n FROM tracks GROUP BY albumId) tc ON tc.albumId = a.id
+             LEFT JOIN (${counted}) tc ON tc.albumId = a.id
              ${where}
             ORDER BY ${SORTS[query.sort]}
             LIMIT ? OFFSET ?`,
-    pageParams: [...params, query.limit, query.offset],
+    pageParams: [...hiddenRoots, ...params, query.limit, query.offset],
     count: `SELECT COUNT(*) AS n FROM albums a JOIN artists ar ON ar.id = a.artistId ${where}`,
     countParams: params,
   };

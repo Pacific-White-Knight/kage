@@ -8,7 +8,7 @@ import { useToast } from '@/components/Toast';
 import { Soon } from '@/components/ui';
 import { useConnectivity } from '@/lib/connectivity';
 import { gb } from '@/lib/download-ui';
-import { useDownloads } from '@/lib/downloads';
+import { StreamMax, useDownloads } from '@/lib/downloads';
 import { useSession } from '@/lib/session';
 import { tabGo } from '@/lib/tabs';
 import { colors, fonts } from '@/theme';
@@ -18,9 +18,16 @@ import { colors, fonts } from '@/theme';
  * (libraries, tasks, metadata, accounts) stay in the web and desktop apps. Left section nav, right
  * pane; the nav moves above the pane on narrow screens.
  */
-type Section = 'downloads' | 'account';
+type Section = 'playback' | 'downloads' | 'account';
 
-const SECTIONS: [Section, string][] = [['downloads', 'Downloads'], ['account', 'Account']];
+const SECTIONS: [Section, string][] = [['playback', 'Playback'], ['downloads', 'Downloads'], ['account', 'Account']];
+
+/** Streaming ceiling (IDeviceSettings.streamMax): smaller files always play as they are. */
+const STREAM_MAX: [StreamMax, string, string][] = [
+  ['original', 'Original', 'Every file plays as it is, up to 4K'],
+  ['1080', 'Up to 1080p', '4K files are converted to 1080p by the server'],
+  ['720', 'Up to 720p', 'For a slow connection; bigger files are converted to 720p'],
+];
 
 /** Download quality: only Original exists (the server has no convert-to-file yet). */
 const QUALITY: [string, string, boolean][] = [
@@ -61,7 +68,9 @@ export const SettingsScreen = () => {
   const { settings, setSetting, storage, items } = useDownloads();
   const toast = useToast();
   const signOut = useSignOut();
-  const [section, setSection] = useState<Section>(params.sec === 'account' ? 'account' : 'downloads');
+  const [section, setSection] = useState<Section>(
+    params.sec === 'account' || params.sec === 'downloads' ? params.sec : 'playback',
+  );
   const [profiles, setProfiles] = useState(false);
   const stacked = width < STACK_WIDTH;
   const user = state.status === 'signedIn' ? state.user : null;
@@ -91,6 +100,35 @@ export const SettingsScreen = () => {
         );
       })}
     </View>
+  );
+
+  const playback = (
+    <>
+      <View style={[styles.card, styles.qualityCard]}>
+        <Text style={styles.cardTitle}>Streaming quality</Text>
+        {STREAM_MAX.map(([id, label, desc], index) => {
+          const on = settings.streamMax === id;
+          return (
+            <Pressable
+              key={id}
+              onPress={() => setSetting('streamMax', id)}
+              style={[styles.option, index > 0 && styles.divider]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+            >
+              <View style={[styles.ring, { borderColor: on ? colors.accent : colors.text4 }]}>
+                <View style={[styles.ringDot, { backgroundColor: on ? colors.accent : 'transparent' }]} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={[styles.rowTitle, { color: on ? colors.text1 : colors.text2 }]}>{label}</Text>
+                <Text style={styles.rowSub}>{desc}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={styles.note}>Applies to this tablet only. You can still change the quality of one video in the player.</Text>
+    </>
   );
 
   const downloads = (
@@ -204,7 +242,7 @@ export const SettingsScreen = () => {
         <View style={[styles.body, stacked && styles.bodyStacked]}>
           {nav}
           <View style={[styles.pane, stacked && styles.paneStacked]}>
-            {section === 'downloads' ? downloads : account}
+            {section === 'playback' ? playback : section === 'downloads' ? downloads : account}
           </View>
         </View>
       </ScrollView>
@@ -247,6 +285,7 @@ const styles = StyleSheet.create({
   storageLabel: { marginLeft: 'auto', fontFamily: fonts.mono, fontSize: 12, color: colors.text2 },
   storageTrack: { height: 6, borderRadius: 3, backgroundColor: colors.surface3, overflow: 'hidden' },
   storageFill: { height: '100%', borderRadius: 3, backgroundColor: colors.accent },
+  note: { fontFamily: fonts.ui, fontSize: 13, color: colors.text3, paddingHorizontal: 4 },
   link: { alignSelf: 'flex-start', paddingVertical: 8 },
   linkText: { fontFamily: fonts.uiMedium, fontSize: 15, color: colors.accent },
   offNote: { borderRadius: 12, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 16 },

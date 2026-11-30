@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { appScrollEl, appScrollTop } from '../lib/app-scroll';
-import { useAuth } from '../store/auth';
 import { useMusic } from '../store/music';
 import { useSpoken } from '../store/spoken';
 import { AudioSessionButton } from './AudioSessionButton';
@@ -63,7 +62,6 @@ export const Layout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const desktop = Boolean(window.mediaNinja);
-  const admin = useAuth((s) => s.user?.role === 'admin');
   const playing = location.pathname.startsWith('/play/');
   // Home and detail pages (a movie, show or album) scroll without a visible scrollbar.
   const barHidden = location.pathname === '/'
@@ -167,7 +165,6 @@ export const Layout = () => {
             <NavLink to="/tv" className={navClass}>TV</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
             <NavLink to="/audio" className={navClass}>Audio</NavLink>
-            {admin ? <NavLink to="/downloads" className={navClass}>Downloads</NavLink> : null}
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-4">
             <GlobalSearch compact slashShortcut={!ownsSlash} />
@@ -206,7 +203,6 @@ export const Layout = () => {
             <NavLink to="/tv" className={navClass}>TV</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
             <NavLink to="/audio" className={navClass}>Audio</NavLink>
-            {admin ? <NavLink to="/downloads" className={navClass}>Downloads</NavLink> : null}
           </nav>
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
             <GlobalSearch slashShortcut={!ownsSlash} />
@@ -235,10 +231,9 @@ export const Layout = () => {
 
   return (
     <>
+      {/* On /play the player draws its own window buttons (VideoPlayerPage), so its menus can
+          open over them. */}
       {playing ? (skipStep ? null : <Outlet />) : chrome}
-      {/* After the player: its title bar is a drag region, and for clicks to reach these
-          buttons their no-drag area has to come later in the page. */}
-      {playing && !skipStep ? <WindowControls floating /> : null}
       <ClipboardGrabber />
     </>
   );

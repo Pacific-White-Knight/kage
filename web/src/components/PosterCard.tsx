@@ -17,6 +17,9 @@ interface IPosterCardProps {
   widthClass?: string;
   overlaySize?: string;
   onEdit?: () => void;
+  /** Hover play button in the middle of the poster (plays without opening the title page). */
+  onPlay?: () => void;
+  playTitle?: string;
   menuOpen?: boolean;
   onMore?: (event: MouseEvent<HTMLButtonElement>) => void;
   onMenuClose?: () => void;
@@ -64,6 +67,8 @@ export const PosterCard = ({
   widthClass = 'w-[180px]',
   overlaySize = 'text-base',
   onEdit,
+  onPlay,
+  playTitle = 'Play',
   menuOpen,
   onMore,
   onMenuClose,
@@ -75,7 +80,7 @@ export const PosterCard = ({
   missing,
 }: IPosterCardProps) => {
   const moreRef = useRef<HTMLButtonElement>(null);
-  const hoverActions = Boolean(onEdit || onMore);
+  const hoverActions = Boolean(onEdit || onMore || onPlay);
   const shown = menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100';
   const ring = current
     ? 'shadow-[0_0_0_2px_#E8BC5A]'
@@ -157,6 +162,21 @@ export const PosterCard = ({
             className={`absolute inset-0 rounded-lg transition-opacity duration-150 ${shown}`}
             style={{ background: 'linear-gradient(to top,#0B0B0Dcc,#0B0B0D59 40%,#0B0B0D59)' }}
           />
+          {onPlay && !menuOpen ? (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <button
+                type="button"
+                title={playTitle}
+                aria-label={playTitle}
+                className="pointer-events-none flex h-12 w-12 items-center justify-center rounded-full bg-[#0B0B0Daa] text-text-1 opacity-0 transition-[opacity,background-color,color,transform] duration-150 hover:scale-[1.08] hover:bg-accent hover:text-accent-on group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                onClick={(event) => { event.preventDefault(); event.stopPropagation(); onPlay(); }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5" aria-hidden>
+                  <path d="M7 4.5v15l12-7.5z" />
+                </svg>
+              </button>
+            </div>
+          ) : null}
           {onEdit ? (
             <button
               type="button"

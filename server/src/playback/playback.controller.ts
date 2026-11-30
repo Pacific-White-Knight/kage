@@ -12,6 +12,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
 import { Episode, MediaFile, MediaSegment, Movie, Season, Series, Track } from '../entities';
 import { FfmpegService, IAudioTrack } from '../ffmpeg/ffmpeg.service';
+import { AccessService, IAccessScope, accessSees } from '../access/access.service';
 import { LibraryService } from '../library/library.service';
 import { TranscodeService } from './transcode.service';
 
@@ -33,6 +34,7 @@ export class PlaybackController {
     private readonly transcode: TranscodeService,
     private readonly ffmpeg: FfmpegService,
     private readonly library: LibraryService,
+    private readonly access: AccessService,
   ) {}
 
   @Get('playback/:fileId')
@@ -46,12 +48,14 @@ export class PlaybackController {
     @Query('audio') audioRaw = '0',
     @Query('codecs') codecsRaw = '',
     @Query('hdr') hdrRaw = '',
+    @Query('max') maxRaw = '',
   ) {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file) throw new NotFoundException('File not found');
+    await this.access.fileAssert(user, file.id);
     const startSeconds = Number(start) || 0;
     if (profile === 'mobile') {
-      return this.mobilePlayback(file, user, startSeconds, qualityRaw, audioRaw, codecsRaw, hdrRaw);
+      return this.mobilePlayback(file, user, startSeconds, qualityRaw, audioRaw, codecsRaw, hdrRaw, maxRaw);
     }
     if (profile === 'native') {
       // Native players (the Qt app's mpv) play anything: always direct, never HLS. They open the
@@ -63,7 +67,7 @@ export class PlaybackController {
         duration: file.duration,
         startSeconds,
         file: this.library.filePublic(file, true),
-        ...await this.playbackExtras(file),
+        ...await this.playbackExtras(file, user),
         qualities: [],
         quality: 'original',
         audioTracks: await this.audioTracksFor(file),
@@ -79,7 +83,7 @@ export class PlaybackController {
       Math.max(0, audioTracks.length - 1),
     );
     const extras = {
-      ...await this.playbackExtras(file),
+      ...await this.playbackExtras(file, user),
       qualities: this.transcode.qualityOptions(file, canDirect),
       quality: quality.id,
       audioTracks,
@@ -120,6 +124,9 @@ export class PlaybackController {
    * The mobile app (Media3): it plays the original whenever the device decodes the video (`codecs`,
    * `hdr`: what it reported), seeking and switching audio itself; otherwise, or for a lower
    * quality, the server converts to H.264 HLS from `start`, with audio track `audio`.
+   * `max` ('1080' | '720'): the device's streaming ceiling (kage-mobile Settings). It applies only
+   * to a plain Original request, and only converts a file taller than it; smaller files still play
+   * directly. A quality picked in the player is sent without `max`.
    */
   private async mobilePlayback(
     file: MediaFile,
@@ -129,17 +136,20 @@ export class PlaybackController {
     audioRaw: string,
     codecsRaw: string,
     hdrRaw: string,
+    maxRaw = '',
   ) {
     const caps = this.transcode.deviceCapsParse(codecsRaw, hdrRaw);
     const canDirect = this.transcode.deviceCanDecode(file, caps);
-    const quality = this.transcode.qualityParse(qualityRaw);
+    let quality = this.transcode.qualityParse(qualityRaw);
+    const ceiling = maxRaw ? this.transcode.qualityParse(maxRaw) : null;
+    if (quality.id === 'original' && ceiling?.height && (file.height || 0) > ceiling.height + 16) quality = ceiling;
     const audioTracks = await this.audioTracksFor(file);
     const audioIndex = Math.min(Math.max(0, Number(audioRaw) || 0), Math.max(0, audioTracks.length - 1));
     const qualities = this.transcode.qualityOptions(file, canDirect, 'converted by server');
     // Right after Original: convert at full size when direct play misbehaves on this device.
     if (canDirect) qualities.splice(1, 0, this.transcode.convertOption(file));
     const extras = {
-      ...await this.playbackExtras(file),
+      ...await this.playbackExtras(file, user),
       canDirect,
       qualities,
       quality: quality.id,
@@ -177,7 +187,7 @@ export class PlaybackController {
     };
   }
 
-  private async playbackExtras(file: MediaFile) {
+  private async playbackExtras(file: MediaFile, user: IAuthUser) {
     const rows = await this.segments.find({ where: { fileId: file.id } });
     const segments = rows.map((row) => ({
       kind: row.kind,
@@ -211,7 +221,7 @@ export class PlaybackController {
     const episode = await this.episodes.findOne({ where: { id: file.episodeId } });
     const season = episode ? await this.seasons.findOne({ where: { id: episode.seasonId } }) : null;
     const show = episode ? await this.series.findOne({ where: { id: episode.seriesId } }) : null;
-    const next = await this.nextEpisodeFile(file.episodeId);
+    const next = await this.nextEpisodeFile(file.episodeId, await this.access.scope(user));
     const seasonNumber = season?.seasonNumber ?? null;
     const episodeNumber = episode?.episodeNumber ?? null;
     const episodeTitle = episode?.title || null;
@@ -230,14 +240,15 @@ export class PlaybackController {
     };
   }
 
-  private async nextEpisodeFile(episodeId: string): Promise<{ fileId: string; title: string } | null> {
+  /** The next episode this user can play (a show split across libraries skips the hidden ones). */
+  private async nextEpisodeFile(episodeId: string, scope: IAccessScope): Promise<{ fileId: string; title: string } | null> {
     const episode = await this.episodes.findOne({ where: { id: episodeId } });
     if (!episode) return null;
     const later = await this.episodes.find({
       where: { seasonId: episode.seasonId, episodeNumber: MoreThan(episode.episodeNumber) },
       order: { episodeNumber: 'ASC' },
     });
-    const fromSeason = await this.firstFileForEpisodes(later);
+    const fromSeason = await this.firstFileForEpisodes(later, scope);
     if (fromSeason) return fromSeason;
     const season = await this.seasons.findOne({ where: { id: episode.seasonId } });
     if (!season) return null;
@@ -250,24 +261,26 @@ export class PlaybackController {
         where: { seasonId: nextSeason.id },
         order: { episodeNumber: 'ASC' },
       });
-      const hit = await this.firstFileForEpisodes(episodes);
+      const hit = await this.firstFileForEpisodes(episodes, scope);
       if (hit) return hit;
     }
     return null;
   }
 
-  private async firstFileForEpisodes(episodes: Episode[]) {
+  private async firstFileForEpisodes(episodes: Episode[], scope: IAccessScope) {
     for (const episode of episodes) {
-      const file = await this.files.findOne({ where: { episodeId: episode.id } });
+      const files = await this.files.find({ where: { episodeId: episode.id } });
+      const file = files.find((row) => accessSees(scope, 'files', row.id));
       if (file) return { fileId: file.id, title: episode.title };
     }
     return null;
   }
 
   @Get('stream/:fileId')
-  async stream(@Param('fileId') fileId: string, @Req() req: Request, @Res() res: Response) {
+  async stream(@Param('fileId') fileId: string, @CurrentUser() user: IAuthUser, @Req() req: Request, @Res() res: Response) {
     const file = await this.files.findOne({ where: { id: fileId } });
     if (!file || !fs.existsSync(file.path)) throw new NotFoundException('File not found');
+    await this.access.fileAssert(user, file.id);
     const stat = fs.statSync(file.path);
     const range = req.headers.range;
     const mime = mimeFor(file.path);
@@ -319,6 +332,7 @@ export class PlaybackController {
     @Query('start') startRaw: string,
     @Query('format') formatRaw: string,
     @Query('aac') aacRaw: string,
+    @CurrentUser() user: IAuthUser,
     @Req() req: Request,
     @Res() res: Response,
   ) {
@@ -327,7 +341,10 @@ export class PlaybackController {
     const playerHasAac = aacRaw !== '0';
     const track = await this.tracks.findOne({ where: { id: trackId }, relations: ['files'] });
     if (!track || !track.files?.length) throw new NotFoundException('Track not found');
-    const file = track.files[0];
+    // The same track can have a file in a shared and in a restricted library: play one this user may.
+    const scope = await this.access.scope(user);
+    const file = track.files.find((row) => accessSees(scope, 'files', row.id)) || track.files[0];
+    await this.access.fileAssert(user, file.id);
     const ext = path.extname(file.path).toLowerCase();
     const bitrate = [128, 192, 256, 320].includes(Number(bitrateRaw)) ? Number(bitrateRaw) : 0;
     const start = Number(startRaw) || 0;
@@ -385,9 +402,10 @@ export class PlaybackController {
    * else is converted to MP3 once and cached.
    */
   @Get('audio-library/parts/:partId/stream')
-  async audioPart(@Param('partId') partId: string, @Req() req: Request, @Res() res: Response) {
+  async audioPart(@Param('partId') partId: string, @CurrentUser() user: IAuthUser, @Req() req: Request, @Res() res: Response) {
     const file = await this.files.findOne({ where: { audioPartId: partId } });
     if (!file || !fs.existsSync(file.path)) throw new NotFoundException('Part not found');
+    await this.access.partAssert(user, partId);
     const ext = path.extname(file.path).toLowerCase();
     if (ext === '.mp3' && mp3IsRiffWrapped(file.path)) {
       const unwrapped = this.transcode.cachedMp3Path(`audio-${partId}`, 0);

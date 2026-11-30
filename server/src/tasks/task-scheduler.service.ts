@@ -33,7 +33,17 @@ const kindTask = (kind: DetectKind) => (kind === 'intro' ? 'intros' : kind === '
 const taskKind = (id: string): DetectKind | null => (
   id === 'intros' ? 'intro' : id === 'credits' ? 'credits' : id === RECAPS_TASK_ID ? 'opening' : null
 );
-const runLabel = (kinds: DetectKind[]) => (kinds.includes('opening') ? 'recaps and previews' : 'intros and credits');
+/** A run limited to some shows (a show page's "Detect intros / credits again"). */
+interface IDetectOnly {
+  seriesIds: string[];
+  force: boolean;
+  /** For Settings → Tasks and the log. */
+  title: string;
+}
+
+const runLabel = (kinds: DetectKind[]) => (kinds.includes('opening')
+  ? 'recaps and previews'
+  : kinds.map((kind) => (kind === 'intro' ? 'intros' : 'credits')).join(' and '));
 
 const runView = (run: TaskRun) => ({
   id: run.id,
@@ -192,6 +202,17 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     return 'started';
   }
 
+  /**
+   * A show's "Detect intros / credits again": every episode of the show decided afresh now (from
+   * cached fingerprints where they're still valid), whatever was found before. Only the kinds
+   * asked for: the other one's results stay as they are.
+   */
+  async runForSeries(seriesId: string, title: string, kinds: Array<'intro' | 'credits'>): Promise<'started' | 'busy'> {
+    if (this.jobs.isRunning()) return 'busy';
+    void this.startDetect(kinds, 'manual', { seriesIds: [seriesId], force: true, title });
+    return 'started';
+  }
+
   inWindow(now = new Date(), startHour?: number, endHour?: number) {
     const start = startHour ?? 2;
     const end = endHour ?? 5;
@@ -245,14 +266,14 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
    * One run is one batch (up to DETECT_BATCH_FILES). Scheduled runs start the next batch while the
    * window is open and nobody is watching, so a big backlog still moves a whole night's worth.
    */
-  private async startDetect(kinds: DetectKind[], trigger: TaskRunTrigger) {
+  private async startDetect(kinds: DetectKind[], trigger: TaskRunTrigger, only?: IDetectOnly) {
     const scheduled = trigger === 'scheduled';
-    const label = runLabel(kinds);
+    const label = only ? `${runLabel(kinds)} for ${only.title}` : runLabel(kinds);
     this.logger.log(`Starting ${label} detection (${scheduled ? 'scheduled' : 'run now'})`);
     const ok = await this.jobs.run(async () => {
       this.jobs.emit('task', 0, 0, scheduled ? `Scheduled ${label}` : `Detecting ${label}`);
       for (;;) {
-        const result = await this.detectBatch(kinds, trigger);
+        const result = await this.detectBatch(kinds, trigger, only);
         if (!scheduled || result.stopped || !result.more) {
           this.jobs.emit('done', 0, 0, result.message);
           return;
@@ -273,7 +294,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** One recorded run per task (intros and credits share the pass but count their own files). */
-  private async detectBatch(kinds: DetectKind[], trigger: TaskRunTrigger): Promise<IDetectRunResult> {
+  private async detectBatch(kinds: DetectKind[], trigger: TaskRunTrigger, only?: IDetectOnly): Promise<IDetectRunResult> {
     const started = new Date();
     const runs = new Map<DetectKind, TaskRun>();
     for (const kind of kinds) {
@@ -326,6 +347,8 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       const result = await this.detect.run({
         kinds,
         onProgress,
+        seriesIds: only?.seriesIds,
+        force: only?.force,
         shouldPause: trigger === 'scheduled'
           ? async () => {
             const row = await this.settingsGet();
@@ -333,7 +356,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
           }
           : undefined,
       });
-      await finish(result.stopped ? 'stopped' : 'finished', result.message, result.counts);
+      await finish(result.stopped ? 'stopped' : 'finished', only ? `${only.title}: ${result.message}` : result.message, result.counts);
       return result;
     } catch (err) {
       const cancelled = this.jobs.isCancelled() || isJobCancelled(err);

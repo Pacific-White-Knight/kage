@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { NinjaEqLoader } from '../components/NinjaEqLoader';
 import { PlayerSwitch } from '../components/PlayerSwitch';
+import { WindowControls } from '../components/WindowControls';
 import { IPostPlayRow, PostPlayScreen } from '../components/PostPlayScreen';
 import {
   audioLabel, audioTrackLabel, audioTrackSub, codecLabel, hdrLabel, posterTone, preferredFileId,
@@ -40,7 +41,11 @@ const qualityFallback = (file?: IMediaFile | null) => {
 const titleFromFile = (file: IMediaFile) => file.basename.replace(/\.[^.]+$/, '');
 
 /** Quality / HDR pills on the player's details line (Video Player design). */
-const PLAYER_PILL = 'rounded-[5px] border border-white/25 bg-black/20 px-2 font-mono text-xs font-medium leading-[22px] text-[#F2F0EB]';
+// Pop-up menus above the bottom bar (tracks, settings). z-[70] puts them over the floating window
+// buttons (z-[60]); mn-no-drag keeps a tall menu clickable where it covers the title-bar drag
+// strip; the max height (the menu's bottom sits ~84px up) keeps a long list inside the window.
+const PLAYER_MENU = 'mn-no-drag absolute bottom-[60px] right-0 z-[70] max-h-[calc(100dvh-92px)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-[#141417f2] shadow-[0_20px_50px_#000000b3] backdrop-blur-md';
+const PLAYER_PILL ='rounded-[5px] border border-white/25 bg-black/20 px-2 font-mono text-xs font-medium leading-[22px] text-[#F2F0EB]';
 
 const AP_EP_KEY = 'mn-autoplay-episode';
 const AP_SUGGEST_KEY = 'mn-autoplay-suggestions';
@@ -88,6 +93,7 @@ const IconBtn = ({
   active,
   wide,
   disabled,
+  menu,
   children,
 }: {
   title: string;
@@ -95,12 +101,15 @@ const IconBtn = ({
   active?: boolean;
   wide?: boolean;
   disabled?: boolean;
+  // Opens a pop-up menu: a press on it is not an "outside" press that closes the menu.
+  menu?: boolean;
   children: ReactNode;
 }) => (
   <button
     type="button"
     title={title}
     disabled={disabled}
+    data-player-menu={menu ? '' : undefined}
     onClick={(event) => { event.stopPropagation(); onClick(); }}
     className={`flex items-center justify-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12] disabled:hover:bg-transparent ${wide ? 'h-11 gap-2 pl-2.5 pr-3.5 text-sm font-medium' : 'h-11 w-11'} ${active ? 'bg-white/[0.12]' : ''}`}
   >
@@ -281,6 +290,20 @@ export const VideoPlayerPage = () => {
     showChrome();
     return () => window.clearTimeout(hideTimer.current);
   }, [showChrome, waiting, paused]);
+
+  // Tracks / settings menus close on a press anywhere outside them (or their own button).
+  // A press on the picture that only closes a menu doesn't also play / pause.
+  const menuDismissedRef = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    if (panel !== 'tracks' && panel !== 'settings') return;
+    const onDown = (event: globalThis.PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-player-menu]')) return;
+      menuDismissedRef.current = event.target;
+      setPanel(null);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [panel]);
 
   const itemKind = info?.file.movieId ? 'movie' : info?.file.episodeId ? 'episode' : 'track';
   const itemId = info?.file.movieId || info?.file.episodeId || info?.file.trackId || '';
@@ -863,10 +886,11 @@ export const VideoPlayerPage = () => {
     isWaiting: () => waitingRef.current,
   };
 
-  const optionRow = (label: string, sub: string, selected: boolean, onPick: () => void) => (
+  // `key` is the option's identity (track id / index): labels repeat, e.g. two "Portuguese" PGS tracks.
+  const optionRow = (key: string, label: string, sub: string, selected: boolean, onPick: () => void) => (
     <button
       type="button"
-      key={label + sub}
+      key={key}
       onClick={onPick}
       className="flex min-h-10 items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-sm hover:bg-white/[0.08]"
       style={{ color: selected ? '#F2F0EB' : '#A8A6A0' }}
@@ -903,7 +927,15 @@ export const VideoPlayerPage = () => {
       />
       {/* Click the picture to pause / resume. */}
       {!postPlay ? (
-        <div className="absolute inset-0" onClick={() => { showChrome(); togglePlay(); }} />
+        <div
+          className="absolute inset-0"
+          onClick={(event) => {
+            const dismissed = menuDismissedRef.current === event.target;
+            menuDismissedRef.current = null;
+            showChrome();
+            if (!dismissed) togglePlay();
+          }}
+        />
       ) : null}
       {/* Desktop apps: the player has no header, so its top strip is the window's title bar
           (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
@@ -1021,8 +1053,8 @@ export const VideoPlayerPage = () => {
             ) : null}
             <div className={`relative w-full rounded-[3px] bg-white/[0.18] transition-[height] duration-100 ${hover !== null ? 'h-1.5' : 'h-1'}`}>
               <div className="absolute inset-y-0 rounded-[3px] bg-white/30" style={{ left: `${readyLeft}%`, width: `${Math.max(0, readyPct - readyLeft)}%` }} />
-              {chapterMarks.map((mark) => (
-                <div key={mark} className="absolute inset-y-0 w-[3px] bg-black/70" style={{ left: `${mark}%` }} />
+              {chapterMarks.map((mark, index) => (
+                <div key={index} className="absolute inset-y-0 w-[3px] bg-black/70" style={{ left: `${mark}%` }} />
               ))}
               <div className="absolute inset-y-0 left-0 rounded-[3px] bg-accent" style={{ width: `${playedPct}%` }} />
               <div
@@ -1094,7 +1126,7 @@ export const VideoPlayerPage = () => {
                 }}
               >
                 {volOpen ? (
-                  <div className="absolute bottom-11 left-1/2 z-10 -translate-x-1/2 pb-2">
+                  <div className="mn-no-drag absolute bottom-11 left-1/2 z-[70] -translate-x-1/2 pb-2">
                     <div className="flex w-11 flex-col items-center gap-2.5 rounded-[22px] border border-line bg-[#141417f2] pb-3 pt-3.5 shadow-[0_16px_40px_#000000b3] backdrop-blur-[16px]">
                       <div
                         ref={volRef}
@@ -1138,10 +1170,10 @@ export const VideoPlayerPage = () => {
                   </svg>
                 </button>
               </div>
-              <IconBtn title="Audio & subtitles (C)" active={panel === 'tracks'} onClick={() => setPanel((value) => (value === 'tracks' ? null : 'tracks'))}>
+              <IconBtn menu title="Audio & subtitles (C)" active={panel === 'tracks'} onClick={() => setPanel((value) => (value === 'tracks' ? null : 'tracks'))}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M7 12h4M13 12h4M7 15.5h7" /></svg>
               </IconBtn>
-              <IconBtn title="Quality & speed" active={panel === 'settings'} onClick={() => setPanel((value) => (value === 'settings' ? null : 'settings'))}>
+              <IconBtn menu title="Quality & speed" active={panel === 'settings'} onClick={() => setPanel((value) => (value === 'settings' ? null : 'settings'))}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
               </IconBtn>
               <IconBtn title="Fullscreen (F)" onClick={toggleFullscreen}>
@@ -1153,36 +1185,37 @@ export const VideoPlayerPage = () => {
               </IconBtn>
 
               {panel === 'tracks' ? (
-                <div className="absolute bottom-[60px] right-0 grid w-[440px] grid-cols-2 gap-1 rounded-xl border border-line bg-[#141417f2] p-2 shadow-[0_20px_50px_#000000b3] backdrop-blur-md">
+                <div data-player-menu="" className={`${PLAYER_MENU} grid w-[440px] grid-cols-2 items-start gap-1 p-2`}>
                   <div className="flex flex-col gap-0.5">
                     <div className="px-3 pb-2 pt-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Audio</div>
                     {audioTracks.length
                       ? audioTracks.map((track) => optionRow(
+                        `audio-${track.index}`,
                         audioTrackLabel(track),
                         audioTrackSub(track),
                         track.index === audioIndex,
                         () => audioSet(track.index),
                       ))
-                      : optionRow('Audio', 'None', true, () => undefined)}
+                      : optionRow('audio-none', 'Audio', 'None', true, () => undefined)}
                   </div>
                   <div className="flex flex-col gap-0.5 border-l border-line pl-1">
                     <div className="px-3 pb-2 pt-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Subtitles</div>
-                    {optionRow('Off', '', subtitleId === null, () => subtitleSet(null))}
-                    {subtitles.map((track) => optionRow(track.label, track.sub, track.id === subtitleId, () => subtitleSet(track.id)))}
+                    {optionRow('sub-off', 'Off', '', subtitleId === null, () => subtitleSet(null))}
+                    {subtitles.map((track) => optionRow(`sub-${track.id}`, track.label, track.sub, track.id === subtitleId, () => subtitleSet(track.id)))}
                   </div>
                 </div>
               ) : null}
 
               {panel === 'settings' ? (
-                <div className="absolute bottom-[60px] right-0 w-[440px] overflow-hidden rounded-xl border border-line bg-[#141417f2] shadow-[0_20px_50px_#000000b3] backdrop-blur-md">
+                <div data-player-menu="" className={`${PLAYER_MENU} w-[440px]`}>
                   <div className="grid grid-cols-2 gap-1 p-2">
                     <div className="flex flex-col gap-0.5">
                       <div className="px-3 pb-2 pt-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Quality</div>
-                      {qualityOpts.map((row) => optionRow(row.label, row.sub, row.id === qualityId, () => qualitySet(row.id)))}
+                      {qualityOpts.map((row) => optionRow(`q-${row.id}`, row.label, row.sub, row.id === qualityId, () => qualitySet(row.id)))}
                     </div>
                     <div className="flex flex-col gap-0.5 border-l border-line pl-1">
                       <div className="px-3 pb-2 pt-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Speed</div>
-                      {SPEEDS.map((value, index) => optionRow(SPEED_LABELS[index], '', speed === value, () => speedSet(value)))}
+                      {SPEEDS.map((value, index) => optionRow(`speed-${value}`, SPEED_LABELS[index], '', speed === value, () => speedSet(value)))}
                     </div>
                   </div>
                   <div className="border-t border-line px-5 py-3">
@@ -1340,6 +1373,11 @@ export const VideoPlayerPage = () => {
       {toast ? (
         <div className="pointer-events-none absolute left-1/2 top-[calc(50%-96px)] z-50 -translate-x-1/2 -translate-y-1/2 rounded-[10px] bg-[#0B0B0Dcc] px-5 py-3.5 font-mono text-base">{toast}</div>
       ) : null}
+
+      {/* Desktop apps: minimise / maximise / close. Inside the shell (not in the layout) so they
+          share its stacking context: the player's menus (PLAYER_MENU, z-[70]) can then open over
+          them. Last in the shell: its no-drag area has to come after the title-bar drag strip. */}
+      <WindowControls floating />
     </div>
   );
 };

@@ -73,7 +73,9 @@ const qualityLoad = (): AudioQuality => {
 };
 
 const volumeLoad = () => {
-  const raw = Number(localStorage.getItem(volumeKey));
+  // Nothing saved yet is the default, not 0 (Number(null) is 0: a fresh browser started muted).
+  const saved = localStorage.getItem(volumeKey);
+  const raw = saved === null || saved.trim() === '' ? NaN : Number(saved);
   return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.7;
 };
 

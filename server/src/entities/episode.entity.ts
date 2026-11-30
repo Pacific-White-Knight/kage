@@ -8,6 +8,8 @@ import { MediaFile } from './media-file.entity';
 @Unique(['seasonId', 'episodeNumber'])
 // A show's episodes (show page, TV list counts).
 @Index('IDX_episodes_series', ['seriesId'])
+/** Episode → show without reading whole rows (library access, access/library-access.ts). */
+@Index('IDX_episodes_access', ['id', 'seriesId'])
 export class Episode {
   @PrimaryColumn('text') id: string;
   @Column('text') seriesId: string;

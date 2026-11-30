@@ -2,12 +2,20 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { etaLabel, speedLabel } from '../lib/format';
 import { useDownloads } from '../store/downloads';
-import { IDownloadIntake, IDownloadPackage } from '../types';
+import { useMusicDownloads } from '../store/music-downloads';
+import { IDownloadIntake, IDownloadPackage, IMusicDownloadGroup } from '../types';
 
 const ROWS_MAX = 4;
 const EXTRACT_COLOR = '#8FB3E3';
 const DOWNLOAD_COLOR = '#E8BC5A';
 const MOVE_COLOR = '#3DD68C';
+const MUSIC_COLOR = '#C9A0F2';
+
+/** Tracks done out of the albums still being fetched. */
+const musicRatio = (groups: IMusicDownloadGroup[]) => {
+  const total = groups.reduce((sum, group) => sum + group.total, 0);
+  return total ? groups.reduce((sum, group) => sum + group.done + group.failed, 0) / total : 0;
+};
 
 /** One kind of work for the navbar status: `ratio` is 0-1. */
 export interface INavTask {
@@ -35,10 +43,11 @@ const moveName = (row: IDownloadIntake) => {
   return `${title} S${String(row.seasonNumber).padStart(2, '0')}E${String(row.episodeNumber).padStart(2, '0')}`;
 };
 
-/** What the download queue is doing now: extractions, downloads, files moving into the library. */
+/** What the download queues are doing now: extractions, downloads, files moving into the library, music from YouTube. */
 export const useDownloadTasks = () => {
   const packages = useDownloads((s) => s.packages);
   const intake = useDownloads((s) => s.intake);
+  const music = useMusicDownloads((s) => s.data);
   return useMemo(() => {
     const extracting = packages.filter((pkg) => pkg.status === 'extracting');
     const waiting = packages
@@ -58,8 +67,13 @@ export const useDownloadTasks = () => {
       const sum = moving.reduce((acc, row) => acc + (row.filePercent || 0), 0);
       tasks.push({ key: 'move', label: 'Moving', color: MOVE_COLOR, ratio: sum / moving.length / 100 });
     }
-    return { tasks, extracting, waiting, downloading, queued, moving };
-  }, [packages, intake]);
+    const musicGroups = (music?.groups || []).filter((group) => group.pending > 0);
+    const musicPaused = musicGroups.length ? music?.paused || null : null;
+    if (musicGroups.length) {
+      tasks.push({ key: 'music', label: musicPaused ? 'Music paused' : 'Getting music', color: musicPaused ? '#FF6369' : MUSIC_COLOR, ratio: musicRatio(musicGroups) });
+    }
+    return { tasks, extracting, waiting, downloading, queued, moving, musicGroups, musicPaused };
+  }, [packages, intake, music]);
 };
 
 const TaskRow = ({ name, ratio, color }: { name: string; ratio: number; color: string }) => (
@@ -86,7 +100,7 @@ const More = ({ count }: { count: number }) => (count > 0 ? <span className="tex
 /** The download part of the navbar status popover. */
 export const DownloadTasks = ({ onNavigate }: { onNavigate: () => void }) => {
   const overall = useDownloads((s) => s.progress?.overall);
-  const { extracting, waiting, downloading, queued, moving } = useDownloadTasks();
+  const { extracting, waiting, downloading, queued, moving, musicGroups, musicPaused } = useDownloadTasks();
   const speed = overall?.bytesPerSecond || 0;
   const downloadNote = [
     speed > 0 ? speedLabel(speed) : '',
@@ -119,6 +133,21 @@ export const DownloadTasks = ({ onNavigate }: { onNavigate: () => void }) => {
             ))}
             <More count={downloading.length - ROWS_MAX} />
             {queued.length ? <span className="text-xs text-text-3">{queued.length} queued</span> : null}
+          </div>
+        ) : null}
+        {musicGroups.length ? (
+          <div className="flex flex-col gap-2.5">
+            <Heading label="MUSIC FROM YOUTUBE" note={musicPaused ? 'paused' : `${musicGroups.reduce((sum, group) => sum + group.pending, 0)} tracks to go`} />
+            {musicPaused ? <span className="text-xs text-[#FF6369]" title={musicPaused.message}>{musicPaused.message}</span> : null}
+            {musicGroups.slice(0, ROWS_MAX).map((group) => (
+              <TaskRow
+                key={group.groupId}
+                name={`${group.title} · ${group.done} of ${group.total}`}
+                ratio={musicRatio([group])}
+                color={musicPaused ? '#FF6369' : MUSIC_COLOR}
+              />
+            ))}
+            <More count={musicGroups.length - ROWS_MAX} />
           </div>
         ) : null}
         {moving.length ? (

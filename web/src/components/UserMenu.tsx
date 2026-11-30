@@ -11,6 +11,21 @@ const GearIcon = () => (
   </svg>
 );
 
+const DownloadIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+  </svg>
+);
+
+/** Two people: switch to another profile on this server. */
+const SwitchProfileIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+    <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.3A6.5 6.5 0 0 1 21.5 20" />
+  </svg>
+);
+
 const SignOutIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
@@ -28,6 +43,7 @@ export const UserMenu = () => {
   const letter = name.slice(0, 1).toUpperCase();
   const color = avatarColor(name);
   const onSettings = location.pathname.startsWith('/settings');
+  const onDownloads = location.pathname.startsWith('/downloads');
   const role = `${admin ? 'Admin' : 'Member'} · this server`;
 
   return (
@@ -64,11 +80,23 @@ export const UserMenu = () => {
               Settings
             </button>
           ) : null}
+          {admin ? (
+            <button
+              type="button"
+              className={`flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3 hover:text-text-1 ${onDownloads ? 'bg-surface-3 text-text-1' : 'text-text-2'}`}
+              onClick={() => { setOpen(false); navigate('/downloads'); }}
+            >
+              <DownloadIcon />
+              Downloads
+            </button>
+          ) : null}
+          {admin ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
           <button
             type="button"
             className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
             onClick={() => { setOpen(false); clearProfile(); }}
           >
+            <SwitchProfileIcon />
             Switch profile
           </button>
           <button

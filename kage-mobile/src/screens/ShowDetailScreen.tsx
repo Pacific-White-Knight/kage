@@ -2,7 +2,7 @@ import type { IEpisode, ISeriesCard } from '@media-ninja/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { AdminMenu } from '@/components/AdminMenu';
 import {
@@ -10,7 +10,7 @@ import {
 } from '@/components/detail';
 import { DownloadButton, useDownloadAction } from '@/components/DownloadButton';
 import { EpisodeRow } from '@/components/EpisodeRow';
-import { CheckGlyph, MoreIcon, PlayGlyph } from '@/components/icons';
+import { CheckGlyph, MoreIcon, PlayGlyph, TrailerGlyph } from '@/components/icons';
 import type { SheetRow } from '@/components/ListSheet';
 import { useToast } from '@/components/Toast';
 import { LoadState, ProgressLine } from '@/components/ui';
@@ -24,6 +24,7 @@ import { watchedSave } from '@/lib/pending-sync';
 import { playOpen } from '@/lib/play';
 import { useApi, useSession } from '@/lib/session';
 import { hueFor } from '@/lib/tone';
+import { trailerOpen } from '@/lib/trailer';
 import { IEpisodeRef, inProgress, nextUp, seasonLabel, seasonsOrdered, seasonsText, showYears, sizeText } from '@/lib/video';
 import { colors, fonts } from '@/theme';
 
@@ -263,8 +264,11 @@ export const ShowDetailScreen = () => {
             {show.trailerKey ? (
               <ActionButton
                 label="Trailer"
-                onPress={() => (offline ? toast('Trailers need a connection') : void Linking.openURL(`https://www.youtube.com/watch?v=${show.trailerKey}`))}
-              />
+                square
+                onPress={() => (offline ? toast('Trailers need a connection') : trailerOpen(show.trailerKey, show.title))}
+              >
+                <TrailerGlyph />
+              </ActionButton>
             ) : null}
             <ActionButton
               label={done ? 'Mark show as unwatched' : 'Mark show as watched'}

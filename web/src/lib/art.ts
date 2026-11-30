@@ -4,7 +4,7 @@
  * The server makes each size once and keeps it, so a 180 px poster card loads a ~20 KB WebP
  * instead of the full JPEG. Other URLs (TMDB search results etc.) are returned unchanged.
  */
-const WIDTHS = [96, 160, 240, 320, 480, 640, 960, 1280];
+const WIDTHS = [96, 160, 240, 320, 480, 640, 960, 1280, 1920, 2560];
 
 export const artSized = <T extends string | null | undefined>(url: T, cssWidth: number): T => {
   if (!url || !url.startsWith('/api/images/')) return url;

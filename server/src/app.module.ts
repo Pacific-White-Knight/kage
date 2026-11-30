@@ -3,15 +3,17 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import path from 'path';
 import { ActivityModule } from './activity/activity.module';
 import { AppController } from './app.controller';
+import { AccessModule } from './access/access.module';
 import { AudioModule } from './audio/audio.module';
 import { AuthModule } from './auth/auth.module';
 import { dataDirEnsure } from './config/data-dir';
 import {
-  Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, MediaFile, MediaSegment, Movie,
+  Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, LibraryRootUser, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
-  Session, TmdbCollection, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User,
+  Session, TmdbCollection, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User, SoundtrackChoice, MusicDownload,
 } from './entities';
 import { DownloadModule } from './download/download.module';
+import { MusicDownloadModule } from './music-download/music-download.module';
 import { LibraryModule } from './library/library.module';
 import { MetadataModule } from './metadata/metadata.module';
 import { MusicModule } from './music/music.module';
@@ -33,19 +35,21 @@ import { TaskModule } from './tasks/task.module';
             MediaSegment, SegmentAnalysis, ScheduledTask, SchedulerSettings, TaskRun,
             TrackLike, TrackRating, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
-            AudioCollection, AudioPart, TmdbCollection,
+            AudioCollection, AudioPart, TmdbCollection, LibraryRootUser, SoundtrackChoice, MusicDownload,
           ],
           synchronize: true,
           enableWAL: true,
         };
       },
     }),
+    AccessModule,
     ActivityModule,
     AuthModule,
     MetadataModule,
     ScanModule,
     LibraryModule,
     MusicModule,
+    MusicDownloadModule,
     PlaybackModule,
     TaskModule,
     DownloadModule,

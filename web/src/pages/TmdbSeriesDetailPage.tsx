@@ -6,6 +6,7 @@ import { FindDownloadButton } from '../components/FindDownloadButton';
 import { PosterCard } from '../components/PosterCard';
 import { Row } from '../components/Row';
 import { PosterRowSkeleton, TitleDetailSkeleton } from '../components/Skeleton';
+import { TitleCredit } from '../components/TitleCredit';
 import { TitleHero } from '../components/TitleHero';
 import { titleScoreChips } from '../lib/format';
 import { ITmdbSeriesDetail, ITmdbTitleCard } from '../types';
@@ -66,13 +67,21 @@ export const TmdbSeriesDetailPage = () => {
         kindLabel="Not in your library"
         title={show.title}
         posterUrl={show.posterUrl}
-        credit={show.creators?.length ? `Created by ${show.creators.join(', ')}` : ''}
+        credit={(
+          <TitleCredit
+            creators={show.creators}
+            creatorLinks={show.creatorLinks}
+            directors={show.directors}
+            directorLinks={show.directorLinks}
+            composers={show.composers}
+          />
+        )}
         meta={meta}
         rating={show.rating}
         scores={show.scores?.length ? show.scores : titleScoreChips(show.score)}
         genres={show.genres}
         playLabel=""
-        trailerUrl={show.trailerKey ? `https://www.youtube.com/watch?v=${show.trailerKey}` : null}
+        trailerKey={show.trailerKey}
         synopsis={show.overview}
         cast={show.cast}
         find={<FindDownloadButton kind="tv" title={show.title} year={show.year} />}

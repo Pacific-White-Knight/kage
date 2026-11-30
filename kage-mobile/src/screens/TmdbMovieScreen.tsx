@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import {
   ActionButton, CastRow, CollectionRow, DETAIL_STACK_WIDTH, DetailChrome, DetailHero, detailStyles, DetailTitle, GenreChips, ScoreRow,
   SimilarRow, Synopsis,
 } from '@/components/detail';
 import { tmdbCard } from '@/lib/cards';
+import { TrailerGlyph } from '@/components/icons';
 import { LoadState } from '@/components/ui';
 import { useOffline } from '@/lib/connectivity';
 import { useApi } from '@/lib/session';
+import { trailerOpen } from '@/lib/trailer';
 import { hoursMinutes } from '@/lib/video';
 import { colors, fonts } from '@/theme';
 
@@ -68,7 +70,7 @@ export const TmdbMovieScreen = () => {
           <GenreChips genres={movie.genres || []} />
           {movie.trailerKey ? (
             <View style={detailStyles.buttons}>
-              <ActionButton label="Trailer" onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${movie.trailerKey}`)} />
+              <ActionButton label="Trailer" square onPress={() => trailerOpen(movie.trailerKey, movie.title)}><TrailerGlyph /></ActionButton>
             </View>
           ) : null}
           <Synopsis text={movie.overview} />

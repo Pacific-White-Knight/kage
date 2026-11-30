@@ -11,9 +11,10 @@
     "lint": "eslint \"src/**/*.{ts,tsx}\""
   },
   "dependencies": {
+    "@floating-ui/react": "^0.26.28",
     "@fontsource/outfit": "^5.2.5",
-    "@media-ninja/shared": "*",
     "@headlessui/react": "^2.2.0",
+    "@media-ninja/shared": "*",
     "@tanstack/react-virtual": "^3.13.18",
     "classnames": "^2.5.1",
     "hls.js": "^1.6.15",

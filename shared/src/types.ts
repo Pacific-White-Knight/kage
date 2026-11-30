@@ -78,6 +78,12 @@ export interface ICastMember {
   photoUrl?: string | null;
 }
 
+/** A crew credit that links to the person page (/people/:id) when TMDB gave an id. */
+export interface IPersonLink {
+  id: number | null;
+  name: string;
+}
+
 /** /api/tmdb/movies/:id: a movie page from TMDB, or where it is when it's in the library. */
 export type ITmdbMovieDetail = { libraryId: string } | (IMovieCard & { libraryId: null });
 
@@ -226,8 +232,12 @@ export interface IMovieCard {
   studios?: string[];
   releaseDate?: string | null;
   directors?: string[];
+  /** Detail pages: the directors with their TMDB person ids, for links. */
+  directorLinks?: IPersonLink[];
   creators?: string[];
   writers?: string[];
+  /** Score composer(s), from TMDB's crew. */
+  composers?: IPersonLink[];
   cast?: ICastMember[];
   trailerKey?: string | null;
   /** Movie detail only: soundtracks in the music library that name this movie. */
@@ -264,6 +274,118 @@ export interface IMovieCollection {
   items: IMovieCollectionItem[];
 }
 
+/**
+ * How well an online soundtrack album fits the movie. match: its album (by its music crew, or a
+ * compilation named for it and out that year); other: by its composer, for another film; weak:
+ * names the film, nothing else fits.
+ */
+export type SoundtrackGrade = 'match' | 'other' | 'weak';
+
+/** A soundtrack album found online (Deezer, a YouTube playlist, or only named by Wikidata), not in the library. */
+export interface IOnlineSoundtrack {
+  /** "dz:<deezer id>", "yt:<playlist id>", or "wd:<n>" for an album only Wikidata names. */
+  id: string;
+  source: 'deezer' | 'youtube' | 'wikidata';
+  /** Null: not a Deezer album (YouTube playlist, or a name only). */
+  deezerId: number | null;
+  /** YouTube source: the playlist, and who uploaded it. */
+  youtubePlaylistId: string | null;
+  uploader: string | null;
+  /** A fan's upload, not the label's / artist's own release. */
+  unofficial: boolean;
+  title: string;
+  artist: string;
+  year: number | null;
+  coverUrl: string | null;
+  trackCount: number;
+  /** Seconds. */
+  duration: number;
+  /** id: Deezer track id, for its 30 s preview (/api/soundtracks/preview/:id); youtubeId: its YouTube video. */
+  tracks: Array<{ id: number | null; youtubeId: string | null; title: string; artist: string; duration: number }>;
+  /** The album on Deezer / the playlist on YouTube Music. */
+  url: string | null;
+  grade: SoundtrackGrade;
+  /** By the film's composer / music crew. */
+  byComposer: boolean;
+  /** Why it may be the wrong album ("Artist is Koti, the composer is Graeme Revell"). */
+  reasons: string[];
+}
+
+/** One track of a music download from YouTube (music-download.service). */
+export interface IMusicDownloadItem {
+  id: string;
+  status: 'queued' | 'searching' | 'downloading' | 'done' | 'failed';
+  title: string;
+  artist: string;
+  trackNumber: number;
+  discNumber: number;
+  /** Seconds. */
+  duration: number;
+  youtubeId: string | null;
+  youtubeTitle: string | null;
+  error: string | null;
+}
+
+/** An album (or track) requested from YouTube, with its tracks. */
+export interface IMusicDownloadGroup {
+  /** "dz-album:<deezer id>". */
+  groupId: string;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+  target: 'soundtrack' | 'music';
+  /** Where the files go. */
+  folder: string;
+  total: number;
+  done: number;
+  failed: number;
+  /** Queued or in progress. */
+  pending: number;
+  active: boolean;
+  createdAt: string;
+  items: IMusicDownloadItem[];
+}
+
+/**
+ * Why the music download queue stopped (tracks stay queued): unreachable = the downloader isn't
+ * running (resumes by itself when it's back); outdated = YouTube refuses its yt-dlp (rebuild the
+ * container); blocked = bot check / rate limit; storage = the library drive can't be written.
+ */
+export interface IMusicDownloadPause {
+  kind: 'unreachable' | 'outdated' | 'blocked' | 'storage';
+  message: string;
+  /** ISO time. */
+  since: string;
+  autoResume: boolean;
+}
+
+/** GET /api/music-downloads. */
+export interface IMusicDownloads {
+  paused: IMusicDownloadPause | null;
+  /** The youtube-downloader service answers. */
+  downloaderOk: boolean;
+  downloaderUrl: string;
+  groups: IMusicDownloadGroup[];
+}
+
+/** GET /api/movies/:id/soundtracks/online, /api/tmdb/movies/:id/soundtracks (null: none / library has it). */
+export interface IOnlineSoundtrackResult {
+  /** The album shown; null when nothing fits well enough to show. */
+  chosen: IOnlineSoundtrack | null;
+  /** Everything found, best first ("Choose a different album"). */
+  candidates: IOnlineSoundtrack[];
+  /** The film it's for (searches when nothing was found). */
+  film: { title: string; year: number | null };
+  /** The film's (first) composer, for "Matches composer · …". */
+  composer: string | null;
+  /** Picked by a person rather than automatically. */
+  picked: boolean;
+  /** A person said the shown album is right: no mismatch warning. */
+  confirmed: boolean;
+  /** Hidden for this title. */
+  hidden: boolean;
+}
+
 /** One soundtrack on a movie page; a multi-disc one stored as "… CD1" / "… CD2" albums is one entry. */
 export interface IMovieSoundtrack {
   /** Album title, without the disc marker when discs were combined. */
@@ -293,6 +415,10 @@ export interface ISeriesCard {
   cast?: ICastMember[];
   directors?: string[];
   creators?: string[];
+  /** Detail pages: creators, main directors and composers with TMDB person ids, for links. */
+  creatorLinks?: IPersonLink[];
+  directorLinks?: IPersonLink[];
+  composers?: IPersonLink[];
   studios?: string[];
   trailerKey?: string | null;
   status?: string | null;
@@ -622,6 +748,10 @@ export interface ILibraryRoot {
   kind: LibraryKind;
   /** Audio libraries: look up book covers on Open Library. */
   lookupCovers?: boolean;
+  /** Everyone, or (restricted) admins plus `userIds`. */
+  access?: 'all' | 'restricted';
+  /** Members a restricted library is shared with. */
+  userIds?: string[];
   itemCount?: number;
   fileCount?: number;
   unmatchedCount?: number;
@@ -1002,6 +1132,11 @@ export interface IVideoPlaybackRequest {
   caps?: IDeviceVideoCaps;
   /** 'original' | '1080' | '720' | '480'. */
   quality?: string;
+  /**
+   * The device's streaming ceiling ('1080' | '720'), sent with quality 'original': the server
+   * converts only files taller than it. Leave it out for a quality the viewer picked.
+   */
+  maxQuality?: string;
   /** IAudioTrack.index, for a transcode. */
   audioIndex?: number;
 }

@@ -67,28 +67,54 @@ Also:
 
 ## Phase 1: Tailscale for the tablet at the remote location
 
-1. Install Tailscale on the server PC (runs as a Windows service, survives logout).
-2. Install Tailscale on the tablet from the Play Store, sign in.
-   - If the tablet belongs to someone else, prefer **sharing only the server PC** with their
-     Tailscale account over adding the tablet to your tailnet.
-3. In the Tailscale admin console:
-   - **Disable key expiry** for the server PC and the tablet (default expiry is 180 days).
-   - Turn on **MagicDNS**; the server becomes `http://<pc-name>:18470`.
-   - **Access rule:** the tablet may reach only `<server-pc>:18470`, nothing else (no file shares,
-     no RDP).
-4. On the tablet: Android settings → VPN → Tailscale → **Always-on VPN**. (Android allows one VPN at
-   a time; Tailscale only carries tailnet traffic, the tablet's normal browsing is unaffected.)
-5. Give the person using the tablet a **member** account (not admin).
-6. kage-mobile and KageAmp: set the server address to the Tailscale name. Plain `http://` is fine,
-   traffic inside Tailscale is already encrypted.
-7. Test from the remote location: browse, direct play of a 1080p and a 4K file, transcoded playback at a
-   lower quality, a download to the tablet (kage-mobile downloads are the best way to watch big
-   files over a slow upload).
+Decided 2026-11-28: the tablet belongs to a **remote user** with **their own Tailscale account**;
+the server PC is **shared** to them (node sharing), their tablet never joins our tailnet. Home
+upload is ample, so bandwidth isn't the limit: the remote download speed and the
+Tailscale path (direct vs relayed) are.
+
+1. Server PC: install Tailscale (Windows service, survives logout), sign in with our account.
+   In the admin console: **disable key expiry** for the PC, turn on **MagicDNS**, note its
+   Tailscale IP (`100.x.y.z`). Done 2026-11-28: the Tailscale adapter is Private and the server answers on it.
+2. Remote user: creates a free Tailscale account, installs Tailscale on the tablet from the
+   Play Store, signs in. They disable key expiry for the tablet in **their** console.
+3. Admin console → the server PC → **Share** → invite their account. They accept on the tablet.
+4. **Access policy** (Admin console → Access controls). Writing any policy replaces the default
+   allow-all, so the first rule keeps our own devices working:
+   ```json
+   {
+     "hosts": { "media-server": "<server-tailscale-ip>" },
+     "acls": [
+       { "action": "accept", "src": ["autogroup:member"], "dst": ["*:*"] },
+       { "action": "accept", "src": ["autogroup:shared"], "dst": ["media-server:18470"] }
+     ]
+   }
+   ```
+   Without the second rule's port limit, a shared user reaches every port on the PC (file shares,
+   RDP).
+5. Tablet: Android settings → VPN → Tailscale → **Always-on VPN**. (One VPN at a time on Android;
+   Tailscale only carries tailnet traffic, normal browsing is unaffected.)
+6. Media Ninja: a **member** account for them (not admin).
+7. kage-mobile and KageAmp on the tablet: server address `http://<server-tailscale-ip>:18470` (the IP is
+   stable; a shared machine's MagicDNS name differs in their tailnet). Plain `http://` is fine,
+   Tailscale already encrypts.
+8. Windows: after installing, check the Tailscale adapter's network category
+   (`Get-NetConnectionProfile`) and allow 18470 on it if the firewall rules are tightened.
+9. Test from the remote location:
+   - `tailscale status` on the PC (or the tablet app) shows the tablet **direct**, not
+     **relay "…"**. Relayed (DERP) connections are slow; 4K needs direct.
+   - Browse, direct play of a 1080p and a 4K file, transcoded playback at a lower quality, a
+     download to the tablet.
+
+Remote streaming quality: **not** original by default. The remote download speed, any data
+cap there, and a tablet screen that gains nothing from 4K all argue for a lower default.
+kage-mobile has no default today (every video starts at Original; the player's choice resets per
+video). To build: a **Streaming quality** setting in kage-mobile Settings (Original / Up to 1080p /
+Up to 720p, stored on the device) that acts as a ceiling: files at or below it still direct-play,
+only larger ones (mostly 4K) are converted by the server. The remote tablet: **Up to 1080p**.
 
 Nice to have later:
-- Apps try the home LAN address first and fall back to the Tailscale name (useful for a device that
+- Apps try the home LAN address first and fall back to the Tailscale address (for a device that
   moves between locations). Not needed for a tablet that stays at the remote location.
-- A default "remote" streaming quality based on the home upload speed.
 
 ## Phase 2: session hygiene (before or alongside the TV app)
 
@@ -102,6 +128,5 @@ Nice to have later:
 
 ## Open questions
 
-- Who uses the tablet at the remote location: you, or a remote user (their own Tailscale account or
-  yours)?
-- Home upload speed (decides the default remote quality).
+- None for Phase 1 (answered 2026-11-28: remote user with their own Tailscale account; ample
+  upload).
