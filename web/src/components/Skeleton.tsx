@@ -311,3 +311,38 @@ export const AlbumDetailSkeleton = () => (
     </div>
   </main>
 );
+
+const TRACK_WIDTHS = ['46%', '58%', '38%', '52%', '44%', '34%'];
+
+/** A movie's soundtrack while it's being looked up online (OnlineSoundtrackSection): same shape as the card. */
+export const SoundtrackSkeleton = () => (
+  <section aria-busy="true" aria-label="Loading soundtrack">
+    <div className="mb-4 flex items-center gap-4">
+      <h2 className="m-0 font-display text-[22px] font-medium">Soundtrack</h2>
+    </div>
+    <div className="flex flex-wrap items-start gap-7 rounded-xl border border-line bg-surface-1 p-5">
+      <Bone className="aspect-square w-[180px] shrink-0 rounded-lg" />
+      <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-4">
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-2">
+            <Bone className="h-[18px] w-40" />
+            <Bone className="h-3.5 w-72 max-w-full" />
+            <Bone className="mt-1 h-3 w-36" />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[78, 118, 72, 104].map((width) => <Bone key={width} className="h-8 rounded-full" style={{ width }} />)}
+          </div>
+        </div>
+        <div className="flex flex-col border-t border-line pt-2">
+          {TRACK_WIDTHS.map((width, index) => (
+            <div key={index} className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3.5 py-[11px]">
+              <Bone className="ml-auto h-3 w-4" />
+              <Bone className="h-3.5" style={{ width }} />
+              <Bone className="h-3 w-9" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </section>
+);

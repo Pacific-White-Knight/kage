@@ -1,3 +1,4 @@
+import { youtubeCookiesText } from './youtube-cookies';
 import { IYouTubeResult } from './youtube-match';
 
 /**
@@ -42,18 +43,30 @@ const detailOf = (raw: string) => {
   return { text: line.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400), fromApp };
 };
 
-const BLOCKED = /sign in to confirm|not a bot|http error 429|too many requests|unable to download api page|rate.?limit/i;
+/** An age-restricted video: only that track (another upload may work), not a reason to stop. */
+const AGE_RESTRICTED = /confirm your age|age[- ]restricted|inappropriate for some users/i;
+const BLOCKED = /not a bot|sign in to confirm you(?!r)|http error 429|too many requests|unable to download api page|rate.?limit/i;
 const OUTDATED = /http error 403|403: forbidden|nsig|signature (extraction|function)|unable to extract|please report this issue|precondition check failed|page needs to be reloaded|requested format is not available|no supported javascript runtime|js runtime/i;
 
 /** Sorts a yt-dlp / service message into what the queue should do with it. */
 export const failureKindOf = (detail: string): YouTubeFailureKind => {
+  if (AGE_RESTRICTED.test(detail)) return 'track';
   if (BLOCKED.test(detail)) return 'blocked';
   if (OUTDATED.test(detail)) return 'outdated';
   return 'track';
 };
 
+/** The upload is age-restricted (YouTube wants a signed-in account for it). */
+export const ageRestricted = (err: unknown) => err instanceof YouTubeDownloaderError
+  && AGE_RESTRICTED.test(`${err.detail} ${err.message}`);
+
 const failureMessage = (kind: YouTubeFailureKind, detail: string) => {
-  if (kind === 'blocked') return `YouTube is blocking downloads for now (bot check or rate limit). Wait a while, then Resume. ${detail}`;
+  if (AGE_RESTRICTED.test(detail)) return `Age-restricted on YouTube: only a signed-in account can download this upload. ${detail}`;
+  if (kind === 'blocked') {
+    return youtubeCookiesText()
+      ? `YouTube is blocking downloads for now (bot check or rate limit). Wait a while, then Resume; if it keeps happening, export fresh YouTube cookies in Settings > Downloader. ${detail}`
+      : `YouTube is blocking downloads for now (bot check or rate limit). Wait a while, then Resume, or add your YouTube cookies in Settings > Downloader. ${detail}`;
+  }
   if (kind === 'outdated') {
     return `YouTube refused the download: the downloader's yt-dlp is probably out of date. Rebuild the youtube-downloader container `
       + `(docker compose up -d --build --no-deps youtube-downloader), then Resume. ${detail}`;
@@ -67,7 +80,8 @@ const post = async <T>(pathname: string, body: unknown, timeoutMs: number): Prom
     res = await fetch(`${YOUTUBE_DOWNLOADER_URL}${pathname}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      // The signed-in session from Settings > Downloader, when there is one.
+      body: JSON.stringify({ ...(body as object), ...(youtubeCookiesText() ? { cookies: youtubeCookiesText() } : null) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -98,7 +112,8 @@ const post = async <T>(pathname: string, body: unknown, timeoutMs: number): Prom
 };
 
 export const youtubeSearch = async (query: string, limit = 10): Promise<IYouTubeResult[]> => {
-  const data = await post<{ results?: IYouTubeResult[] }>('/youtube/search', { query: query.slice(0, 300), limit }, SEARCH_TIMEOUT_MS);
+  // flat: only the results page (id, title, channel, length), ~1 s instead of ~20 s for 10 results.
+  const data = await post<{ results?: IYouTubeResult[] }>('/youtube/search', { query: query.slice(0, 300), limit, flat: true }, SEARCH_TIMEOUT_MS);
   return Array.isArray(data.results) ? data.results : [];
 };
 

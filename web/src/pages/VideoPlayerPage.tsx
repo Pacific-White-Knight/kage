@@ -1,5 +1,6 @@
 import { PointerEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useVideoDock } from '../store/video-dock';
 import { getJson, putJson } from '../api';
 import { NinjaEqLoader } from '../components/NinjaEqLoader';
 import { PlayerSwitch } from '../components/PlayerSwitch';
@@ -117,9 +118,17 @@ const IconBtn = ({
   </button>
 );
 
-export const VideoPlayerPage = () => {
-  const { fileId } = useParams();
-  const [params] = useSearchParams();
+/** The dock (mini player): bottom-left, 16:9. */
+const DOCK_W = 384;
+const DOCK_H = 216;
+const DOCK_GAP = 24;
+
+/**
+ * The video player. Drawn by the app shell (Layout) while a video is open (store/video-dock):
+ * full screen on /play/:fileId, or minimised to the dock at the bottom left while the user looks
+ * at the title's page (cast, episodes…); it keeps playing, as in Plex.
+ */
+export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string; startSeconds: number; mini: boolean }) => {
   const navigate = useNavigate();
   // The engine is picked once: mpv in the desktop app, else a <video> element. Its callbacks go
   // through handlersRef so they always see this render's state.
@@ -155,7 +164,7 @@ export const VideoPlayerPage = () => {
   const lastSaved = useRef(0);
   const waitingRef = useRef(true);
   const mutedRef = useRef(false);
-  const urlStart = Math.max(0, Number(params.get('start')) || 0);
+  const urlStart = Math.max(0, startSeconds || 0);
   const [seekStart, setSeekStart] = useState(urlStart);
   const currentRef = useRef(0);
   const [info, setInfo] = useState<IPlaybackSession | null>(null);
@@ -378,6 +387,7 @@ export const VideoPlayerPage = () => {
   const muteToggle = () => engine.setMuted(!engine.muted);
 
   const exitPlayer = () => {
+    useVideoDock.getState().close();
     if (info?.seriesId) {
       navigate(`/tv/${info.seriesId}`);
       return;
@@ -392,6 +402,34 @@ export const VideoPlayerPage = () => {
   const playFile = (id: string) => {
     navigate(`/play/${id}`, { replace: true });
   };
+
+  /**
+   * Details (or Esc): shrink to the dock and show what's playing: the movie's page, or the
+   * episode's (its guest cast). The page opens at the top; playback carries on.
+   */
+  const minimize = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    setPanel(null);
+    setVolOpen(false);
+    const file = info?.file;
+    const target = file?.episodeId ? `/episodes/${file.episodeId}`
+      : file?.movieId ? `/movies/${file.movieId}`
+        : info?.seriesId ? `/tv/${info.seriesId}` : '/';
+    useVideoDock.getState().minimize();
+    navigate(target, { replace: true });
+  };
+
+  /** Back to full screen at the same spot (the dock, or Esc). */
+  const expand = () => {
+    useVideoDock.getState().expand();
+    navigate(`/play/${fileId}`, { replace: true });
+  };
+
+  /** The dock's stop: close the player and stay on the page. */
+  const stopFromDock = () => useVideoDock.getState().close();
+
+  const [dockHover, setDockHover] = useState(false);
+
 
   const qualitySet = (id: string) => {
     if (id === qualityId) return;
@@ -416,6 +454,23 @@ export const VideoPlayerPage = () => {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (mini) {
+        // The page underneath has the keyboard: only Esc (back to the player) and Space (play /
+        // pause) when nothing else wants them.
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+        if (event.key === 'Escape') {
+          if (document.querySelector('[role="dialog"]')) return;
+          event.preventDefault();
+          expand();
+          return;
+        }
+        if (event.code === 'Space' && !target?.closest('button, a, [role="button"]')) {
+          event.preventDefault();
+          togglePlay();
+        }
+        return;
+      }
       if (event.target instanceof HTMLInputElement) return;
       const key = event.key.toLowerCase();
       if (event.code === 'Space' || key === 'k') { event.preventDefault(); if (!postPlay) togglePlay(); }
@@ -428,7 +483,7 @@ export const VideoPlayerPage = () => {
       if (event.key === 'Escape') {
         if (panel) { setPanel(null); return; }
         if (document.fullscreenElement) { void document.exitFullscreen(); return; }
-        exitPlayer();
+        if (!postPlay) minimize();
       }
     };
     const onFull = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -485,7 +540,7 @@ export const VideoPlayerPage = () => {
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   // mpv draws subtitles under this page: while the controls show, ask it to keep them above the
   // control bar (they'd sit under it, darkened); when the controls fade they go back down.
-  const liftSubtitles = engine.native && chromeVisible && !postPlay;
+  const liftSubtitles = engine.native && chromeVisible && !postPlay && !mini;
   useEffect(() => {
     const api = window.mediaNinja?.player;
     if (!api?.setSubtitleLift) return;
@@ -494,6 +549,36 @@ export const VideoPlayerPage = () => {
     void api.setSubtitleLift(share);
   }, [liftSubtitles, fullscreen]);
   useEffect(() => () => { void window.mediaNinja?.player?.setSubtitleLift?.(0); }, []);
+
+  // Native (mpv under the page): in the dock, mpv draws the video in the dock's rectangle (margins
+  // as shares of the window) and the app page gets a dock-shaped hole (html.mn-native-dock).
+  useEffect(() => {
+    const api = window.mediaNinja?.player;
+    if (!engine.native || !api?.setDock) return undefined;
+    const apply = () => {
+      if (!mini) {
+        void api.setDock?.(null);
+        return;
+      }
+      const w = window.innerWidth || 1;
+      const h = window.innerHeight || 1;
+      void api.setDock?.({
+        left: DOCK_GAP / w,
+        right: Math.max(0, w - DOCK_GAP - DOCK_W) / w,
+        top: Math.max(0, h - DOCK_GAP - DOCK_H) / h,
+        bottom: DOCK_GAP / h,
+      });
+    };
+    apply();
+    document.documentElement.classList.toggle('mn-native-dock', mini);
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, [engine, mini]);
+  useEffect(() => () => {
+    void window.mediaNinja?.player?.setDock?.(null);
+    document.documentElement.classList.remove('mn-native-dock');
+  }, []);
+  useEffect(() => { if (!mini) setDockHover(false); }, [mini]);
   const showPause = waiting || !paused;
   // −10 · play · +30 sit in the bottom bar, so hovering doesn't bring up the big centre play
   // button; it only shows while paused (a click on the picture pauses / resumes).
@@ -560,6 +645,10 @@ export const VideoPlayerPage = () => {
 
   const openPostPlay = useCallback(() => {
     if (postPlayRef.current) return;
+    if (useVideoDock.getState().mode === 'mini') {
+      useVideoDock.getState().expand();
+      navigate(`/play/${fileId}`, { replace: true });
+    }
     postPlayRef.current = true;
     setPostPlay(true);
     setPpCount(COUNT_S);
@@ -575,7 +664,7 @@ export const VideoPlayerPage = () => {
         watched: true,
       });
     }
-  }, [duration, engine, itemId, itemKind]);
+  }, [duration, engine, itemId, itemKind, fileId, navigate]);
 
   const replay = () => {
     postPlayRef.current = false;
@@ -906,12 +995,22 @@ export const VideoPlayerPage = () => {
   return (
     <div
       ref={shellRef}
-      className={`fixed inset-0 z-50 ${engine.native ? '' : 'bg-black'} text-[#F2F0EB] outline-none ${postPlay || chromeVisible ? 'cursor-default' : 'cursor-none'}`}
+      data-screen-label="Player"
+      className={`fixed text-[#F2F0EB] outline-none ${engine.native ? '' : 'bg-black'} ${mini
+        ? `z-[60] cursor-pointer overflow-hidden rounded-xl shadow-[0_20px_50px_#000000b3] outline outline-1 -outline-offset-1 ${dockHover ? 'outline-accent/40' : 'outline-white/10'}`
+        : `z-50 ${postPlay || chromeVisible ? 'cursor-default' : 'cursor-none'}`}`}
       // Native: the video is under the page. Alpha 1/255 is invisible, but fully transparent
       // pixels let the mouse fall through to the video window, so the controls never came back.
-      style={engine.native ? { background: 'rgba(0, 0, 0, 0.004)' } : undefined}
-      tabIndex={0}
-      onMouseMove={showChrome}
+      style={{
+        ...(engine.native ? { background: 'rgba(0, 0, 0, 0.004)' } : null),
+        ...(mini
+          ? { left: DOCK_GAP, bottom: DOCK_GAP, width: DOCK_W, height: DOCK_H }
+          : { left: 0, bottom: 0, width: '100vw', height: '100dvh' }),
+      }}
+      tabIndex={mini ? -1 : 0}
+      onMouseMove={mini ? undefined : showChrome}
+      onMouseEnter={mini ? () => setDockHover(true) : undefined}
+      onMouseLeave={mini ? () => setDockHover(false) : undefined}
     >
       {engine.videoRef ? (
         <video
@@ -926,7 +1025,8 @@ export const VideoPlayerPage = () => {
         className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${waiting && hasFreeze ? 'opacity-100' : 'opacity-0'}`}
       />
       {/* Click the picture to pause / resume. */}
-      {!postPlay ? (
+      {mini ? <div className="absolute inset-0" title="Back to player (Esc)" onClick={expand} /> : null}
+      {!postPlay && !mini ? (
         <div
           className="absolute inset-0"
           onClick={(event) => {
@@ -939,16 +1039,18 @@ export const VideoPlayerPage = () => {
       ) : null}
       {/* Desktop apps: the player has no header, so its top strip is the window's title bar
           (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
-      {!fullscreen && !postPlay ? <div className={`mn-drag absolute left-0 top-0 h-16 ${windowButtons ? 'right-[156px]' : 'right-0'}`} /> : null}
+      {!fullscreen && !postPlay && !mini ? <div className={`mn-drag absolute left-0 top-0 h-16 ${windowButtons ? 'right-[156px]' : 'right-0'}`} /> : null}
 
       {waiting || stalled ? (
         <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
-          <NinjaEqLoader size={88} />
-          <span className="font-mono text-xs tracking-[0.06em] text-text-2">BUFFERING</span>
+          <NinjaEqLoader size={mini ? 40 : 88} />
+          {!mini ? <span className="font-mono text-xs tracking-[0.06em] text-text-2">BUFFERING</span> : null}
         </div>
       ) : null}
       {error ? <p className="absolute inset-x-0 top-24 z-10 px-8 text-center text-red-400">{error}</p> : null}
 
+      {!mini ? (
+        <>
       <div className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${!postPlay && chromeVisible ? 'opacity-100' : 'opacity-0'}`}>
         <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
@@ -984,6 +1086,18 @@ export const VideoPlayerPage = () => {
               </div>
             ) : null}
           </div>
+          <button
+            type="button"
+            title="Minimize and show details (Esc)"
+            className="ml-auto flex h-11 shrink-0 items-center gap-2 rounded-full pl-3 pr-4 text-sm font-medium text-[#F2F0EB] hover:bg-white/[0.12]"
+            onClick={minimize}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <rect x="5.5" y="12" width="7" height="5.5" rx="1" fill="currentColor" stroke="none" />
+            </svg>
+            Details
+          </button>
         </div>
 
         {/* Centre play / pause, shown while paused (−10 s / +30 s live in the bottom bar). */}
@@ -1343,6 +1457,9 @@ export const VideoPlayerPage = () => {
         </>
       ) : null}
 
+        </>
+      ) : null}
+
       {postPlay ? (
         <PostPlayScreen
           finishedTag={ppFinishedTag}
@@ -1370,14 +1487,61 @@ export const VideoPlayerPage = () => {
         />
       ) : null}
 
-      {toast ? (
+      {toast && !mini ? (
         <div className="pointer-events-none absolute left-1/2 top-[calc(50%-96px)] z-50 -translate-x-1/2 -translate-y-1/2 rounded-[10px] bg-[#0B0B0Dcc] px-5 py-3.5 font-mono text-base">{toast}</div>
       ) : null}
 
       {/* Desktop apps: minimise / maximise / close. Inside the shell (not in the layout) so they
           share its stacking context: the player's menus (PLAYER_MENU, z-[70]) can then open over
           them. Last in the shell: its no-drag area has to come after the title-bar drag strip. */}
-      <WindowControls floating />
+      {!mini ? <WindowControls floating /> : null}
+
+      {mini ? (
+        <>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/0 to-black/0" />
+          <div className={`pointer-events-none absolute inset-0 bg-black/35 transition-opacity duration-150 ${dockHover ? 'opacity-100' : 'opacity-0'}`} />
+          <div className={`absolute inset-x-2 top-2 flex gap-1 transition-opacity duration-150 ${dockHover ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+            <button
+              type="button"
+              title="Back to player (Esc)"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0B0D99] text-[#F2F0EB] hover:bg-[#0B0B0D]"
+              onClick={(event) => { event.stopPropagation(); expand(); }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
+            </button>
+            <button
+              type="button"
+              title="Stop"
+              className="ml-auto flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0B0D99] text-[#F2F0EB] hover:bg-[#0B0B0D]"
+              onClick={(event) => { event.stopPropagation(); stopFromDock(); }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-[3px] flex items-center gap-3 pb-2 pl-3.5 pr-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-sm font-semibold">{heading}</span>
+              <span className="truncate font-mono text-[11px] text-[#D6D3CC]">{[info?.subtitle, timeLabel(shown)].filter(Boolean).join(' · ')}</span>
+            </div>
+            <button
+              type="button"
+              title={showPause ? 'Pause (Space)' : 'Play (Space)'}
+              disabled={waiting}
+              className="pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F2F0EB] text-[#0B0B0D] hover:bg-white disabled:opacity-60"
+              onClick={(event) => { event.stopPropagation(); togglePlay(); }}
+            >
+              {showPause ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5" aria-hidden><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+              )}
+            </button>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+            <div className="h-full bg-accent" style={{ width: `${playedPct}%` }} />
+          </div>
+        </>
+      ) : null}
     </div>
   );
 };

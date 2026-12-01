@@ -1,3 +1,4 @@
+import { YouTubeCookiesCard } from './YouTubeCookiesCard';
 import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
@@ -399,6 +400,8 @@ export const DownloaderSettings = () => {
         </div>
       </div>
       {message ? <p className="mt-3 text-sm text-text-2">{message}</p> : null}
+
+      <YouTubeCookiesCard />
     </section>
   );
 };

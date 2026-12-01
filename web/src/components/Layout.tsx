@@ -6,6 +6,8 @@ import { useSpoken } from '../store/spoken';
 import { AudioSessionButton } from './AudioSessionButton';
 import { ClipboardGrabber } from './ClipboardGrabber';
 import { GlobalSearch } from './GlobalSearch';
+import { VideoPlayerPage } from '../pages/VideoPlayerPage';
+import { useVideoDock } from '../store/video-dock';
 import { MusicPlayer } from './MusicPlayer';
 import { SpokenPlayer } from './SpokenPlayer';
 import { TaskStatus } from './TaskStatus';
@@ -63,6 +65,11 @@ export const Layout = () => {
   const location = useLocation();
   const desktop = Boolean(window.mediaNinja);
   const playing = location.pathname.startsWith('/play/');
+  // The video player lives here, not in the /play route, so it keeps playing in the dock while
+  // the user looks around (store/video-dock).
+  const videoFileId = useVideoDock((s) => s.fileId);
+  const videoStart = useVideoDock((s) => s.startSeconds);
+  const videoMini = useVideoDock((s) => s.mode === 'mini');
   // Home and detail pages (a movie, show or album) scroll without a visible scrollbar.
   const barHidden = location.pathname === '/'
     || /^\/(movies|tv)\/[^/]+$/.test(location.pathname)
@@ -133,7 +140,7 @@ export const Layout = () => {
   }, [location.key]);
 
   const chrome = desktop ? (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-bg">
+    <div className="mn-app-chrome flex h-[100dvh] flex-col overflow-hidden bg-bg">
       <header className="mn-drag relative z-40 shrink-0 select-none border-b border-surface-2 bg-bg">
         <div className="flex h-16 items-center gap-5 pl-4">
           <div className="flex shrink-0 gap-0.5">
@@ -191,7 +198,7 @@ export const Layout = () => {
       <SpokenPlayer />
     </div>
   ) : (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-bg">
+    <div className="mn-app-chrome flex h-[100dvh] flex-col overflow-hidden bg-bg">
       <header className="relative z-40 shrink-0 border-b border-surface-2 bg-bg">
         <div className="flex h-16 items-center gap-8 px-10">
           <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
@@ -234,6 +241,7 @@ export const Layout = () => {
       {/* On /play the player draws its own window buttons (VideoPlayerPage), so its menus can
           open over them. */}
       {playing ? (skipStep ? null : <Outlet />) : chrome}
+      {videoFileId ? <VideoPlayerPage fileId={videoFileId} startSeconds={videoStart} mini={videoMini} /> : null}
       <ClipboardGrabber />
     </>
   );

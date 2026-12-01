@@ -8,6 +8,7 @@ import { useMusic } from '../store/music';
 import { musicDownloadsRefresh } from '../store/music-downloads';
 import { IMusicDownloadGroup, IMusicDownloadPause, IOnlineSoundtrack, IOnlineSoundtrackResult, SoundtrackGrade } from '../types';
 import { Menu } from './Menu';
+import { SoundtrackSkeleton } from './Skeleton';
 
 /** Tracks listed before "+N more on Deezer". */
 const PREVIEW_TRACKS = 6;
@@ -346,6 +347,8 @@ export const OnlineSoundtrackSection = forwardRef<HTMLElement, {
       </div>
     );
   }
+  // Still looking it up (Deezer, then YouTube): hold its place instead of popping in later.
+  if (!result || result.src !== src) return <SoundtrackSkeleton />;
   if (!row || row.hidden) return null;
 
   const others = row.candidates.filter((candidate) => candidate.id !== album?.id);

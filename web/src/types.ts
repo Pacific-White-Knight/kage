@@ -60,6 +60,8 @@ declare global {
         state: () => Promise<Record<string, unknown>>;
         /** Kage: share of the window height the controls cover, so subtitles stay above them. */
         setSubtitleLift?: (share: number) => Promise<void>;
+        /** Kage: mini player. Video in that part of the window (margins as shares of it), subtitles off; null: whole window. */
+        setDock?: (rect: { left: number; top: number; right: number; bottom: number } | null) => Promise<void>;
         on: (event: string, cb: (value: unknown) => void) => () => void;
       };
       display?: {

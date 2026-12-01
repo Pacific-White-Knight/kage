@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('mediaNinja', {
     state: () => call('player-state'),
     /** Share of the window height (0–0.5) the page's controls cover: subtitles stay above it. */
     setSubtitleLift: (share) => call('player-subtitle-lift', Number(share) || 0),
+    setDock: (rect) => call('player-dock', rect || null),
     on: (name, cb) => {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name).add(cb);

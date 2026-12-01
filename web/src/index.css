@@ -39,6 +39,21 @@ html.mn-native-video #root {
   background: transparent !important;
 }
 
+/* The video dock (mini player) with mpv: the app is opaque again, except for a dock-shaped hole
+   (bottom left, 384×216, rounded) where mpv draws the video (VideoPlayerPage's DOCK_* sizes). */
+html.mn-native-dock .mn-app-chrome {
+  -webkit-mask-image: linear-gradient(#000, #000), url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='384' height='216'><rect width='384' height='216' rx='12' fill='black'/></svg>");
+  mask-image: linear-gradient(#000, #000), url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='384' height='216'><rect width='384' height='216' rx='12' fill='black'/></svg>");
+  -webkit-mask-size: 100% 100%, 384px 216px;
+  mask-size: 100% 100%, 384px 216px;
+  -webkit-mask-position: 0 0, 24px calc(100% - 24px);
+  mask-position: 0 0, 24px calc(100% - 24px);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
 /* The player's fullscreen button uses element fullscreen, and Chromium paints a black backdrop
    behind a fullscreen element: that covered mpv's video (audio kept playing). */
 html.mn-native-video *::backdrop {

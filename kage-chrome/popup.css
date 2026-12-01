@@ -1,0 +1,67 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0b0d;
+  --surface: #141417;
+  --line: #2e2e36;
+  --text-1: #f2f0eb;
+  --text-2: #a8a6a0;
+  --text-3: #85837d;
+  --accent: #e8bc5a;
+  --accent-hover: #f2d07f;
+  --ok: #3dd68c;
+  --bad: #ff6369;
+}
+
+* { box-sizing: border-box; }
+/* `hidden` must win over the display: flex below (signed in: no sign-in form, and back). */
+[hidden] { display: none !important; }
+
+body {
+  width: 340px;
+  margin: 0;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text-1);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.mark { display: block; width: 22px; height: 22px; }
+.logo { font-weight: 700; font-size: 18px; letter-spacing: -0.01em; color: var(--accent); }
+.who { margin-left: auto; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+h1 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.note { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
+.note strong { color: var(--text-1); font-weight: 600; }
+
+form, section { display: flex; flex-direction: column; gap: 10px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-1);
+  font: inherit;
+  outline: none;
+}
+input:focus { border-color: var(--accent); }
+
+button { font: inherit; cursor: pointer; }
+.primary {
+  height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #1a1200;
+  font-weight: 600;
+}
+.primary:hover { background: var(--accent-hover); }
+.primary[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--text-3); font-size: 12px; }
+.link:hover { color: var(--text-1); }
+
+.status { margin: 12px 0 0; min-height: 1em; font-size: 13px; color: var(--text-2); }
+.status.ok { color: var(--ok); }
+.status.bad { color: var(--bad); }
