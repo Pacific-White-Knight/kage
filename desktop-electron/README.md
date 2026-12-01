@@ -1,6 +1,6 @@
 # desktop-electron
 
-**Kage**, the Media Ninja desktop app: the web UI in Electron, with mpv playing every file directly
+**Kage**, the desktop app: the web UI in Electron, with mpv playing every file directly
 underneath the player page (no transcoding, hardware decoding, HDR out as HDR when Windows HDR is
 on). It replaced the Qt + libmpv app (`desktop-qt-legacy/`), whose QtWebEngine showed black
 squares on NVIDIA GPUs, and the first Electron app (`desktop-electron-legacy/`), which played through `<video>`.

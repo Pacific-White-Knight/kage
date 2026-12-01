@@ -1,6 +1,6 @@
 # kage-mobile
 
-Media Ninja's phone and tablet app for **movies and shows**. Music is the separate KageAmp app
+Kage's phone and tablet app for **movies and shows**. Music is the separate KageAmp app
 (`../kageamp`).
 
 Android first; iPhone and iPad come later. The app is laid out so iOS can be added without changing

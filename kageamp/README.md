@@ -1,6 +1,6 @@
 # KageAmp — Android music app
 
-Plexamp-style music player for the Media Ninja server. React Native + Expo for the UI, with a
+Plexamp-style music player for the Kage server. React Native + Expo for the UI, with a
 native Kotlin audio engine on AndroidX Media3 (`modules/audio-engine`). See [PLAN.md](PLAN.md)
 for the roadmap.
 

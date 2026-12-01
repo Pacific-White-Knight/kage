@@ -1,6 +1,6 @@
 # kageamp — Android music app, Plexamp style (plan)
 
-A music-only Android app in the monorepo, talking to the same Media Ninja server.
+A music-only Android app in the monorepo, talking to the same Kage server.
 No video. The target feel is Plexamp: fast library browsing, a beautiful now-playing
 screen, gapless playback, smart crossfades, loudness levelling, radios/mixes, offline
 downloads, and it works well in the background, on Bluetooth, on the lock screen and in the car.
@@ -313,7 +313,7 @@ Radios      → Library radio, artist radios for top artists, decade radios
   surface "recent/top" lists first.
 - **Search**: `onSearch` / `onGetSearchResult`, using the server's quick search (music group),
   falling back to the local cache offline.
-- **Voice**: "Hey Google, play <artist/album/song> on Media Ninja" arrives as a play-from-search
+- **Voice**: "Hey Google, play <artist/album/song> on KageAmp" arrives as a play-from-search
   request (`onAddMediaItems` / `onSetMediaItems` with a search query). Resolve with the same search,
   play the best match (artist → artist radio/shuffle, album → album, track → track + radio after),
   and an empty query means "resume last queue or library radio".
@@ -357,7 +357,7 @@ separate build target that reuses the same service, so it can be added later.
 - Artists, albums, tracks, genres, playlists, likes; search (reuse `/api/search/quick` music group);
   home (recently played/added, top this month).
 - Native SQLite cache shared by the UI and Auto: library browsing is instant and works offline.
-- **Android Auto, complete**: full browse tree, search, voice "play X on Media Ninja", like/shuffle/
+- **Android Auto, complete**: full browse tree, search, voice "play X on KageAmp", like/shuffle/
   repeat/radio buttons, error states. Test in a real car.
 
 ### Phase 3 — offline

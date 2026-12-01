@@ -7,7 +7,7 @@ Decided 2026-11-17:
   home network (`http://<pc-lan-ip>:18470`).
 - **Away from home:** an Android tablet at another location reaches the server over **Tailscale**
   (a private WireGuard network). kage-mobile and KageAmp run on it.
-- If a public endpoint is ever needed later (Samsung/LG TVs at other locations, friends without
+- If a public endpoint is ever needed later (TVs at other locations, people without
   Tailscale), every item in phases 0 and 2 must be done first, and it is a separate decision.
 
 ## Phase 0: security fixes (do first, needed even on the home network)
@@ -65,12 +65,12 @@ Also:
   (high, needs 8 → 12 major), tar via bcrypt's installer (install time only; bcrypt 6 drops it),
   typeorm/glob/minimatch (moderate, typeorm 1.x major).
 
-## Phase 1: Tailscale for the tablet at the remote location
+## Phase 1: Tailscale for a remote tablet
 
 Decided 2026-11-28: the tablet belongs to a **remote user** with **their own Tailscale account**;
 the server PC is **shared** to them (node sharing), their tablet never joins our tailnet. Home
-upload is ample, so bandwidth isn't the limit: the remote download speed and the
-Tailscale path (direct vs relayed) are.
+upload bandwidth isn't the limit: the remote download speed and the Tailscale path (direct vs
+relayed) are.
 
 1. Server PC: install Tailscale (Windows service, survives logout), sign in with our account.
    In the admin console: **disable key expiry** for the PC, turn on **MagicDNS**, note its
@@ -82,7 +82,7 @@ Tailscale path (direct vs relayed) are.
    allow-all, so the first rule keeps our own devices working:
    ```json
    {
-     "hosts": { "media-server": "<server-tailscale-ip>" },
+     "hosts": { "media-server": "100.x.y.z" },
      "acls": [
        { "action": "accept", "src": ["autogroup:member"], "dst": ["*:*"] },
        { "action": "accept", "src": ["autogroup:shared"], "dst": ["media-server:18470"] }
@@ -93,7 +93,7 @@ Tailscale path (direct vs relayed) are.
    RDP).
 5. Tablet: Android settings → VPN → Tailscale → **Always-on VPN**. (One VPN at a time on Android;
    Tailscale only carries tailnet traffic, normal browsing is unaffected.)
-6. Media Ninja: a **member** account for them (not admin).
+6. Kage: a **member** account for them (not admin).
 7. kage-mobile and KageAmp on the tablet: server address `http://<server-tailscale-ip>:18470` (the IP is
    stable; a shared machine's MagicDNS name differs in their tailnet). Plain `http://` is fine,
    Tailscale already encrypts.
@@ -114,7 +114,7 @@ only larger ones (mostly 4K) are converted by the server. The remote tablet: **U
 
 Nice to have later:
 - Apps try the home LAN address first and fall back to the Tailscale address (for a device that
-  moves between locations). Not needed for a tablet that stays at the remote location.
+  moves between locations). Not needed for a tablet that stays in one place.
 
 ## Phase 2: session hygiene (before or alongside the TV app)
 
@@ -128,5 +128,5 @@ Nice to have later:
 
 ## Open questions
 
-- None for Phase 1 (answered 2026-11-28: remote user with their own Tailscale account; ample
-  upload).
+- None for Phase 1 (answered 2026-11-28: remote user with their own Tailscale account; home upload
+  is ample).
