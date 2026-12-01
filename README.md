@@ -1,249 +1,274 @@
 # Kage
 
-A self-hosted media server for movies, TV, music, and audiobooks, with its own desktop, phone,
-tablet, and music apps. One Nest process on the server PC owns the library, metadata, and ffmpeg.
-Local accounts keep separate watch history, and each library can be shared with everyone or only
-some accounts. Nothing is exposed to the internet: away from home, reach it with Tailscale.
+A self-hosted media server for movies, TV, music, and audiobooks, with its own Windows desktop
+app, Android video app, and Android music app. One Node process on your server PC owns the
+library, the metadata, and ffmpeg; every app talks to it. Local accounts keep separate watch
+history, and each library can be shared with everyone or only some accounts. Nothing needs to be
+exposed to the internet: away from home, reach it over Tailscale.
 
-The project started as **Media Ninja**; the apps and the repo are now **Kage**. The old name is
-still in code identifiers (`@media-ninja/shared`, `MEDIA_NINJA_URL`, `%APPDATA%\media-ninja`, the
-"Media Ninja Server" logon task), so existing installs keep their data.
+Kage is a personal project, built and run on Windows. The server is plain Node and should run
+elsewhere, but Windows is the only platform it's tested on, and the production scripts are
+PowerShell.
+
+> The project started as **Media Ninja**. The old name is still in code identifiers
+> (`@media-ninja/shared`, `MEDIA_NINJA_*` environment variables, the `%APPDATA%\media-ninja` data
+> folder, the "Media Ninja Server" logon task) so existing installs keep their data.
+
+## Contents
+
+- [Features](#features)
+- [Quick start](#quick-start)
+- [Organizing your libraries](#organizing-your-libraries)
+- [The apps](#the-apps)
+- [Configuration](#configuration)
+- [Scheduled tasks](#scheduled-tasks)
+- [Remote access and security](#remote-access-and-security)
+- [Running in production](#running-in-production)
+- [Data and backups](#data-and-backups)
+- [Development](#development)
+- [Troubleshooting](#troubleshooting)
+- [Credits](#credits)
 
 ## Features
 
-- **Movies and TV**: scanning and matching (Fix match, bulk match, Unmatched and Damaged lists),
-  TMDB metadata, OMDb ratings, cast and person pages, collections, trailers, multiple versions,
-  "more like this", and pages for titles that aren't in the library yet.
+- **Movies and TV**: scanning and matching against TMDB (Fix match, bulk match, Unmatched and
+  Damaged lists), OMDb ratings, cast and person pages, collections, trailers, multiple versions of
+  a title, "more like this", and pages for titles that aren't in your library yet.
 - **Playback**: direct play of the original file wherever possible (mpv in the desktop app,
-  ExoPlayer on Android), transcode / HLS for browsers that can't. Intro, credits, recap and preview
-  detection with skip buttons, chapter titles, subtitles, a post-play screen, resume across devices.
+  ExoPlayer on Android), with transcoding / HLS for browsers that can't play it. Intro, credits,
+  recap and preview detection with skip buttons, chapter titles, subtitles, a post-play screen,
+  and resume across devices. HDR goes out as HDR in the desktop app.
 - **Music**: albums, artists, playlists, radio (track, album, artist, mix and mood stations),
-  similar artists, synced lyrics (tags or LRCLIB), loudness leveling (ReplayGain tags, or measured
-  with EBU R128), and soundtrack albums linked to their films.
+  similar artists, synced lyrics (from tags or LRCLIB), loudness leveling (ReplayGain tags, or
+  measured with EBU R128), and soundtrack albums linked to their films.
 - **Get album**: queue an album (track list from Deezer) or a YouTube playlist. Tracks are fetched
   as audio through a separate youtube-downloader service, tagged, filed into a music library and
   scanned. A movie's page suggests its soundtrack and can fetch it the same way.
-- **Audiobooks and spoken audio**: books, old-time radio and comedy albums as collections, covers
-  from Open Library (or uploaded), played state. `server/scripts/libation-import.mjs` imports
-  Audible books downloaded with Libation, split into one file per chapter.
+- **Audiobooks and spoken audio**: books, old-time radio and comedy albums as collections, with
+  covers from Open Library (or uploaded) and a played position per part. A script imports Audible
+  books downloaded with Libation, split into one file per chapter.
 - **Downloads**: file-host downloads (Rapidgator) with archive extraction and saved archive
-  passwords, an inbox that proposes where each finished movie or episode goes, and "Find download"
-  links to search sites you configure.
+  passwords, an inbox that proposes where each finished movie or episode belongs, and "Find
+  download" links to search sites you configure.
 - **Accounts**: admin and member profiles ("Who is watching?"), per-library access, cookie login
-  for web and desktop, long-lived tokens for the apps, login rate limiting, an activity log.
-- **Scheduled tasks**: episode images, intro / credits / recap detection, metadata refresh,
-  database backups, cache cleanup.
+  for the web and desktop apps, long-lived tokens for the mobile apps, login rate limiting, and an
+  activity log.
+- **Offline**: both Android apps can download to the device and play without a connection.
 
-## What's in this repo
+## Quick start
 
-One server, one shared API package, and several clients that talk to it.
+### Requirements
 
-| Folder | What it is | Status |
-| --- | --- | --- |
-| [`server/`](server/) | The backend (NestJS + SQLite). Everything else talks to it. | Active |
-| [`web/`](web/) | The web UI (React 18 + Vite). Also the UI inside the desktop app. | Active |
-| [`shared/`](shared/) | API types + a token-based API client, used by `web/` and the mobile apps. | Active |
-| [`desktop-electron/`](desktop-electron/) | **Kage** for Windows: the web UI in Electron, with mpv playing video directly. | Active: **the** desktop app |
-| [`kage-mobile/`](kage-mobile/) | **Kage** for phones and tablets: movies and shows. Expo + native ExoPlayer. | Active, Android (iOS later) |
-| [`kageamp/`](kageamp/) | **KageAmp**: music and audiobook app, Plexamp style. Expo + native Media3 audio engine. | Active, Android |
-| [`kage-tv/`](kage-tv/) | **Kage** for LG webOS TVs, a packaged app. | Planned ([PLAN.md](kage-tv/PLAN.md)) |
-| [`scripts/`](scripts/) | Windows scripts to run the backend in production on the server PC. | Active |
-| [`desktop-electron-legacy/`](desktop-electron-legacy/) | The first Electron app. Plays through the browser's `<video>`, no mpv. | Legacy, reference only |
-| [`desktop-qt-legacy/`](desktop-qt-legacy/) | C++ Qt 6 + libmpv desktop app. | Abandoned, reference only |
+- **Node 20+**
+- **ffmpeg and ffprobe**, a *full* build: see the next step.
+- **A TMDB API key** (free): <https://www.themoviedb.org/settings/api>. Needed for movie and TV
+  metadata; music and audiobooks work without it.
+- Optional: an **OMDb API key** for IMDb / Rotten Tomatoes ratings, **7-Zip** for extracting
+  downloaded archives, and the **youtube-downloader** service (yt-dlp in Docker) for "Get album".
 
-### `server/` — the backend
+### Install ffmpeg
 
-NestJS + TypeORM on SQLite (`better-sqlite3`), on port **18470**. In production it also serves the
-built `web/dist`, so one port serves both the API and the UI. Data lives in `%APPDATA%\media-ninja`.
+The server uses ffmpeg for scanning, transcoding and intro / credits detection, and needs a full
+build: HDR tone-mapping uses the `zscale` filter and intro detection uses chromaprint, which
+smaller builds (including the `ffmpeg-static` npm package) leave out. On Windows, install the
+gyan.dev full build:
 
-What it owns (one folder per module in `server/src/`):
+```powershell
+winget install --id Gyan.FFmpeg -e
+```
 
-- **Libraries and scanning** (`library`, `scan`): library folders (Movies, TV, Music, Mixed,
-  Audio), file scanning, matching files to movies / shows / episodes, TMDB pages for titles not in
-  the library, person credits.
-- **Library access** (`access`): a library is shared with everyone (the default) or restricted to
-  admins and chosen members. A title is hidden from a member when all of its files are in libraries
-  they can't see.
-- **Metadata** (`metadata`): TMDB for movies and TV, OMDb ratings, MusicBrainz for music, image cache.
-- **Playback** (`playback`, `ffmpeg`): range-request streaming of the original file (direct play) and
-  ffmpeg transcode / HLS for browsers that can't play the file.
-- **Trailers** (`trailer`): a server-hosted YouTube embed page (`youtube-nocookie.com` only, strict
-  CSP) that the web overlay frames and kage-mobile opens in a WebView.
-- **Music** (`music`): the music API the apps use; radio stations and moods, similar artists
-  (Deezer), lyrics (tags or LRCLIB), loudness per track, soundtrack albums linked to movies by
-  title, and soundtrack suggestions (Deezer, Wikidata).
-- **Music downloads** (`music-download`): the "Get album" queue. Deezer supplies the track list;
-  each track is found and fetched through the youtube-downloader service (yt-dlp in Docker, at
-  `MN_YOUTUBE_DOWNLOADER_URL`, default `http://localhost:3501`), then tagged with ffmpeg and filed.
-  The queue pauses by itself when the service is down (and resumes when it's back), when YouTube
-  refuses it (rebuild the service with a newer yt-dlp), or when the library drive fails.
-- **Audiobooks and spoken audio** (`audio`): collections named from folders and files, covers from
-  Open Library or uploaded, played state.
-- **Scheduled tasks** (`tasks`): intro / credits / recap detection (fingerprints and frame
-  matching), chapter titles, episode stills, metadata refresh, database backups, cache cleanup.
-- **Downloads** (`download`): file-host downloads (Rapidgator) into the library, with extraction and
-  archive passwords; an inbox that watches the download folder and proposes a movie or episode for
-  each finished file; the "Find download" search sites list.
-- **Accounts** (`auth`, `activity`): local accounts and profiles, cookie login for web / desktop,
-  long-lived tokens for the mobile apps, login rate limiting, watch history, the activity log.
+Then open a **new** terminal (so it picks up the updated `PATH`) and check that both are found:
 
-Needs a full ffmpeg build on `PATH` (see Requirements). Tests: `npm test -w server`. Production
-deploys are below under "Production on the server PC".
+```powershell
+ffmpeg -version
+ffprobe -version
+```
 
-### `web/` — the web UI
+Without winget: download `ffmpeg-release-full.7z` from <https://www.gyan.dev/ffmpeg/builds/>,
+extract it anywhere, and add its `bin` folder to your `PATH` (or set `FFMPEG_PATH` and
+`FFPROBE_PATH` to the two `.exe` files). On Linux, use a distribution build with `zscale` and
+chromaprint, such as `jellyfin-ffmpeg`.
 
-React 18, Vite, Tailwind, zustand. Home, Movies, TV, Music, Audio, Search, Downloads, detail pages
-(movie, series, episode, album, playlist, person, and TMDB titles not in the library), the video
-player, the music and spoken-audio players, and the server's settings (libraries and who can see
-them, Unmatched, Damaged, scheduled tasks, activity log, metadata sources, downloader, search sites,
-playback, server, accounts). In development Vite serves it on `:5173` and proxies the API;
-otherwise the server serves `web/dist` on `:18470` (rebuild `web/` after UI changes if you're
-testing through `:18470`).
+The server looks for ffmpeg when it starts, so restart it after installing. **Settings → Server**
+shows whether it was found. "Found, without chromaprint" means intro detection can't compare
+episodes' audio and relies only on chapters and black frames, so it finds far fewer intros.
 
-The player has two engines (`web/src/player/`):
-
-- `htmlEngine.ts`: in a normal browser, a `<video>` element with direct play or the server's HLS
-  (hls.js).
-- `nativeEngine.ts`: inside the Kage desktop app, hands playback to mpv and makes the page
-  see-through so the React controls draw over the video.
-
-### `shared/` — `@media-ninja/shared`
-
-The API types and a small token-based client, as TypeScript source with no build step. `web/` imports
-it as a workspace; `kageamp/` and `kage-mobile/` use it through `file:../shared`. Change an API type
-here and every client sees it.
-
-### `desktop-electron/` — Kage desktop (Windows)
-
-**This is the desktop app.** A frameless, see-through Electron window loads the web UI from the
-server, and `mpv.exe` runs as a child window underneath it. Every file plays directly through mpv:
-no transcoding, hardware decoding, and HDR goes out as HDR when Windows HDR is on. Also: tray icon,
-playback settings (audio passthrough, subtitle placement), copied Rapidgator links sent to the page,
-a right-click Cut / Copy / Paste menu.
-**mpv ships inside the app; users install nothing.** For development, `npm run setup:desktop`
-downloads a prebuilt `mpv.exe` (shinchiro's builds) into `vendor/mpv` (gitignored).
-`npm run pack:desktop` downloads it too if it's missing, and copies `mpv.exe` and
-`d3dcompiler_43.dll` into the installer (`resources\mpv\`). Details:
-[desktop-electron/README.md](desktop-electron/README.md).
-
-Not in the root npm workspaces; it has its own `package-lock.json`. Root scripts: `setup:desktop`,
-`dev:desktop`, `dev:desktop:watch` (restarts the app when `desktop-electron/src/` changes),
-`pack:desktop`.
-
-### `kage-mobile/` — Kage for phones and tablets (movies and shows)
-
-Expo (React Native) app for **video**: Home, Movies, TV, Search, Downloads, movie / show / person
-pages with trailers, and a full-screen player. The layout is designed tablet first but works on
-phones. It **direct plays** the original file from `/api/stream/<fileId>`, decoded on the device
-by a native Kotlin module on Media3 / ExoPlayer (`modules/kage-player`). It can also download files
-to the device and play them offline.
-
-Android only for now. Because the UI is Expo, iPhone and iPad can be added without changing the
-screens: `app.json` already has an iOS bundle ID with tablet support, and screens only import
-`player/VideoSurface`. What's missing for iOS is a native player (`modules/kage-player/ios/`).
-Details: [kage-mobile/README.md](kage-mobile/README.md).
-
-### `kageamp/` — KageAmp (music and audiobooks)
-
-Expo app for **music and spoken audio**, in the style of Plexamp: library browsing, playlists, radio
-and mood stations, synced lyrics, audiobooks, now-playing screen, gapless playback, background /
-lock-screen / Bluetooth / Android Auto playback, offline downloads. Audio runs in a native Kotlin
-engine on AndroidX Media3 (`modules/audio-engine`).
-
-Android only. The UI is Expo, but the audio engine is Kotlin only, so iOS would need a Swift
-version of `modules/audio-engine`. Build with `npm run build:apk`; releases are signed with a key
-kept in `~/.kageamp/` (back it up). Details: [kageamp/README.md](kageamp/README.md), roadmap in
-[kageamp/PLAN.md](kageamp/PLAN.md).
-
-Both mobile apps sit **outside** the root npm workspaces, each with its own lockfile: Expo needs
-React 19, and `web/` is on React 18. Both sign in with a token (same accounts as the web app).
-
-### `kage-tv/` — Kage for LG TVs (planned)
-
-A packaged webOS app (`.ipk`) for movies and shows on a TV on the home network: Vite + React with
-its own 10-foot UI, spatial navigation, and the `shared/` token client. Only the plan exists so
-far: [kage-tv/PLAN.md](kage-tv/PLAN.md). Remote access and the security work it depends on:
-[server/REMOTE-ACCESS-PLAN.md](server/REMOTE-ACCESS-PLAN.md).
-
-### `scripts/` — production backend on the server PC
-
-PowerShell scripts behind the `npm run server:*` commands (`backend-prod.ps1`), and
-`tray/MediaNinjaTray.cs`, the small tray program that keeps the production server running (hidden
-node, log file, restart after a crash). `pack.ps1` (`npm run pack`) zips server + web into
-`release/` to run on another PC. The older `start-backend.ps1` / `install-backend-autostart.ps1`
-predate the tray program.
-
-### `desktop-electron-legacy/` — first Electron app (legacy)
-
-Named `desktop/` until 2026-11-17. The first desktop app (electron-vite, built to `out/`, installer
-in `release/`). It loaded the web UI and played through the browser's `<video>` element, using
-direct play or the server's transcode, so no HDR and limited codec support. It could also start a
-local server itself if none was running. Replaced by `desktop-electron/`. Nothing else in the repo
-uses its code.
-
-Kept for reference only, with no root scripts or VS Code tasks. It is still listed in the root
-`workspaces` in `package.json`, so the root `npm install` still installs its Electron packages.
-`desktop-electron-legacy/resources/kage-mark.svg` is the only vector copy of the Kage logo; move it
-before deleting the folder.
-
-### `desktop-qt-legacy/` — Qt + libmpv (abandoned)
-
-An experimental C++ desktop app: Qt 6.8 with QtWebEngine for the UI and libmpv for playback
-(Plex HTPC style). Dropped because QtWebEngine shows black squares and stale frames on NVIDIA GPUs
-in every graphics mode. `desktop-electron/` keeps its design: the same `window.mediaNinja.player`
-bridge API and mpv options. Kept for reference (build scripts in its own `scripts/`, history in
-[PLAN.md](desktop-qt-legacy/PLAN.md)).
-
-### Other files at the root
-
-- `Dockerfile`, `docker-compose*.yml`, `Dockerfile.ffmpeg`: a container build for a Linux host.
-  **Not used on the Windows server PC**, where the server runs natively with Windows ffmpeg. Kept
-  as a reference.
-- `release/`, `.cdp/`, `node_modules/`, `*.log`: build output, debugging screenshots, packages and
-  logs. All gitignored.
-
-## Requirements
-
-- Node 20+
-- ffmpeg and ffprobe on `PATH` (a full build with `zscale`, not `ffmpeg-static`)
-- A [TMDB API key](https://www.themoviedb.org/settings/api) for movie and TV metadata
-- Optional: the youtube-downloader service (Docker) for "Get album"; 7-Zip for archive extraction
-
-## Run
+### Install and run
 
 ```powershell
 git clone https://github.com/Pacific-White-Knight/kage.git
 cd kage
 npm install
-$env:TMDB_API_KEY = "your-key"
 npm run dev
 ```
 
-- API and (in production) the UI: `http://localhost:18470`
-- Vite UI in development: `http://localhost:5173`
+`npm run dev` starts the server on `http://localhost:18470` and the web UI (Vite, with hot reload)
+on `http://localhost:5173`.
 
-Open the Vite URL, create the first admin account, add a library folder, and scan.
+### First run
 
-```powershell
-npm run setup:desktop      # once: the app's packages and the mpv player (vendor/mpv)
-npm run dev:desktop        # the desktop app against http://127.0.0.1:18470
-npm run dev:desktop:watch  # same, restarting when desktop-electron/src changes
-npm run pack:desktop       # desktop-electron/dist/Kage-Setup-<version>.exe
+1. Open `http://localhost:5173` and create the first **admin** account. (Setup is only accepted
+   from the local machine or a private network address.)
+2. **Settings → Metadata sources**: paste your TMDB key and press Test. Add an OMDb key if you
+   have one.
+3. **Settings → Libraries**: add a folder, choose its type (see below) and scan.
+4. **Settings → Accounts**: add member profiles for other people, and choose in Libraries who can
+   see each library.
+
+To run the built UI from the server alone (no Vite), use `npm run build` then `npm start` and
+open `http://localhost:18470`.
+
+## Organizing your libraries
+
+Each library is a folder with one type:
+
+| Type | Contents | Scanned files |
+| --- | --- | --- |
+| **Movies** | One movie per file or folder | Video |
+| **TV** | One folder per show | Video |
+| **Music** | Albums | Audio |
+| **Mixed** | Movies, shows and music together; each file is classified when scanned | Video and audio |
+| **Audio** | Audiobooks, old-time radio, comedy albums: one folder per collection | Audio |
+
+Video: `.mkv .mp4 .m4v .avi .mov .wmv .ts .m2ts .webm .mpg .mpeg .iso`.
+Audio: `.mp3 .flac .m4a .m4b .aac .ogg .opus .wav .wma .aiff .alac .ape`.
+Hidden folders, `extras`, `featurettes`, `@eaDir` and `#recycle` are skipped.
+
+**Movies**: put the title and year in the file or folder name. Release-name clutter
+(resolution, codec, group tags in brackets) is ignored.
+
+```
+Movies/
+  Dune Part Two (2024)/Dune Part Two (2024).mkv
+  Blade.Runner.1982.Final.Cut.2160p.UHD.mkv
+  Heat (1995)/VIDEO_TS/VTS_01_1.vob     # a generic file name takes the folder's title
 ```
 
-The desktop app, **Kage**, is `desktop-electron/`: the web UI in Electron, with mpv playing every file directly underneath the player page (no transcoding; HDR goes out as HDR when Windows HDR is on). See [desktop-electron/README.md](desktop-electron/README.md). Set `MEDIA_NINJA_URL` to point it at another server or the Vite UI.
+**TV**: one folder per show (add the year if there are several shows with that name), with
+episodes numbered `S01E02`, `1x02` or `Season 1 Episode 2`. Season folders (`Season 1`,
+`Specials`, `S01`) and disc folders (`Disc 2`, `Volume 1`) are optional. Multi-episode files
+(`S01E01-E02`) and year-numbered seasons (`S1937E13`) work too.
 
-`desktop-electron-legacy/` and `desktop-qt-legacy/` are kept for reference only (see [What's in this repo](#whats-in-this-repo)).
+```
+TV/
+  Star Trek The Next Generation (1987)/
+    Season 01/
+      Star Trek TNG S01E03 - The Naked Now.mkv
+```
 
-## Production on the server PC
+**Music**: tags come first (artist, album, title, track and disc number, year, genre, embedded
+cover); folder names fill in what's missing. `Artist/Album/NN - Title.ext` is the safe layout.
+Multi-disc albums can be one folder or `CD1` / `Disc 2` folders.
 
-The backend runs by itself from `%LOCALAPPDATA%\MediaNinja\current` (started when you log in by the
-"Media Ninja Server" task, restarted if it crashes), separate from the repo. Same data folder
-(`%APPDATA%\media-ninja`) and port as the dev server, so only one runs at a time.
+**Audio**: one folder per book or series, named from folders and file names (tags on spoken audio
+are too unreliable to trust). Parts play in natural order ("Part 2" before "Part 10"). The cover
+comes from an image in the folder or the files' embedded art, else from Open Library; you can also
+upload one.
+
+Files that don't match show up in **Settings → Unmatched**, where you can match them by hand or in
+bulk. **Fix match** on any title re-points it. Files ffprobe can't read show up under
+**Damaged**.
+
+## The apps
+
+| App | Platform | What it is | Docs |
+| --- | --- | --- | --- |
+| Web UI | Any browser | The full UI, including all server settings | [web/](web/) |
+| **Kage** desktop | Windows | The web UI in Electron, with mpv playing every file directly | [desktop-electron/README.md](desktop-electron/README.md) |
+| **Kage** mobile | Android (iOS later) | Movies and TV for phones and tablets; direct play with ExoPlayer, downloads | [kage-mobile/README.md](kage-mobile/README.md) |
+| **KageAmp** | Android | Music and audiobooks, Plexamp style; Android Auto, offline | [kageamp/README.md](kageamp/README.md) |
+| **Kage** TV | LG webOS | Packaged TV app | Planned: [kage-tv/PLAN.md](kage-tv/PLAN.md) |
+
+**Desktop** (Windows): `npm run setup:desktop` once (installs its packages and downloads mpv),
+then `npm run dev:desktop` to run it, or `npm run pack:desktop` to build
+`desktop-electron/dist/Kage-Setup-<version>.exe`. mpv ships inside the installer, so users install
+nothing else. The app connects to `MEDIA_NINJA_URL`, else the address in a `server.url` file next
+to the exe, else `http://127.0.0.1:18470`. Every file plays directly through mpv with hardware
+decoding; HDR goes out as HDR when Windows HDR is on.
+
+**Mobile apps** (Android): build an APK with `npm run build:apk` in `kage-mobile/` or `kageamp/`
+(JDK 17 and the Android SDK; details in each app's README), install it, and enter the server
+address (`http://<server-ip>:18470`) and your account on first launch. Both apps keep their own
+session, so signing out of one doesn't sign out the other.
+
+## Configuration
+
+Everything is set from the web UI (admin only) and saved by the server in the
+[data folder](#data-and-backups). There's no config file to write by hand and no `.env` file.
+
+The first time it starts, the server creates `config.json` with empty values:
+
+```json
+{ "port": 18470, "tmdbApiKey": "", "omdbApiKey": "", "ffmpegPath": "", "ffprobePath": "" }
+```
+
+- **API keys**: **Settings → Metadata sources** writes `tmdbApiKey` / `omdbApiKey`. Saved keys
+  are never sent back to the browser in full; the UI shows them masked.
+- **File-host accounts, archive passwords, download folders and search sites**: **Settings →
+  Downloader** and **Settings → Search sites**, saved in `downloads.json`.
+
+Environment variables override `config.json`. They're meant for containers and one-off runs: a
+variable set in a PowerShell window only lasts for that window, and the production logon task
+doesn't see it, so for a normal install use Settings. (The Metadata sources page shows whether the
+TMDB key comes from the environment or the file.)
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TMDB_API_KEY`, `OMDB_API_KEY` | from `config.json` | Metadata keys |
+| `MEDIA_NINJA_PORT` | `18470` | Server port |
+| `MEDIA_NINJA_DATA` | `%APPDATA%\media-ninja` | Data folder |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | from `PATH` | ffmpeg binaries |
+| `MN_YOUTUBE_DOWNLOADER_URL` | `http://localhost:3501` | youtube-downloader service for "Get album" |
+| `MEDIA_NINJA_SCAN_CONCURRENCY` | `8` | Files probed at once while scanning (max 32) |
+| `MEDIA_NINJA_FFMPEG_CONCURRENCY` | from CPU count | ffmpeg analysis jobs at once (max 32) |
+| `MEDIA_NINJA_GPU_UNITS` | `16` | GPU decode budget for detection, in 1080p streams (a 4K stream counts 4) |
+| `MEDIA_NINJA_URL` | `http://127.0.0.1:18470` | Desktop app only: which server it opens |
+
+## Scheduled tasks
+
+**Settings → Scheduled** lists the background tasks. Each can be turned on or off, set to
+nightly, weekly or monthly, or run now.
+
+| Task | Default | What it does |
+| --- | --- | --- |
+| Generate episode images | Nightly | Grabs a frame for episodes TMDB has no image for |
+| Detect intros | Nightly | Enables Skip intro (audio fingerprints across a season) |
+| Detect credits | Nightly | Starts Up next when the credits roll |
+| Detect recaps and previews | Off | Enables Skip recap / Skip preview; reads whole episodes, so it's slow |
+| Refresh metadata | Weekly | Airing shows weekly, everything else every 6 months |
+| Back up database | Nightly | Keeps the last 7 backups in the data folder |
+
+Music loudness is measured in the background on its own (new tracks are picked up every 30
+minutes).
+
+## Remote access and security
+
+Kage is meant for a home network. **Don't port-forward it to the internet.** To reach it from
+elsewhere, put the server PC and your devices on [Tailscale](https://tailscale.com) and use the
+server's Tailscale address in the apps. Tailscale encrypts the traffic, so plain `http://` is
+fine.
+
+What the server already does: admin profiles need a password to switch into, login and setup are
+rate limited (5 per minute per address and per account), first-run setup only works from the local
+machine or a private / Tailscale address, cross-origin requests only get credentials from the
+server's own origin, and image paths are checked against path traversal.
+
+Also worth doing: allow port 18470 only on Private networks in Windows Firewall, and back up the
+data folder. The full plan, including sharing the server with a Tailscale user outside your
+tailnet and the session work still to do: [server/REMOTE-ACCESS-PLAN.md](server/REMOTE-ACCESS-PLAN.md).
+
+## Running in production
+
+### On the server PC (Windows)
+
+The production server runs from its own copy in `%LOCALAPPDATA%\MediaNinja\current`, separate from
+the repo. A small tray program started by the "Media Ninja Server" logon task keeps it running
+(hidden node, log file, restart after a crash). Production and development use the same data folder
+and port, so only one runs at a time.
 
 ```powershell
-npm run server:stop        # before developing; then npm run dev (or the VS Code dev task)
-npm run server:deploy      # after testing: build, copy, restart (goes back if it won't start)
+npm run server:stop        # before developing; then npm run dev
+npm run server:deploy      # after testing: build, copy, restart (rolls back if it won't start)
 npm run server:rollback    # back to the previous version
 npm run server:start       # start again without deploying
 npm run server:status      # what's running, which version
@@ -252,24 +277,142 @@ npm run server:status      # what's running, which version
 The same steps are VS Code tasks ("Backend Dev · …", "Backend Production · …"). Details:
 `scripts/backend-prod.ps1`.
 
-## Production (Windows, another PC)
+### On another Windows PC
 
-`npm run pack` builds a deployable tree (no git repo, no TypeScript):
-
-- `release/media-ninja/` — run from here
-- `release/media-ninja-0.1.0-win-x64.zip` — copy that file to another PC
-
-The target machine still needs **Node 20+** and a **full ffmpeg** on `PATH`. Database, keys, and posters stay in `%APPDATA%\media-ninja`, not in the zip.
+`npm run pack` builds a deployable folder and zip (no git repo, no TypeScript) in `release/`:
 
 ```powershell
 npm run pack
-Expand-Archive .\release\media-ninja-0.1.0-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\MediaNinja"
+# copy release\media-ninja-<version>-win-x64.zip to the other PC, then:
+Expand-Archive .\media-ninja-<version>-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\MediaNinja"
 cd $env:LOCALAPPDATA\MediaNinja
 .\scripts\install-backend-autostart.ps1
 ```
 
-That registers the logon task against the extracted copy, not the git checkout. Electron is a client of `http://127.0.0.1:18470` and is not inside this zip.
+The target PC needs Node 20+ and a full ffmpeg ([Install ffmpeg](#install-ffmpeg)). That registers the logon task against
+the extracted copy. Data stays in that PC's `%APPDATA%\media-ninja`; the zip holds none.
 
-## Data
+### Docker (Linux, unmaintained)
 
-Library database, posters, and transcode temps live in `%APPDATA%\media-ninja` unless `MEDIA_NINJA_DATA` is set.
+`Dockerfile` and `docker-compose.yml` build a Linux image (data in a `/data` volume, keys from
+`TMDB_API_KEY` / `OMDB_API_KEY`, library folders mounted read-only at the same paths you enter in
+Settings). `Dockerfile.ffmpeg` and `docker-compose.ffmpeg*.yml` are an older ffmpeg-only container.
+None of these are used or tested; treat them as a starting point.
+
+## Data and backups
+
+Everything the server writes lives in `%APPDATA%\media-ninja` (or `MEDIA_NINJA_DATA`):
+
+| Path | Contents |
+| --- | --- |
+| `media-ninja.sqlite` | The library database: titles, files, accounts, watch history |
+| `config.json`, `downloads.json` | Settings, **including API keys and file-host passwords** |
+| `backups/` | Nightly database backups (last 7) |
+| `images/`, `image-cache/` | Posters, artwork, episode stills, resized images |
+| `fingerprints/`, `audio-cache/` | Intro / credits detection data (`audio-cache` can grow large) |
+| `transcode/` | Temporary transcodes, deleted after playback |
+| `downloads/` | Default download folder |
+| `logs/` | Server logs |
+
+Back up this folder; the repo holds no data. Keep it private: it contains keys and passwords.
+
+Scanning only reads your media folders; artwork and analysis go to the data folder. New files are
+written into library folders only by downloads, the inbox and "Get album". Deleting a title from
+the UI moves its files (and their subtitle / artwork sidecars) to the Windows Recycle Bin, and
+refuses on drives that have no Recycle Bin rather than deleting for good.
+
+## Development
+
+### Repository layout
+
+| Folder | What it is | Status |
+| --- | --- | --- |
+| [`server/`](server/) | The backend: NestJS + TypeORM on SQLite (`better-sqlite3`) | Active |
+| [`web/`](web/) | The web UI: React 18, Vite, Tailwind, zustand. Also the UI inside the desktop app | Active |
+| [`shared/`](shared/) | `@media-ninja/shared`: API types and a token API client, TypeScript source with no build step | Active |
+| [`desktop-electron/`](desktop-electron/) | **Kage** for Windows: Electron + mpv | Active: **the** desktop app |
+| [`kage-mobile/`](kage-mobile/) | **Kage** for Android phones and tablets: Expo + a Kotlin ExoPlayer module | Active |
+| [`kageamp/`](kageamp/) | **KageAmp**: Expo + a Kotlin Media3 audio engine | Active |
+| [`kage-tv/`](kage-tv/) | LG webOS TV app | Plan only |
+| [`scripts/`](scripts/) | PowerShell production scripts and the tray program (`tray/MediaNinjaTray.cs`) | Active |
+| [`desktop-electron-legacy/`](desktop-electron-legacy/) | First Electron app (played through `<video>`, no mpv) | Reference only |
+| [`desktop-qt-legacy/`](desktop-qt-legacy/) | Qt 6 + libmpv desktop app, dropped over QtWebEngine rendering bugs on NVIDIA | Reference only |
+
+The root npm workspaces are `server`, `web`, `shared` and `desktop-electron-legacy`. The desktop and
+mobile apps sit outside them with their own lockfiles (Expo needs React 19; `web/` is on React 18)
+and use `shared/` through `file:../shared`. Change an API type in `shared/` and every client sees
+it.
+
+### Server modules (`server/src/`)
+
+- `library`, `scan`: library folders, scanning, matching, TMDB pages for titles not in the
+  library, person credits.
+- `access`: per-library access. A title is hidden from a member when all its files are in
+  libraries they can't see.
+- `metadata`: TMDB, OMDb, MusicBrainz, image cache.
+- `playback`, `ffmpeg`: range-request streaming (direct play) and transcode / HLS.
+- `trailer`: a server-hosted YouTube embed page (`youtube-nocookie.com` only, strict CSP), framed by
+  the web UI and opened in a WebView by kage-mobile.
+- `music`: the music API, radio and moods, similar artists (Deezer), lyrics (tags or LRCLIB),
+  loudness, soundtrack linking and suggestions (Deezer, Wikidata).
+- `music-download`: the "Get album" queue. It pauses by itself when the youtube-downloader service
+  is down (and resumes when it's back), when YouTube refuses it, or when the library drive fails.
+- `audio`: spoken-audio collections and covers (Open Library).
+- `tasks`: scheduled tasks; intro / credits / recap detection (fingerprints and frame matching).
+- `download`: file-host downloads, extraction, the inbox, search sites.
+- `auth`, `activity`: accounts, sessions, rate limiting, the activity log.
+
+### Web player engines (`web/src/player/`)
+
+- `htmlEngine.ts`: in a browser, a `<video>` element with direct play or the server's HLS (hls.js).
+- `nativeEngine.ts`: in the desktop app, hands playback to mpv and makes the page see-through so
+  the React controls draw over the video (`window.mediaNinja.player` bridge).
+
+### Commands
+
+```powershell
+npm run dev                # server (watch mode) + Vite
+npm run build              # server and web
+npm run lint               # server and web
+npm test -w server         # server tests (node:test)
+npm run dev:desktop        # desktop app against http://127.0.0.1:18470
+npm run dev:desktop:watch  # same, restarting when desktop-electron/src changes
+npm run pack:desktop       # Windows installer
+```
+
+Audible import (from `server/`):
+`node scripts/libation-import.mjs [--dry-run] [--books <Libation Books folder>] [--dest <Audio library folder>]`.
+
+The repo includes VS Code tasks (`.vscode/tasks.json`) for all of the above, the KageAmp and
+kage-mobile builds, and production deploys.
+
+## Troubleshooting
+
+- **"TMDB API key is not set"**: add it in Settings → Metadata sources (or set `TMDB_API_KEY`).
+- **ffmpeg not found, or HDR / tone-mapping errors**: install a full build ([Install ffmpeg](#install-ffmpeg))
+  and put it on `PATH`, or set `FFMPEG_PATH` / `FFPROBE_PATH`. Settings → Server shows what the
+  server found.
+- **Port 18470 already in use**: the production server is probably running; `npm run server:stop`
+  before `npm run dev`.
+- **UI changes don't show on `:18470`**: that port serves the built `web/dist`; run
+  `npm run build -w web`, or use the Vite UI on `:5173`.
+- **The desktop app starts as plain Node from a VS Code terminal**: VS Code sets
+  `ELECTRON_RUN_AS_NODE`; use `npm run dev:desktop`, which clears it.
+- **A file isn't recognized**: check its name against
+  [Organizing your libraries](#organizing-your-libraries), then match it in Settings → Unmatched.
+- **A scan didn't remove missing files**: when many files vanish from one folder at once (50+, or a
+  quarter of it), the scan assumes a disconnected or remapped drive and removes nothing. Reconnect
+  the drive, or fix the library path.
+- **"Get album" is paused**: the youtube-downloader service isn't running, or YouTube is refusing
+  its yt-dlp version (rebuild the service with a newer yt-dlp). The queue resumes by itself once the
+  service answers again.
+
+## Credits
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Metadata and artwork also
+come from OMDb, MusicBrainz, Deezer, Wikidata, Open Library and LRCLIB.
+
+Playback is built on [mpv](https://mpv.io) (the desktop installer bundles a
+[shinchiro build](https://github.com/shinchiro/mpv-winbuild-cmake), GPL),
+[ffmpeg](https://ffmpeg.org), [AndroidX Media3 / ExoPlayer](https://github.com/androidx/media) and
+[hls.js](https://github.com/video-dev/hls.js).
