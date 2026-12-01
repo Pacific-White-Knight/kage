@@ -69,8 +69,6 @@ export const TmdbSeriesDetailPage = () => {
         posterUrl={show.posterUrl}
         credit={(
           <TitleCredit
-            creators={show.creators}
-            creatorLinks={show.creatorLinks}
             directors={show.directors}
             directorLinks={show.directorLinks}
             composers={show.composers}

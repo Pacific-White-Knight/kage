@@ -165,8 +165,6 @@ export const SeriesDetailPage = () => {
         posterUrl={series.posterUrl}
         credit={(
           <TitleCredit
-            creators={series.creators}
-            creatorLinks={series.creatorLinks}
             directors={series.directors}
             directorLinks={series.directorLinks}
             composers={series.composers}

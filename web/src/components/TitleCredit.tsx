@@ -24,18 +24,15 @@ const PeopleLinks = ({ people }: { people: IPersonLink[] }) => (
 const asLinks = (names?: string[]) => (names || []).map((name) => ({ id: null, name }));
 
 /**
- * The hero's credit line: "Created by A · Directed by B · Music by C", names linking to their
- * person pages. Plain names (no ids, e.g. an older payload) still show, unlinked.
+ * The hero's credit line: "Directed by A · Music by B", names linking to their person pages.
+ * Plain names (no ids, e.g. an older payload) still show, unlinked.
  */
-export const TitleCredit = ({ creators, creatorLinks, directors, directorLinks, composers }: {
-  creators?: string[];
-  creatorLinks?: IPersonLink[];
+export const TitleCredit = ({ directors, directorLinks, composers }: {
   directors?: string[];
   directorLinks?: IPersonLink[];
   composers?: IPersonLink[];
 }) => {
   const groups: Array<[string, IPersonLink[]]> = [
-    ['Created by', creatorLinks?.length ? creatorLinks : asLinks(creators)],
     ['Directed by', directorLinks?.length ? directorLinks : asLinks(directors)],
     ['Music by', composers || []],
   ];
@@ -43,14 +40,16 @@ export const TitleCredit = ({ creators, creatorLinks, directors, directorLinks, 
     .filter(([, people]) => people.length)
     .map(([label, people]) => <span key={label}>{label} <PeopleLinks people={people} /></span>);
   if (!parts.length) return null;
+  // Each group is its own flex item, so a narrow window moves a whole "Directed by A, B" to the
+  // next line instead of breaking it word by word; a group longer than the line still wraps inside.
   return (
-    <>
+    <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
       {parts.map((part, index) => (
         <Fragment key={index}>
-          {index ? <span className="mx-2.5 text-[#4A4943]" aria-hidden>·</span> : null}
+          {index ? <span className="text-[#4A4943]" aria-hidden>·</span> : null}
           {part}
         </Fragment>
       ))}
-    </>
+    </span>
   );
 };
