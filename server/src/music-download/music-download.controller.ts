@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { AdminGuard } from '../auth/admin.guard';
 import { AuthGuard } from '../auth/auth.guard';
 import { MusicDownloadService } from './music-download.service';
 import { YOUTUBE_DOWNLOADER_URL, youtubeDownloaderHealthy } from './youtube-downloader.client';
+import { youtubeCookiesRemove, youtubeCookiesSave, youtubeCookiesStatus } from './youtube-cookies';
 
 /** Music downloads from YouTube (admins): queue a Deezer album, follow it, retry, forget. */
 @Controller('api/music-downloads')
@@ -48,6 +49,23 @@ export class MusicDownloadController {
   @Post('album')
   albumQueue(@Body() body: { deezerAlbumId?: unknown; target?: unknown }) {
     return this.downloads.albumQueue(Number(body?.deezerAlbumId), body?.target === 'music' ? 'music' : 'soundtrack');
+  }
+
+  /** The signed-in YouTube session (Settings > Downloader): whether it's set, never its contents. */
+  @Get('youtube-cookies')
+  cookiesStatus() {
+    return youtubeCookiesStatus();
+  }
+
+  /** { text }: a cookies.txt (Netscape) exported from a browser signed in to YouTube. */
+  @Put('youtube-cookies')
+  cookiesSave(@Body() body: { text?: unknown }) {
+    return youtubeCookiesSave(typeof body?.text === 'string' ? body.text.slice(0, 2_000_000) : '');
+  }
+
+  @Delete('youtube-cookies')
+  cookiesRemove() {
+    return youtubeCookiesRemove();
   }
 
   @Post('resume')

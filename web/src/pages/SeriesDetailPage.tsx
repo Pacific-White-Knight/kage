@@ -31,6 +31,40 @@ const episodePlayTo = (episode: IEpisode, fileId?: string) => {
   return episode.playback.positionSeconds > 8 ? `/play/${file.id}?start=${Math.floor(episode.playback.positionSeconds)}` : `/play/${file.id}`;
 };
 
+
+type EpisodeLayout = 'rows' | 'grid';
+/** Seasons this long open as a grid unless the show's layout was picked. */
+const GRID_FROM_EPISODES = 20;
+const layoutKey = (seriesId: string) => `mn-episode-layout:${seriesId}`;
+const layoutLoad = (seriesId: string): EpisodeLayout | null => {
+  try {
+    const value = localStorage.getItem(layoutKey(seriesId));
+    return value === 'rows' || value === 'grid' ? value : null;
+  } catch { return null; }
+};
+
+/** Rows / Grid switch for a season's episodes. */
+const EpisodeLayoutToggle = ({ value, onChange }: { value: EpisodeLayout; onChange: (value: EpisodeLayout) => void }) => (
+  <div className="flex gap-0.5 rounded-lg border border-line bg-surface-1 p-[3px]">
+    {([
+      ['rows', 'Rows', <svg key="r" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><rect x="3" y="4" width="6" height="5" rx="1" /><rect x="3" y="15" width="6" height="5" rx="1" /><path d="M13 6.5h8M13 17.5h8" /></svg>],
+      ['grid', 'Grid', <svg key="g" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><rect x="3" y="4" width="7.5" height="7" rx="1" /><rect x="13.5" y="4" width="7.5" height="7" rx="1" /><rect x="3" y="14" width="7.5" height="7" rx="1" /><rect x="13.5" y="14" width="7.5" height="7" rx="1" /></svg>],
+    ] as Array<[EpisodeLayout, string, JSX.Element]>).map(([key, label, icon]) => (
+      <button
+        key={key}
+        type="button"
+        title={label}
+        aria-pressed={value === key}
+        className="flex h-7 w-8 items-center justify-center rounded-[5px] hover:text-text-1"
+        style={{ background: value === key ? '#26262D' : 'transparent', color: value === key ? '#F2F0EB' : '#85837D' }}
+        onClick={() => onChange(key)}
+      >
+        {icon}
+      </button>
+    ))}
+  </div>
+);
+
 export const SeriesDetailPage = () => {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
@@ -45,6 +79,8 @@ export const SeriesDetailPage = () => {
   /** null while loading: the row holds its place with a skeleton. */
   const [similar, setSimilar] = useState<ISeriesCard[] | null>(null);
   const [seasonIndex, setSeasonIndex] = useState(0);
+  /** Rows / grid picked for this show (null: by the season's length). */
+  const [layoutPick, setLayoutPick] = useState<{ seriesId: string; value: EpisodeLayout | null }>({ seriesId: '', value: null });
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
@@ -139,6 +175,13 @@ export const SeriesDetailPage = () => {
   const titleWatched = !next;
   const leftHere = season ? season.episodes.filter((episode) => !episode.playback.watched).length : 0;
   const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
+  // Long seasons open as a grid, short ones as rows, unless a layout was picked for this show.
+  const layoutPicked = layoutPick.seriesId === series.id ? layoutPick.value : layoutLoad(series.id);
+  const layout: EpisodeLayout = layoutPicked ?? ((season?.episodes.length || 0) >= GRID_FROM_EPISODES ? 'grid' : 'rows');
+  const layoutSet = (value: EpisodeLayout) => {
+    setLayoutPick({ seriesId: series.id, value });
+    try { localStorage.setItem(layoutKey(series.id), value); } catch { /* private mode: this visit only */ }
+  };
   const seasonName = season ? season.title || `Season ${season.seasonNumber}` : '';
 
   // Every episode's intro or credits decided again now (after a detection fix, or a bad result).
@@ -165,8 +208,6 @@ export const SeriesDetailPage = () => {
         posterUrl={series.posterUrl}
         credit={(
           <TitleCredit
-            creators={series.creators}
-            creatorLinks={series.creatorLinks}
             directors={series.directors}
             directorLinks={series.directorLinks}
             composers={series.composers}
@@ -273,7 +314,7 @@ export const SeriesDetailPage = () => {
                   })}
                 </div>
                 <div className="ml-auto flex items-center pb-2">
-                  <span className="whitespace-nowrap font-mono text-xs text-text-3">{season.episodes.length} episodes</span>
+                  <EpisodeLayoutToggle value={layout} onChange={layoutSet} />
                 </div>
               </div>
             ) : (
@@ -308,10 +349,68 @@ export const SeriesDetailPage = () => {
                   <span className="font-mono text-xs text-text-3">
                     {season.episodes.length} episodes{leftHere ? ` · ${leftHere} unwatched` : ' · watched'}
                   </span>
+                  <div className="ml-auto self-center">
+                    <EpisodeLayoutToggle value={layout} onChange={layoutSet} />
+                  </div>
                 </div>
               </div>
             )}
 
+            {layout === 'grid' ? (
+              <div className="grid gap-x-4 gap-y-6" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
+                {season.episodes.map((episode) => {
+                  const isNext = next?.episode.id === episode.id;
+                  const file = (isNext && fileId && episode.files.find((row) => row.id === fileId))
+                    || filesByQuality(episode.files)[0]
+                    || episode.files[0];
+                  const hasProgress = isNext && inProgress;
+                  const ratio = progressRatio(episode.playback.positionSeconds, episode.playback.durationSeconds);
+                  const minutes = file?.duration ? Math.max(1, Math.round(file.duration / 60)) : series.runtime;
+                  const watched = episode.playback.watched;
+                  return (
+                    <Link key={episode.id} to={`/episodes/${episode.id}`} className="flex min-w-0 flex-col gap-2.5 text-text-1 hover:text-text-1">
+                      <VideoThumb
+                        title={episode.title}
+                        imageUrl={episode.stillUrl}
+                        imageWidth={320}
+                        playTo={episodePlayTo(episode, isNext ? fileId : undefined)}
+                        progress={hasProgress ? ratio : 0}
+                        className={isNext ? 'outline outline-1 -outline-offset-1 outline-accent/40' : ''}
+                      >
+                        <span className="absolute left-2.5 top-2 rounded bg-[#0B0B0Daa] px-1.5 py-0.5 font-mono text-xs font-medium text-text-1">{episode.episodeNumber}</span>
+                        {isNext ? (
+                          <span className="absolute bottom-3 left-2.5 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-on">UP NEXT</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          title={watched ? 'Mark unwatched' : 'Mark watched'}
+                          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full border text-xs hover:border-[#85837D]"
+                          style={{
+                            background: watched ? '#0B0B0Dcc' : '#0B0B0D99',
+                            borderColor: watched ? '#3DD68C66' : '#2E2E36',
+                            color: watched ? '#3DD68C' : '#85837D',
+                          }}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            void putJson('/api/watched', { itemKind: 'episode', itemId: episode.id, watched: !watched }).then(load);
+                          }}
+                        >
+                          ✓
+                        </button>
+                      </VideoThumb>
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <span title={episode.title} className="truncate text-sm font-semibold">{episode.title}</span>
+                        <span className="truncate font-mono text-[11px] text-text-3">
+                          {[`S${season.seasonNumber} · E${episode.episodeNumber}`, minutes ? runtimeLabel(minutes) : '', hasProgress ? timeLeftLabel(episode.playback.positionSeconds, episode.playback.durationSeconds) : ''].filter(Boolean).join(' · ')}
+                        </span>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
+            {layout !== 'grid' ? (
             <div className="flex flex-col gap-1">
               {season.episodes.map((episode) => {
                 const isNext = next?.episode.id === episode.id;
@@ -380,6 +479,7 @@ export const SeriesDetailPage = () => {
                 );
               })}
             </div>
+            ) : null}
           </section>
         ) : null}
 

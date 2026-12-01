@@ -41,11 +41,14 @@ export interface IYouTubePick {
 }
 
 /** Best match, or null when nothing is clearly the same track. */
-export const youtubePick = (results: IYouTubeResult[], want: ITrackWanted): IYouTubePick | null => {
+export const youtubePick = (results: IYouTubeResult[], want: ITrackWanted): IYouTubePick | null => youtubeRank(results, want)[0] || null;
+
+/** Every upload that is clearly the same track, best first (the next one when the best won't download). */
+export const youtubeRank = (results: IYouTubeResult[], want: ITrackWanted): IYouTubePick[] => {
   const words = titleCore(want.title).split(' ').filter((word) => word.length > 1 || /\d/.test(word));
   const wantedNorm = norm(want.title);
   const artists = [want.artist, want.albumArtist].map(norm).filter(Boolean);
-  let best: IYouTubePick | null = null;
+  const picks: IYouTubePick[] = [];
   for (const result of results) {
     const title = norm(result.title);
     const channel = norm(result.channel || '');
@@ -64,9 +67,9 @@ export const youtubePick = (results: IYouTubeResult[], want: ITrackWanted): IYou
     if (artists.some((artist) => artist && (channel.includes(artist) || title.includes(artist)))) score += 2;
     if (/\bofficial audio\b/.test(title)) score += 1;
     if (/\b(official (music )?video|music video)\b/.test(title)) score -= 1;
-    if (score >= 4 && (!best || score > best.score)) best = { result, score };
+    if (score >= 4 && !picks.some((pick) => pick.result.videoId === result.videoId)) picks.push({ result, score });
   }
-  return best;
+  return picks.sort((a, b) => b.score - a.score);
 };
 
 /**

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Kage</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img class="mark" src="icons/icon-32.png" width="22" height="22" alt="">
+    <span class="logo">Kage</span>
+    <span id="who" class="who"></span>
+  </header>
+
+  <!-- Not signed in to Kage yet: the server and an admin account (shown once). -->
+  <form id="signin" hidden>
+    <p class="note">Sign in to your Kage server once. The extension keeps a session token, not your password.</p>
+    <label>Server address<input id="server" type="url" placeholder="Server address" autocomplete="url"></label>
+    <label>Username<input id="username" type="text" placeholder="Username" autocomplete="username"></label>
+    <label>Password<input id="password" type="password" placeholder="Password" autocomplete="current-password"></label>
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+
+  <!-- Signed in: send this window's YouTube session. -->
+  <section id="send" hidden>
+    <h1>YouTube session</h1>
+    <p id="where" class="note"></p>
+    <button id="sendBtn" type="button" class="primary">Send YouTube session to Kage</button>
+    <button id="signout" type="button" class="link">Sign out of Kage</button>
+  </section>
+
+  <p id="status" class="status" role="status"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

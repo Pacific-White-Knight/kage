@@ -14,9 +14,9 @@ import { soundtrackCoreTitle } from '../music/soundtrack-link';
 import { LibraryJobService } from '../scan/library-job.service';
 import { ScanService } from '../scan/scan.service';
 import {
-  YouTubeDownloaderError, YouTubeFailureKind, youtubeAudio, youtubeDownloaderHealthy, youtubePlaylist, youtubeSearch,
+  YouTubeDownloaderError, YouTubeFailureKind, ageRestricted, youtubeAudio, youtubeDownloaderHealthy, youtubePlaylist, youtubeSearch,
 } from './youtube-downloader.client';
-import { youtubePick, youtubeTrackTitle } from './youtube-match';
+import { IYouTubePick, youtubeRank, youtubeTrackTitle } from './youtube-match';
 
 const run = promisify(execFile);
 const DEEZER = 'https://api.deezer.com';
@@ -391,26 +391,65 @@ export class MusicDownloadService implements OnModuleInit, OnModuleDestroy {
         this.scanSoon(row);
         return;
       }
-      let videoId = row.youtubeId;
-      if (row.groupId.startsWith('yt-playlist:') && videoId) {
-        // A playlist's track: its video is known.
-        await save({ status: 'downloading', attempts: row.attempts + 1 });
+      const want = { title: row.title, artist: row.artist, albumArtist: row.albumArtist, duration: row.duration };
+      /** Uploads of this track found by searching (same title words and length), best first. */
+      const searchRanked = async (): Promise<IYouTubePick[]> => {
+        let ranked = youtubeRank(await youtubeSearch(`${row.artist} - ${row.title}`), want);
+        if (!ranked.length && row.albumArtist !== row.artist) ranked = youtubeRank(await youtubeSearch(`${row.albumArtist} ${row.title}`), want);
+        if (!ranked.length) ranked = youtubeRank(await youtubeSearch(`${row.title} ${row.artist} topic`), want);
+        return ranked;
+      };
+      const asCandidate = (pick: IYouTubePick) => ({ videoId: pick.result.videoId, title: pick.result.title });
+
+      // A playlist's track: its video is known. Otherwise search; the next-best upload is tried
+      // when one is age-restricted (only a signed-in account could download it).
+      const fromPlaylist = row.groupId.startsWith('yt-playlist:') && Boolean(row.youtubeId);
+      let candidates: Array<{ videoId: string; title: string | null }>;
+      if (fromPlaylist) {
+        candidates = [{ videoId: row.youtubeId as string, title: row.youtubeTitle }];
       } else {
         await save({ status: 'searching', attempts: row.attempts + 1 });
-        const want = { title: row.title, artist: row.artist, albumArtist: row.albumArtist, duration: row.duration };
-        let pick = youtubePick(await youtubeSearch(`${row.artist} - ${row.title}`), want);
-        if (!pick && row.albumArtist !== row.artist) pick = youtubePick(await youtubeSearch(`${row.albumArtist} ${row.title}`), want);
-        if (!pick) pick = youtubePick(await youtubeSearch(`${row.title} ${row.artist} topic`), want);
-        if (!pick) {
+        candidates = (await searchRanked()).slice(0, 3).map(asCandidate);
+        if (!candidates.length) {
           await save({ status: 'failed', error: 'No matching upload on YouTube (same title and length)' });
           this.scanSoon(row);
           return;
         }
-        videoId = pick.result.videoId;
-        await save({ status: 'downloading', youtubeId: pick.result.videoId, youtubeTitle: pick.result.title });
       }
-      const audio = await youtubeAudio(`https://www.youtube.com/watch?v=${videoId}`);
-      await this.fileWrite(row, audio.buffer, audio.ext, videoId as string, dest);
+      let searched = !fromPlaylist;
+      let audio: Awaited<ReturnType<typeof youtubeAudio>> | null = null;
+      let videoId = '';
+      for (let i = 0; i < candidates.length && !audio; i += 1) {
+        const candidate = candidates[i];
+        await save({
+          status: 'downloading',
+          youtubeId: candidate.videoId,
+          youtubeTitle: candidate.title,
+          ...(i === 0 && fromPlaylist ? { attempts: row.attempts + 1 } : null),
+        });
+        try {
+          audio = await youtubeAudio(`https://www.youtube.com/watch?v=${candidate.videoId}`);
+          videoId = candidate.videoId;
+        } catch (err) {
+          if (!ageRestricted(err)) throw err;
+          this.logger.log(`${row.artist} - ${row.title}: ${candidate.videoId} is age-restricted, trying another upload`);
+          // The playlist's own upload is age-restricted: look for the same track elsewhere.
+          if (!searched) {
+            searched = true;
+            const others = (await searchRanked()).filter((pick) => !candidates.some((c) => c.videoId === pick.result.videoId));
+            candidates.push(...others.slice(0, 3).map(asCandidate));
+          }
+        }
+      }
+      if (!audio) {
+        await save({
+          status: 'failed',
+          error: 'Age-restricted on YouTube: every matching upload needs a signed-in account',
+        });
+        this.scanSoon(row);
+        return;
+      }
+      await this.fileWrite(row, audio.buffer, audio.ext, videoId, dest);
       await save({ status: 'done', filePath: dest, error: null });
       this.scanSoon(row);
     } catch (err) {

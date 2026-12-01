@@ -24,7 +24,7 @@ import { EpisodeDetailPage } from './pages/EpisodeDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { TvPage } from './pages/TvPage';
-import { VideoPlayerPage } from './pages/VideoPlayerPage';
+import { PlayRoute } from './pages/PlayRoute';
 
 export const App = () => {
   const { ready, setupRequired, user, profilePicked, hydrate } = useAuth();
@@ -66,7 +66,7 @@ export const App = () => {
         <Route path="/audio/:id" element={<AudioCollectionPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/people/:id" element={<PersonPage />} />
-        <Route path="/play/:fileId" element={<VideoPlayerPage />} />
+        <Route path="/play/:fileId" element={<PlayRoute />} />
         {admin ? <Route path="/unmatched" element={<Navigate to={{ pathname: '/settings', hash: 'unmatched' }} replace />} /> : null}
         {admin ? <Route path="/downloads" element={<DownloadsPage />} /> : null}
         {admin ? <Route path="/settings" element={<SettingsPage />} /> : null}

@@ -342,6 +342,18 @@ ipcMain.handle('player-subtitle-lift', (_e, share) => {
   subtitleLift = next;
   subtitlesApply();
 });
+// The page's mini player (dock): mpv draws the video only in that part of the window (margins as
+// shares of the window's width / height) and hides subtitles, which it would otherwise place across
+// the whole window, mostly under the page. null: the whole window again.
+ipcMain.handle('player-dock', (_e, rect) => {
+  const r = rect && typeof rect === 'object' ? rect : null;
+  const share = (value) => Math.max(0, Math.min(0.95, Number(value) || 0));
+  mpv.set('video-margin-ratio-left', r ? share(r.left) : 0);
+  mpv.set('video-margin-ratio-right', r ? share(r.right) : 0);
+  mpv.set('video-margin-ratio-top', r ? share(r.top) : 0);
+  mpv.set('video-margin-ratio-bottom', r ? share(r.bottom) : 0);
+  mpv.set('sub-visibility', !r);
+});
 ipcMain.handle('display-info', () => {
   const d = screen.getDisplayMatching(win.getBounds());
   const hwnd = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
