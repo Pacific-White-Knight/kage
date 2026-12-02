@@ -14,6 +14,10 @@ still in code identifiers (`@media-ninja/shared`, `MEDIA_NINJA_URL`, `%APPDATA%\
 - **Movies and TV**: scanning and matching (Fix match, bulk match, Unmatched and Damaged lists),
   TMDB metadata, OMDb ratings, cast and person pages, collections, trailers, multiple versions,
   "more like this", and pages for titles that aren't in the library yet.
+- **Connect to Providers**: sign in a store (Amazon, Xfinity, DirecTV, Apple TV, Fandango at Home,
+  Google TV, Microsoft) and import the movies and shows you own there. Matched titles join Movies
+  and TV the same way a library folder does. Kage stores the account name, not the store password,
+  and does not play the store's stream. Watch opens that store.
 - **Playback**: direct play of the original file wherever possible (mpv in the desktop app,
   ExoPlayer on Android), transcode / HLS for browsers that can't. Intro, credits, recap and preview
   detection with skip buttons, chapter titles, subtitles, a post-play screen, resume across devices.
@@ -61,6 +65,9 @@ What it owns (one folder per module in `server/src/`):
 - **Libraries and scanning** (`library`, `scan`): library folders (Movies, TV, Music, Mixed,
   Audio), file scanning, matching files to movies / shows / episodes, TMDB pages for titles not in
   the library, person credits.
+- **Connect to Providers** (`providers`): a signed-in store's titles, matched on TMDB and filed as
+  movies and shows. The account name is stored; the store password is not, and the store's video
+  is not fetched.
 - **Library access** (`access`): a library is shared with everyone (the default) or restricted to
   admins and chosen members. A title is hidden from a member when all of its files are in libraries
   they can't see.
@@ -95,8 +102,8 @@ deploys are below under "Production on the server PC".
 React 18, Vite, Tailwind, zustand. Home, Movies, TV, Music, Audio, Search, Downloads, detail pages
 (movie, series, episode, album, playlist, person, and TMDB titles not in the library), the video
 player, the music and spoken-audio players, and the server's settings (libraries and who can see
-them, Unmatched, Damaged, scheduled tasks, activity log, metadata sources, downloader, search sites,
-playback, server, accounts). In development Vite serves it on `:5173` and proxies the API;
+them, Connect to Providers, Unmatched, Damaged, scheduled tasks, activity log, metadata sources,
+downloader, search sites, playback, server, accounts). In development Vite serves it on `:5173` and proxies the API;
 otherwise the server serves `web/dist` on `:18470` (rebuild `web/` after UI changes if you're
 testing through `:18470`).
 

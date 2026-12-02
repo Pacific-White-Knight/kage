@@ -7,6 +7,7 @@ import { DownloaderSettings } from '../components/DownloaderSettings';
 import { SearchSourcesSettings } from '../components/SearchSourcesSettings';
 import { Menu } from '../components/Menu';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
+import { ProvidersSettings } from '../components/ProvidersSettings';
 import { hourLabel, LibraryBar, libraryBarShown, RunTicks, taskStatusLine } from '../components/TaskRuns';
 import { Toggle } from '../components/Toggle';
 import { soundtrackSuggestionsSet, useSoundtrackSuggestions } from '../lib/soundtrack-prefs';
@@ -18,10 +19,11 @@ import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
 import { BusyLabel } from '../components/BusyLabel';
 
-type SettingsTab = 'libraries' | 'downloader' | 'sources' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'providers' | 'downloader' | 'sources' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
+  { id: 'providers', label: 'Connect to Providers' },
   { id: 'unmatched', label: 'Unmatched' },
   { id: 'damaged', label: 'Damaged' },
   { id: 'tasks', label: 'Scheduled' },
@@ -494,7 +496,7 @@ export const SettingsPage = () => {
     <div className="settings-page px-10 pb-24 pt-10">
       <h1 className="mb-10 font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Settings</h1>
       <div className="flex flex-wrap items-start gap-14">
-        <nav className="sticky top-24 flex w-[200px] shrink-0 flex-col gap-0.5">
+        <nav className="sticky top-24 flex w-[232px] shrink-0 flex-col gap-0.5">
           {TABS.map((item) => {
             const on = tab === item.id;
             const badge = item.id === 'libraries' && libraryScanning
@@ -851,6 +853,8 @@ export const SettingsPage = () => {
               {jobMessage ? <p className="mt-3 text-sm text-danger">{jobMessage}</p> : null}
             </section>
           ) : null}
+
+          {tab === 'providers' ? <ProvidersSettings /> : null}
 
           {tab === 'unmatched' ? (
             <UnmatchedSection

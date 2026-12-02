@@ -117,6 +117,7 @@ export const MovieDetailPage = () => {
         genres={movie.genres}
         playLabel={resume ? 'Resume' : 'Play'}
         playTo={playTo}
+        stores={movie.stores}
         versions={versions}
         selectedVersionId={file?.id}
         onSelectVersion={setFileId}

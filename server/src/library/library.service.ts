@@ -33,6 +33,7 @@ import {
   collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsFromRaw, relatedFieldsJson, relatedFieldsParse, relatedRank,
 } from './related';
 import { IProviderPerson, providerListFields, providerListFieldsFromRaw } from './provider-fields';
+import { storesByColumn, storesForItem } from '../providers/store-links';
 import { actingCreditsOnly, alsoKnownAsPick, creditsByDate, musicCrewNames, titleCrewLinks, IPersonRole, personCreditsGroup, personLocalCredit } from './person-credits';
 import {
   IPersonCredit, ISearchQuickResult, likePattern, peopleGroup, rankGroup, runtimeText, searchNeedle,
@@ -711,8 +712,13 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   /** Paged, filtered, sorted movie list for the Movies page (infinite scroll). */
   async moviesBrowse(userId: string, query: MovieBrowseQuery, scope: IAccessScope) {
     const result = moviesBrowseRun(await this.movieIndex(userId, scope), query);
+    const stores = await storesByColumn((sql, params) => this.movies.query(sql, params), 'movieId');
     return {
-      items: result.page.map((row) => this.movieIndexCard(row)),
+      items: result.page.map((row) => {
+        const card = this.movieIndexCard(row);
+        const linked = stores.get(row.id);
+        return linked?.length ? { ...card, stores: linked } : card;
+      }),
       total: result.total,
       libraryTotal: result.libraryTotal,
       offset: result.offset,
@@ -1476,12 +1482,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     await this.tmdbDetailsEnsure(movie, 'movie');
     this.ratingsRefreshLater('movie', movie.id);
     const state = await this.states.findOne({ where: { userId, itemKind: ItemKind.MOVIE, itemId: id } });
+    const stores = await storesForItem((sql, params) => this.movies.query(sql, params), 'movieId', id);
     return {
       ...this.movieCard(movie, state || undefined),
       tmdbId: movie.tmdbId,
       overview: movie.overview,
       backdropUrl: this.imageUrl(movie.backdropPath),
       files: (movie.files || []).map((file) => this.filePublic(file, true)),
+      ...(stores.length ? { stores } : {}),
       ...this.providerPublic(movie.providerJson),
       soundtracks: await this.movieSoundtracks(movie, scope),
       // Lets the page hold the collection row's place while /collection loads.
@@ -1591,7 +1599,12 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   /** GET /api/series: every show as a lean card (see seriesIndex). */
   async seriesList(userId: string, scope: IAccessScope) {
-    return (await this.seriesIndex(userId, scope)).map((row) => this.seriesListCard(row));
+    const stores = await storesByColumn((sql, params) => this.series.query(sql, params), 'seriesId');
+    return (await this.seriesIndex(userId, scope)).map((row) => {
+      const card = this.seriesListCard(row);
+      const linked = stores.get(row.id);
+      return linked?.length ? { ...card, stores: linked } : card;
+    });
   }
 
   async seriesGet(id: string, userId: string, scope: IAccessScope) {
@@ -1611,12 +1624,14 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       .filter((season) => scope.all || episodes.some((episode) => episode.seasonId === season.id));
     const states = await this.states.find({ where: { userId, itemKind: ItemKind.EPISODE } });
     const map = new Map(states.map((s) => [s.itemId, s]));
+    const stores = await storesForItem((sql, params) => this.series.query(sql, params), 'seriesId', id);
     return {
       ...this.seriesCard(row, {
         episodeCount: episodes.length,
         unwatchedCount: episodes.filter((episode) => !map.get(episode.id)?.watched).length,
         seasonCount: seasons.length,
       }),
+      ...(stores.length ? { stores } : {}),
       tmdbId: row.tmdbId,
       overview: row.overview,
       backdropUrl: this.imageUrl(row.backdropPath),

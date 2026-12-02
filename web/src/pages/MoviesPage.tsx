@@ -460,10 +460,10 @@ export const MoviesPage = () => {
                   key={movie.id}
                   to={`/movies/${movie.id}`}
                   title={movie.title}
-                  subtitle={[movie.year, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
+                  subtitle={[movie.year, runtimeLabel(movie.runtime), (movie.stores || []).map((store) => store.name).join(', ')].filter(Boolean).join(' · ')}
                   imageUrl={movie.posterUrl}
                   watched={movie.watched}
-                  quality={movie.quality}
+                  quality={movie.quality || movie.stores?.[0]?.short || null}
                   progress={inProgress(movie) ? ratio : 0}
                   widthClass="w-full"
                   overlaySize="text-[17px]"

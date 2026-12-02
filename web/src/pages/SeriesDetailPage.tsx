@@ -136,7 +136,7 @@ export const SeriesDetailPage = () => {
     series.episodeCount ? `${series.episodeCount} episode${series.episodeCount === 1 ? '' : 's'}` : '',
     qualityMeta(series.quality, null),
   ].filter(Boolean);
-  const titleWatched = !next;
+  const titleWatched = allEpisodes.length > 0 && !next;
   const leftHere = season ? season.episodes.filter((episode) => !episode.playback.watched).length : 0;
   const allWatched = Boolean(season && season.episodes.length && leftHere === 0);
   const seasonName = season ? season.title || `Season ${season.seasonNumber}` : '';
@@ -179,6 +179,7 @@ export const SeriesDetailPage = () => {
         genres={series.genres}
         playLabel={playLabel}
         playTo={playTo}
+        stores={series.stores}
         versions={versions}
         selectedVersionId={nextFile?.id}
         onSelectVersion={setFileId}
@@ -250,6 +251,11 @@ export const SeriesDetailPage = () => {
       />
 
       <main className="flex flex-col gap-14 px-10 pb-24 pt-4">
+        {!season && series.stores?.length ? (
+          <p className="max-w-[680px] text-sm text-text-2">
+            No episode files in a TV library. This show plays on {series.stores.map((store) => store.name).join(' or ')}.
+          </p>
+        ) : null}
         {season ? (
           <section>
             {useTabs ? (

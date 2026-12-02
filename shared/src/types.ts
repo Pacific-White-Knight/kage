@@ -209,6 +209,14 @@ export interface IMovieBrowsePage {
   facets?: IMovieBrowseFacets;
 }
 
+/** A store linked from Settings → Connect to Providers. The watch URL opens that store's player. */
+export interface ILibraryStore {
+  id: string;
+  name: string;
+  short: string;
+  watchUrl: string;
+}
+
 export interface IMovieCard {
   id: string;
   title: string;
@@ -246,6 +254,8 @@ export interface IMovieCard {
   collection?: { id: number; name: string } | null;
   /** "More like this" only: why it was picked ("Recommended", "Same director", "Desert · Epic"). */
   reason?: string;
+  /** Stores this title was imported from (Connect to Providers). Watch opens the store. */
+  stores?: ILibraryStore[];
 }
 
 /** One film of a movie's collection; `id` is null for a film that isn't in the library. */
@@ -427,6 +437,8 @@ export interface ISeriesCard {
   createdAt?: string;
   /** "More like this" only: why it was picked ("Recommended", "Crime · Heist"). */
   reason?: string;
+  /** Stores this show was imported from (Connect to Providers). Watch opens the store. */
+  stores?: ILibraryStore[];
 }
 
 export interface ISeason {
@@ -1139,4 +1151,50 @@ export interface IVideoPlaybackRequest {
   maxQuality?: string;
   /** IAudioTrack.index, for a transcode. */
   audioIndex?: number;
+}
+
+/** GET /api/providers: one store, signed in or not. */
+export interface IProviderConnection {
+  id: string;
+  name: string;
+  short: string;
+  blurb: string;
+  tint: string;
+  ink: string;
+  connected: boolean;
+  accountLabel: string | null;
+  connectedAt: string | null;
+  lastSyncAt: string | null;
+  movieCount: number;
+  seriesCount: number;
+  unmatchedCount: number;
+  lastError: string | null;
+}
+
+/** A title imported from a signed-in store. libraryId is the movie or show it was filed as. */
+export interface IProviderTitleRow {
+  id: string;
+  kind: 'movie' | 'tv';
+  title: string;
+  year: number | null;
+  libraryId: string | null;
+}
+
+export interface IProviderDetail extends IProviderConnection {
+  titles: IProviderTitleRow[];
+}
+
+export interface IProviderSyncResult {
+  added: number;
+  already: number;
+  unmatched: number;
+}
+
+export interface IProviderSearchHit {
+  tmdbId: number;
+  kind: 'movie' | 'tv';
+  title: string;
+  year: number | null;
+  overview: string;
+  posterUrl: string | null;
 }

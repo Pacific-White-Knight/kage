@@ -27,3 +27,5 @@ export { AudioPart } from './audio-part.entity';
 export { TmdbCollection } from './tmdb-collection.entity';
 export { SoundtrackChoice } from './soundtrack-choice.entity';
 export { MusicDownload } from './music-download.entity';
+export { ProviderConnection } from './provider-connection.entity';
+export { ProviderTitle } from './provider-title.entity';

@@ -315,6 +315,16 @@ export class MatchService {
     return moved;
   }
 
+  /** The library movie for this TMDB id, created (artwork included) when no scan has added it yet. */
+  movieByTmdb(tmdbId: number): Promise<Movie> {
+    return this.once(`movie:${tmdbId}`, () => this.movieEnsure(tmdbId));
+  }
+
+  /** The library show for this TMDB id, created (artwork included) when no scan has added it yet. */
+  seriesByTmdb(tmdbId: number): Promise<Series> {
+    return this.once(`series:${tmdbId}`, () => this.seriesEnsure(tmdbId));
+  }
+
   async movieLink(file: MediaFile, tmdbId: number): Promise<Movie> {
     const movie = await this.once(`movie:${tmdbId}`, () => this.movieEnsure(tmdbId));
     file.movieId = movie.id;

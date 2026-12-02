@@ -221,9 +221,11 @@ export const TvPage = () => {
               subtitle={[
                 row.year ? String(row.year) : '',
                 row.seasonCount ? `${row.seasonCount} season${row.seasonCount === 1 ? '' : 's'}` : '',
+                (row.stores || []).map((store) => store.name).join(', '),
               ].filter(Boolean).join(' · ')}
               imageUrl={row.posterUrl}
               unwatchedCount={row.unwatchedCount}
+              quality={!row.episodeCount ? row.stores?.[0]?.short : null}
               widthClass="w-full"
               overlaySize="text-[17px]"
             />

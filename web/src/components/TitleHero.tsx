@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { heroBackdrop, progressRatio, scoreTone, titleSizeFor } from '../lib/format';
-import { ICastMember, IPlayVersion } from '../types';
+import { ICastMember, ILibraryStore, IPlayVersion } from '../types';
 import { CastSide } from './CastRow';
 import { Hint } from './Hint';
 import { PlayVersionButton } from './PlayVersionButton';
@@ -51,6 +51,7 @@ export const TitleHero = ({
   find,
   more,
   cast,
+  stores,
 }: {
   kind?: 'movie' | 'tv';
   kindLabel?: string;
@@ -85,6 +86,8 @@ export const TitleHero = ({
   find?: ReactNode;
   more?: ReactNode;
   cast?: ICastMember[] | null;
+  /** Signed-in stores this title was imported from. Watch opens the store's player. */
+  stores?: ILibraryStore[] | null;
 }) => {
   const ratio = progress ? progressRatio(progress.position, progress.duration) : 0;
   const showProgress = Boolean(progress && ratio > 0 && ratio < 1);
@@ -179,7 +182,7 @@ export const TitleHero = ({
             </div>
           ) : null}
           {/* No actions (e.g. a person page): skip the row and its margin. */}
-          {playTo || restartTo || trailerKey || find || onToggleWatched || more ? (
+          {playTo || stores?.length || restartTo || trailerKey || find || onToggleWatched || more ? (
           <div className="mb-6 flex flex-wrap items-center gap-3">
             {playTo ? (
               <PlayVersionButton
@@ -192,6 +195,22 @@ export const TitleHero = ({
                 onOpenChange={onVersionOpenChange || (() => undefined)}
               />
             ) : null}
+            {(stores || []).slice(0, 4).map((store, index) => {
+              const primary = !playTo && index === 0;
+              return (
+                <a
+                  key={store.id}
+                  href={store.watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={primary
+                    ? 'inline-flex h-12 items-center whitespace-nowrap rounded-lg bg-accent px-6 text-[15px] font-semibold text-accent-on hover:bg-accent-hover hover:text-accent-on'
+                    : 'inline-flex h-12 items-center whitespace-nowrap rounded-lg bg-white/[0.12] px-5 text-[15px] font-medium text-text-1 hover:bg-white/[0.18] hover:text-text-1'}
+                >
+                  Watch on {store.name}
+                </a>
+              );
+            })}
             {restartTo ? (
               <Link
                 to={restartTo}
