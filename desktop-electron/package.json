@@ -25,6 +25,7 @@
     "productName": "Kage",
     "electronVersion": "33.4.11",
     "npmRebuild": false,
+    "publish": null,
     "directories": {
       "buildResources": "build",
       "output": "dist"
