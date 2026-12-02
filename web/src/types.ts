@@ -37,6 +37,11 @@ declare global {
       shell?: 'electron' | 'qt';
       pickFolder: () => Promise<string | null>;
       onClipboardUrls?: (cb: (urls: string[]) => void) => () => void;
+      /** Electron desktop app: which Kage server it shows (desktop-electron/src/servers.js). */
+      server?: {
+        current: () => Promise<{ url: string | null; fixed: boolean }>;
+        change: () => Promise<void>;
+      };
       window?: {
         minimize: () => Promise<void>;
         maximize: () => Promise<void>;

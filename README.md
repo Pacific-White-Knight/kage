@@ -182,14 +182,26 @@ bulk. **Fix match** on any title re-points it. Files ffprobe can't read show up 
 **Desktop** (Windows): `npm run setup:desktop` once (installs its packages and downloads mpv),
 then `npm run dev:desktop` to run it, or `npm run pack:desktop` to build
 `desktop-electron/dist/Kage-Setup-<version>.exe`. mpv ships inside the installer, so users install
-nothing else. The app connects to `MEDIA_NINJA_URL`, else the address in a `server.url` file next
-to the exe, else `http://127.0.0.1:18470`. Every file plays directly through mpv with hardware
-decoding; HDR goes out as HDR when Windows HDR is on.
+nothing else. No server address is built in: on first launch the app uses a server running on the
+same PC, else lists the Kage servers that answer on the local network (UDP 18471, see
+`server/src/config/discovery.ts`), or takes a typed address. It remembers the choice, and follows a
+server it found on the network to a new IP. Settings > Server > Change server (or the app's tray
+menu) picks another. `MEDIA_NINJA_URL` overrides all of this for development. Every file plays
+directly through mpv with hardware decoding; HDR goes out as HDR when Windows HDR is on.
 
 **Mobile apps** (Android): build an APK with `npm run build:apk` in `kage-mobile/` or `kageamp/`
 (JDK 17 and the Android SDK; details in each app's README), install it, and enter the server
 address (`http://<server-ip>:18470`) and your account on first launch. Both apps keep their own
 session, so signing out of one doesn't sign out the other.
+
+**Prebuilt downloads.** [GitHub releases](../../releases/latest) hold the newest build of each
+app: `Kage-Server-Setup.exe` (the server, see [Kage Server installer](#kage-server-installer)),
+`Kage-Setup.exe` (desktop), `KageAmp.apk` and `Kage.apk`. The
+[Release apps](.github/workflows/release.yml) workflow builds an app when a push to `main` changes
+it (or when it's run by hand from the Actions tab) and keeps only the newest release. Desktop
+builds are numbered `<major>.<minor>.<run>`. Android builds use the minutes since 1970 as their
+version code, so each one installs over the last. The Android builds need the release key as
+repository secrets (listed at the top of the workflow).
 
 ## Configuration
 
@@ -222,7 +234,8 @@ TMDB key comes from the environment or the file.)
 | `MEDIA_NINJA_SCAN_CONCURRENCY` | `8` | Files probed at once while scanning (max 32) |
 | `MEDIA_NINJA_FFMPEG_CONCURRENCY` | from CPU count | ffmpeg analysis jobs at once (max 32) |
 | `MEDIA_NINJA_GPU_UNITS` | `16` | GPU decode budget for detection, in 1080p streams (a 4K stream counts 4) |
-| `MEDIA_NINJA_URL` | `http://127.0.0.1:18470` | Desktop app only: which server it opens |
+| `MEDIA_NINJA_URL` | (none) | Desktop app only: always open this server (development); otherwise it finds one or asks |
+| `MN_DISCOVERY` | on | `off`: the server doesn't answer the apps' network search (UDP 18471) |
 
 ## Scheduled tasks
 
@@ -277,7 +290,19 @@ npm run server:status      # what's running, which version
 The same steps are VS Code tasks ("Backend Dev · …", "Backend Production · …"). Details:
 `scripts/backend-prod.ps1`.
 
-### On another Windows PC
+### Kage Server installer
+
+`Kage-Server-Setup.exe` (from the releases, or `npm run pack:server`, which needs Inno Setup 6)
+installs the server for the current Windows user, no admin needed, in
+`%LOCALAPPDATA%\Programs\Kage Server`. It brings its own Node; ffmpeg is still a separate install
+([Install ffmpeg](#install-ffmpeg)), and the tray icon says when it's missing. The tray app starts
+at sign-in, keeps the server running, opens Kage when clicked, and its menu lists this PC's current
+addresses for the phone apps (click one to copy it). The desktop app finds the server by itself.
+Windows asks once whether to let it through the firewall: allow **Private networks**. Data stays in
+`%APPDATA%\media-ninja`, also after uninstalling. Don't install it on the PC that runs
+`npm run server:deploy`: both use the same port and data folder.
+
+### On another Windows PC (zip)
 
 `npm run pack` builds a deployable folder and zip (no git repo, no TypeScript) in `release/`:
 

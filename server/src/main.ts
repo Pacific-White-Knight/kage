@@ -13,6 +13,16 @@ import { AppModule } from './app.module';
 import { originIsTrusted } from './common/network';
 import { appConfigResolved } from './config/app-config';
 import { dataDirEnsure } from './config/data-dir';
+import { discoveryStart } from './config/discovery';
+
+/** server/package.json's version (dist/main.js sits in server/dist). */
+const serverVersion = () => {
+  try {
+    return String((JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')) as { version?: unknown }).version || '');
+  } catch {
+    return '';
+  }
+};
 
 async function bootstrap() {
   dataDirEnsure();
@@ -63,6 +73,7 @@ async function bootstrap() {
 
   await app.listen(config.port, '0.0.0.0');
   Logger.log(`\x1b[38;5;208mMedia Ninja listening on http://0.0.0.0:${config.port}\x1b[0m`, 'Bootstrap');
+  discoveryStart(config.port, serverVersion());
 }
 
 bootstrap();

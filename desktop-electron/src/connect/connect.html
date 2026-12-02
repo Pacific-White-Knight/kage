@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Kage</title>
+  <link rel="stylesheet" href="connect.css">
+</head>
+<body>
+  <!-- Frameless window: our own drag strip and window buttons (like the UI's WindowControls). -->
+  <header class="titlebar">
+    <div class="window-buttons">
+      <button type="button" id="min" title="Minimise"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+      <button type="button" id="max" title="Maximise"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+      <button type="button" id="close" class="danger" title="Close"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <img class="logo" src="kage-mark.png" width="44" height="44" alt="Kage">
+    <h1>Connect to your Kage server</h1>
+    <p id="failed" class="banner" hidden></p>
+
+    <section>
+      <div class="section-head">
+        <h2>On your network</h2>
+        <button type="button" id="rescan" class="link">Search again</button>
+      </div>
+      <p id="searching" class="muted"><span class="spinner" aria-hidden="true"></span>Looking for Kage servers…</p>
+      <ul id="servers" class="servers"></ul>
+      <p id="none" class="muted" hidden>
+        No servers answered. Make sure Kage Server is running on the other PC and that this PC is on the
+        same network. The first time the server runs, Windows asks whether to let it through the firewall:
+        it needs <strong>Private networks</strong> allowed.
+      </p>
+    </section>
+
+    <section>
+      <h2>Or type its address</h2>
+      <form id="manual" autocomplete="off">
+        <input id="address" type="text" placeholder="Server address" aria-label="Server address" spellcheck="false">
+        <button type="submit" class="primary">Connect</button>
+      </form>
+      <p id="manualError" class="error" role="alert" hidden></p>
+      <p class="muted small">The Kage Server icon in the server PC’s system tray shows its address.</p>
+    </section>
+  </main>
+
+  <script src="connect.js"></script>
+</body>
+</html>

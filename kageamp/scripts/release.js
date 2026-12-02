@@ -45,7 +45,9 @@ const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
 const before = { version: appJson.expo.version, code: appJson.expo.android.versionCode || 1 };
 if (!same) {
   appJson.expo.version = bump(before.version, level);
-  appJson.expo.android.versionCode = before.code + 1;
+  // Minutes since 1970, like the GitHub release builds (.github/workflows/release.yml), so a local
+  // release still installs over a CI build and the other way round.
+  appJson.expo.android.versionCode = Math.max(before.code + 1, Math.floor(Date.now() / 60_000));
   fs.writeFileSync(appJsonPath, `${JSON.stringify(appJson, null, 2)}\n`);
 }
 console.log(`KageAmp ${appJson.expo.version} (versionCode ${appJson.expo.android.versionCode})${same ? ' — rebuild' : ` — was ${before.version} (${before.code})`}`);
