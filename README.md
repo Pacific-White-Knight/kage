@@ -201,7 +201,7 @@ app: `Kage-Server-Setup.exe` (the server, see [Kage Server installer](#kage-serv
 it (or when it's run by hand from the Actions tab) and keeps only the newest release. Desktop
 builds are numbered `<major>.<minor>.<run>`. Android builds use the minutes since 1970 as their
 version code, so each one installs over the last. The Android builds need the release key as
-repository secrets (listed at the top of the workflow).
+organization secrets (listed at the top of the workflow).
 
 ## Configuration
 

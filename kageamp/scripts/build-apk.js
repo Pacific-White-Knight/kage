@@ -10,8 +10,9 @@
  * - CMake 3.22's bundled ninja can't handle paths over 260 chars, which react-native-worklets
  *   hits. We pin a newer SDK CMake (ninja 1.12+, long-path aware) via cmake.dir.
  *   Install it once with: sdkmanager "cmake;3.31.6"
- * - Signing: plugins/with-release-signing.js signs with the KageAmp key from
- *   ~/.kageamp/signing.properties (or KAGEAMP_SIGNING); without it, the debug key. The
+ * - Signing: plugins/with-release-signing.js signs with the Kage Android key (shared by every Kage
+ *   Android app) from ~/.kage-android/signing.properties (or KAGE_ANDROID_SIGNING); without it,
+ *   the debug key. The
  *   certificate is printed at the end so a debug-signed build can't slip out unnoticed.
  */
 const { execFileSync } = require('child_process');
@@ -44,7 +45,13 @@ const run = (cmd, args, cwd) => execFileSync(cmd, args, {
   env: { ...process.env, ANDROID_HOME: sdkDir, NODE_ENV: 'production' },
 });
 
-if (clean || !fs.existsSync(androidDir)) {
+// android/ made before the signing plugin's current version (the old ~/.kageamp key path) would
+// quietly sign with the debug key: regenerate it.
+const gradleFile = path.join(androidDir, 'app', 'build.gradle');
+const staleSigning = fs.existsSync(gradleFile) && !fs.readFileSync(gradleFile, 'utf8').includes('kage-android-release-signing');
+if (staleSigning) console.log('android/ has an older signing setup: regenerating it.');
+
+if (clean || staleSigning || !fs.existsSync(androidDir)) {
   run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], root);
 }
 
@@ -82,5 +89,5 @@ if (apksigner && fs.existsSync(apksigner)) {
   const dn = /certificate DN: (.*)/.exec(out)?.[1] ?? '?';
   const sha = /certificate SHA-256 digest: (.*)/.exec(out)?.[1] ?? '?';
   console.log(`Signed by: ${dn}\nSHA-256:   ${sha}`);
-  if (/Android Debug/i.test(dn)) console.warn('WARNING: signed with the DEBUG key (no ~/.kageamp/signing.properties). Fine for testing, not for release.');
+  if (/Android Debug/i.test(dn)) console.warn('WARNING: signed with the DEBUG key (no ~/.kage-android/signing.properties). Fine for testing, not for release.');
 }

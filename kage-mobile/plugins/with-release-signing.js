@@ -1,22 +1,24 @@
 /**
- * Signs release builds with the KageAmp key (one developer key for both apps) instead of the
- * template's debug key.
+ * Signs release builds with the Kage Android key (one key for every Kage Android app) instead of
+ * the template's debug key.
  *
  * The key never lives in the repo: Gradle reads a properties file (storeFile, storePassword,
- * keyAlias, keyPassword) from KAGEAMP_SIGNING, else ~/.kageamp/signing.properties. Without that
- * file a release build falls back to the debug key and says so, so a fresh clone still builds.
- * Runs on every prebuild, so it survives `expo prebuild --clean` (android/ is generated).
+ * keyAlias, keyPassword) from KAGE_ANDROID_SIGNING, else ~/.kage-android/signing.properties.
+ * Without that file a release build falls back to the debug key and says so, so a fresh clone
+ * still builds. Runs on every prebuild, so it survives `expo prebuild --clean` (android/ is
+ * generated). See kageamp/README.md, "Releases".
  */
 const { withAppBuildGradle } = require('expo/config-plugins');
 
-const MARK = '// kageamp-release-signing';
+// scripts/build-apk.js regenerates android/ when its build.gradle doesn't have this mark yet.
+const MARK = '// kage-android-release-signing';
 
 const LOADER = `${MARK}: release key from outside the repo (see kageamp/README.md, "Releases").
-def kageSigningFile = file(System.getenv('KAGEAMP_SIGNING') ?: "\${System.getProperty('user.home')}/.kageamp/signing.properties")
+def kageSigningFile = file(System.getenv('KAGE_ANDROID_SIGNING') ?: "\${System.getProperty('user.home')}/.kage-android/signing.properties")
 def kageSigning = new Properties()
 if (kageSigningFile.exists()) kageSigningFile.withInputStream { kageSigning.load(it) }
 def kageSigned = kageSigning.getProperty('storeFile') != null
-if (!kageSigned) logger.warn("Kage: no release key at \${kageSigningFile}; release builds use the debug key.")
+if (!kageSigned) logger.warn("Kage: no Android release key at \${kageSigningFile}; release builds use the debug key.")
 
 `;
 

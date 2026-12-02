@@ -11,9 +11,10 @@
 # Runs on pushes to main that touch an app (shared/ counts for the server and the Android apps),
 # or by hand (Actions > Release apps > Run workflow) for one app or all of them.
 #
-# Android signing (both apps use the one KageAmp key, see kageamp/README.md "Releases") comes from
-# repository secrets: KAGEAMP_KEYSTORE_BASE64 (the .jks, base64), KAGEAMP_STORE_PASSWORD,
-# KAGEAMP_KEY_ALIAS, KAGEAMP_KEY_PASSWORD. Without them the Android builds fail rather than ship a
+# Android signing (the Kage Android key, one for every Kage Android app; see kageamp/README.md
+# "Releases") comes from organization secrets: KAGE_ANDROID_KEYSTORE_BASE64 (the .jks, base64),
+# KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD (repository
+# secrets with the same names work too). Without them the Android builds fail rather than ship a
 # debug-signed APK, which couldn't update an installed release build.
 # No server address is built into anything: the desktop app finds the server on the network or
 # asks (desktop-electron/src/servers.js), and the server's tray icon shows its address.
@@ -193,14 +194,14 @@ jobs:
           java-version: 17
       - name: Release key
         env:
-          KEYSTORE: ${{ secrets.KAGEAMP_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.KAGEAMP_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KAGEAMP_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KAGEAMP_KEY_PASSWORD }}
+          KEYSTORE: ${{ secrets.KAGE_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KAGE_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KAGE_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KAGE_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Android release key secrets are missing (KAGEAMP_KEYSTORE_BASE64, KAGEAMP_STORE_PASSWORD, KAGEAMP_KEY_ALIAS, KAGEAMP_KEY_PASSWORD)."
+            echo "::error::Android release key secrets are missing (KAGE_ANDROID_KEYSTORE_BASE64, KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD)."
             exit 1
           fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
@@ -212,7 +213,7 @@ jobs:
             echo "keyAlias=$(esc "$KEY_ALIAS")"
             echo "keyPassword=$(esc "$KEY_PASSWORD")"
           } > "$RUNNER_TEMP/signing.properties"
-          echo "KAGEAMP_SIGNING=$RUNNER_TEMP/signing.properties" >> "$GITHUB_ENV"
+          echo "KAGE_ANDROID_SIGNING=$RUNNER_TEMP/signing.properties" >> "$GITHUB_ENV"
       - name: CMake for the native build (scripts/build-apk.js pins it)
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.31.6" < /dev/null > /dev/null

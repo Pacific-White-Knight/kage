@@ -10,7 +10,7 @@
  *   npm run release -- 1.4.0     # exact version
  *   npm run release -- --same    # rebuild the current version (no bump)
  *
- * Refuses to run without the release key (~/.kageamp/signing.properties or KAGEAMP_SIGNING):
+ * Refuses to run without the release key (~/.kage-android/signing.properties or KAGE_ANDROID_SIGNING):
  * a release signed with the debug key couldn't be updated later.
  */
 const { execFileSync } = require('child_process');
@@ -24,7 +24,7 @@ const args = process.argv.slice(2);
 const same = args.includes('--same');
 const level = args.find((a) => !a.startsWith('--')) || 'patch';
 
-const signing = process.env.KAGEAMP_SIGNING || path.join(os.homedir(), '.kageamp', 'signing.properties');
+const signing = process.env.KAGE_ANDROID_SIGNING || path.join(os.homedir(), '.kage-android', 'signing.properties');
 if (!fs.existsSync(signing)) {
   console.error(`No release key settings at ${signing}. See kageamp/README.md, "Releases".`);
   process.exit(1);

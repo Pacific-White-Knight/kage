@@ -126,7 +126,7 @@ screen and control is present; features whose backend comes later are visible bu
   the rules change.
 - Deferred (2026-11-07): crossfade, sonic similarity (and Sonic journey); they stay SOON.
 - Release setup (phase 6, 2026-11-07): version 1.0.0 (versionCode 3). Own signing key in
-  `~/.kageamp/` (outside the repo), wired by `plugins/with-release-signing.js`; `npm run release`
+  `~/.kage-android/` (outside the repo), wired by `plugins/with-release-signing.js`; `npm run release`
   bumps the version and builds a signed APK + Play bundle. Play internal testing is documented in
   the README (needs a developer account); not set up.
 - Decided not to do (2026-11-07): Android Auto Downloads/Radios tabs and offline browsing from the

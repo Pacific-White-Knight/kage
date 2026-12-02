@@ -171,7 +171,7 @@ npm run install:phone    # newest APK onto the USB-connected phone (keeps its da
 
 Or use the VS Code tasks "Kage Mobile · Build" and "Kage Mobile · Install on phone".
 
-- Signing uses the same key as KageAmp: `~/.kageamp/signing.properties`. See `../kageamp/README.md`,
+- Signing uses the Kage Android key, shared with KageAmp: `~/.kage-android/signing.properties`. See `../kageamp/README.md`,
   "Releases".
 - The Windows build notes (CMake 3.31.6 pin) are in `scripts/build-apk.js`.
 - Package id: `com.kage.medianinja` (KageAmp is `com.kage.medianinja.music`), so both apps install
