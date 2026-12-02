@@ -14,6 +14,9 @@
  *   Android app) from ~/.kage-android/signing.properties (or KAGE_ANDROID_SIGNING); without it,
  *   the debug key. The
  *   certificate is printed at the end so a debug-signed build can't slip out unnoticed.
+ * - CPU types: native code is compiled for 64-bit ARM (every current phone and tablet) and x86_64
+ *   (the emulator) unless KAGE_ANDROID_ABIS says otherwise (GitHub's release builds: arm64-v8a
+ *   only). The template's default of four types doubles the native build time.
  */
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -62,7 +65,12 @@ fs.writeFileSync(
 );
 
 const gradlew = path.join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
-run(gradlew, [...(aab ? ['assembleRelease', 'bundleRelease'] : ['assembleRelease']), '--console=plain'], androidDir);
+const abis = process.env.KAGE_ANDROID_ABIS || 'arm64-v8a,x86_64';
+run(gradlew, [
+  ...(aab ? ['assembleRelease', 'bundleRelease'] : ['assembleRelease']),
+  `-PreactNativeArchitectures=${abis}`,
+  '--console=plain',
+], androidDir);
 
 const version = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.version;
 const apk = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
