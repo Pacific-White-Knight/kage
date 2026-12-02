@@ -35,11 +35,16 @@ build you install over an older one, and every Play upload), regenerates `androi
 `dist/kageamp-<version>.apk` (sideload) and `dist/kageamp-<version>.aab` (Play). It prints which
 certificate signed the APK. Commit the `app.json` bump.
 
-**Signing key.** Releases are signed with KageAmp's own key, kept outside the repo:
+**Signing key.** Releases are signed with the Kage Android key, one key for every Kage Android
+app (KageAmp and kage-mobile), kept outside the repo:
 
-- `~/.kageamp/kageamp-release.jks`: the key (PKCS12, alias `kageamp`, valid until 2054).
-- `~/.kageamp/signing.properties`: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
-  `KAGEAMP_SIGNING=<path>` points elsewhere (another PC, CI).
+- `~/.kage-android/kage-android-release.jks`: the key (PKCS12, alias `kage-android`, valid until
+  2054). Its certificate says `CN=KageAmp, O=Kage` (it was made for KageAmp first); that can't
+  change without a new key, which installed apps wouldn't accept as an update.
+- `~/.kage-android/signing.properties`: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+  `KAGE_ANDROID_SIGNING=<path>` points elsewhere (another PC).
+- GitHub's release builds get it from the organization secrets `KAGE_ANDROID_KEYSTORE_BASE64`,
+  `KAGE_ANDROID_STORE_PASSWORD`, `KAGE_ANDROID_KEY_ALIAS` and `KAGE_ANDROID_KEY_PASSWORD`.
 
 **Back up that folder** (password manager or another disk). Android only installs an update
 signed with the same key, so without it you'd have to uninstall, losing downloads and sign-in.

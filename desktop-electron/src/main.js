@@ -11,18 +11,19 @@ const path = require('path');
 const { Mpv } = require('./mpv');
 const { assStyle, subtitlePos } = require('./subtitle-place');
 const { displayHdr, frameLook, isZoomed, restore, snapStyleApply, unzoomTo, videoChildSettle } = require('./win32');
+const { LOCAL_URL, serverCheck, serverDiscover, serverSave, serverSaved, serverUrlNormalize } = require('./servers');
 
 const root = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
 // Packed with the app (inside app.asar when installed), not next to the exe.
 const iconPath = path.join(__dirname, '..', 'build', 'icon.ico');
 const mpvExe = app.isPackaged ? path.join(process.resourcesPath, 'mpv', 'mpv.exe') : path.join(root, 'vendor', 'mpv', 'mpv.exe');
 
-const serverUrl = () => {
-  let url = (process.env.MEDIA_NINJA_URL || '').trim();
-  if (!url) {
-    try { url = fs.readFileSync(path.join(root, 'server.url'), 'utf8').trim(); } catch { /* none */ }
-  }
-  return (url || 'http://127.0.0.1:18470').replace(/\/+$/, '');
+// The server the UI comes from: MEDIA_NINJA_URL (dev / testing), else the one chosen on the
+// connect page (<userData>/server.json), else a server.url file next to the exe (optional, for a
+// pre-set install), else a server on this PC, else the connect page asks. See servers.js.
+const envServerUrl = () => serverUrlNormalize(process.env.MEDIA_NINJA_URL);
+const fileServerUrl = () => {
+  try { return serverUrlNormalize(fs.readFileSync(path.join(root, 'server.url'), 'utf8')); } catch { return null; }
 };
 
 const logPath = () => path.join(app.getPath('userData'), 'app.log');
@@ -306,15 +307,90 @@ const create = () => {
     unzoom();
   }, 250);
 
-  const url = serverUrl();
-  log('UI', url, 'mpv', mpvExe);
-  // The server may still be starting: retry the first load (like the other shells).
-  let retries = 0;
-  win.webContents.on('did-fail-load', (_e, code, _desc, failedUrl, isMain) => {
-    if (isMain && retries++ < 20) setTimeout(() => win.loadURL(url), 300);
+  log('mpv', mpvExe);
+  // The server may still be starting: retry the first load (like the other shells), then the
+  // connect page says it couldn't be reached.
+  win.webContents.on('did-fail-load', (_e, code, _desc, _failedUrl, isMain) => {
+    if (!isMain || !serverTarget || code === -3) return;  // -3: replaced by another navigation
+    if (loadRetries++ < 20) {
+      const target = serverTarget;
+      setTimeout(() => { if (serverTarget === target) win.loadURL(target).catch(() => {}); }, 300);
+      return;
+    }
+    void serverUnreachable(serverTarget);
   });
-  win.loadURL(url);
+  void serverStart();
 };
+
+// ---- Which server ------------------------------------------------------------------------------
+
+let serverTarget = null;  // the server being shown; null on the connect page
+let loadRetries = 0;
+
+const serverLoad = (url) => {
+  serverTarget = url;
+  loadRetries = 0;
+  log('UI', url);
+  win.loadURL(url).catch(() => { /* did-fail-load retries */ });
+};
+
+/** The connect page; `failed`: the address that didn't answer. */
+const connectShow = (failed) => {
+  serverTarget = null;
+  log('connect page', failed ? `(${failed} not answering)` : '');
+  win.loadFile(path.join(__dirname, 'connect', 'connect.html'), failed ? { query: { failed } } : undefined).catch(() => {});
+};
+
+const serverStart = async () => {
+  const userData = app.getPath('userData');
+  const chosen = envServerUrl() || (serverSaved(userData) || {}).url || fileServerUrl();
+  if (chosen) { serverLoad(chosen); return; }
+  if ((await serverCheck(LOCAL_URL, 1500)).ok) {
+    serverSave(userData, { url: LOCAL_URL });
+    serverLoad(LOCAL_URL);
+    return;
+  }
+  connectShow();
+};
+
+// A server found on the network may get a new address (the router hands out another IP): ask
+// again for the same server by name before giving up on it.
+const serverUnreachable = async (url) => {
+  const userData = app.getPath('userData');
+  const saved = serverSaved(userData);
+  if (saved && saved.url === url && saved.name && !envServerUrl()) {
+    const again = (await serverDiscover()).find((s) => s.name === saved.name && s.port === saved.port && s.url !== url);
+    if (again) {
+      log('server', saved.name, 'moved to', again.url);
+      serverSave(userData, again);
+      serverLoad(again.url);
+      return;
+    }
+  }
+  connectShow(url);
+};
+
+// The connect page (and Settings > "Change server" in the UI).
+ipcMain.handle('server-discover', () => serverDiscover());
+ipcMain.handle('server-check', async (_e, input) => {
+  const url = serverUrlNormalize(input);
+  if (!url) return { ok: false, error: 'That isn’t a server address. Example: 192.168.1.20 or http://192.168.1.20:18470' };
+  return { ...(await serverCheck(url)), url };
+});
+ipcMain.handle('server-use', async (_e, server) => {
+  const url = serverUrlNormalize(server && server.url);
+  if (!url) return { ok: false, error: 'That isn’t a server address.' };
+  const check = await serverCheck(url);
+  if (!check.ok) return check;
+  serverSave(app.getPath('userData'), { url, name: server.name, port: server.port });
+  serverLoad(url);
+  return { ok: true };
+});
+ipcMain.handle('server-current', () => ({
+  url: serverTarget || (serverSaved(app.getPath('userData')) || {}).url || null,
+  fixed: Boolean(envServerUrl()),
+}));
+ipcMain.handle('server-change', () => { connectShow(); });
 
 // Local path when the file is on this machine, else the stream with this session's cookies.
 ipcMain.handle('player-load', async (_e, opts) => {
@@ -411,6 +487,7 @@ app.whenReady().then(() => {
   tray.setToolTip(APP_TITLE);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show', click: show },
+    { label: 'Change server…', click: () => { show(); connectShow(); } },
     { label: 'Quit', click: () => app.quit() },
   ]));
   tray.on('click', show);

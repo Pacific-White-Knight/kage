@@ -10,7 +10,7 @@
  *   npm run release -- 1.4.0     # exact version
  *   npm run release -- --same    # rebuild the current version (no bump)
  *
- * Refuses to run without the release key (~/.kageamp/signing.properties or KAGEAMP_SIGNING):
+ * Refuses to run without the release key (~/.kage-android/signing.properties or KAGE_ANDROID_SIGNING):
  * a release signed with the debug key couldn't be updated later.
  */
 const { execFileSync } = require('child_process');
@@ -24,7 +24,7 @@ const args = process.argv.slice(2);
 const same = args.includes('--same');
 const level = args.find((a) => !a.startsWith('--')) || 'patch';
 
-const signing = process.env.KAGEAMP_SIGNING || path.join(os.homedir(), '.kageamp', 'signing.properties');
+const signing = process.env.KAGE_ANDROID_SIGNING || path.join(os.homedir(), '.kage-android', 'signing.properties');
 if (!fs.existsSync(signing)) {
   console.error(`No release key settings at ${signing}. See kageamp/README.md, "Releases".`);
   process.exit(1);
@@ -45,7 +45,9 @@ const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
 const before = { version: appJson.expo.version, code: appJson.expo.android.versionCode || 1 };
 if (!same) {
   appJson.expo.version = bump(before.version, level);
-  appJson.expo.android.versionCode = before.code + 1;
+  // Minutes since 1970, like the GitHub release builds (.github/workflows/release.yml), so a local
+  // release still installs over a CI build and the other way round.
+  appJson.expo.android.versionCode = Math.max(before.code + 1, Math.floor(Date.now() / 60_000));
   fs.writeFileSync(appJsonPath, `${JSON.stringify(appJson, null, 2)}\n`);
 }
 console.log(`KageAmp ${appJson.expo.version} (versionCode ${appJson.expo.android.versionCode})${same ? ' — rebuild' : ` — was ${before.version} (${before.code})`}`);

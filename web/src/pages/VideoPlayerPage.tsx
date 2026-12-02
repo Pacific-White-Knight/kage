@@ -407,7 +407,13 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
    * Details (or Esc): shrink to the dock and show what's playing: the movie's page, or the
    * episode's (its guest cast). The page opens at the top; playback carries on.
    */
+  // The dock needs the desktop app's player-dock call to draw mpv's picture in it; an older
+  // installed desktop app doesn't have it (the dock would be an empty box with sound), so it keeps
+  // the full-screen player only there. The browser's <video> docks anywhere.
+  const canDock = !engine.native || Boolean(window.mediaNinja?.player?.setDock);
+
   const minimize = () => {
+    if (!canDock) return;
     if (document.fullscreenElement) void document.exitFullscreen();
     setPanel(null);
     setVolOpen(false);
@@ -483,7 +489,9 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
       if (event.key === 'Escape') {
         if (panel) { setPanel(null); return; }
         if (document.fullscreenElement) { void document.exitFullscreen(); return; }
-        if (!postPlay) minimize();
+        if (postPlay) return;
+        if (canDock) minimize();
+        else exitPlayer();
       }
     };
     const onFull = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -1055,7 +1063,9 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
         <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        <div className={`mn-player-top absolute left-0 top-0 flex items-start gap-4 px-8 pt-6 ${windowButtons ? 'right-[156px]' : 'right-0'} ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
+        {/* Desktop app: the window buttons take a 64px title strip (like the app's top bar), so the
+            row starts below it and spans the full width; elsewhere the design's 24px inset. */}
+        <div className={`mn-player-top absolute inset-x-0 flex items-start gap-4 px-8 ${windowButtons ? 'top-16 pt-2' : 'top-0 pt-6'} ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
           <button
             type="button"
             title="Back"
@@ -1086,18 +1096,19 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
               </div>
             ) : null}
           </div>
-          <button
-            type="button"
-            title="Minimize and show details (Esc)"
-            className="ml-auto flex h-11 shrink-0 items-center gap-2 rounded-full pl-3 pr-4 text-sm font-medium text-[#F2F0EB] hover:bg-white/[0.12]"
-            onClick={minimize}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <rect x="5.5" y="12" width="7" height="5.5" rx="1" fill="currentColor" stroke="none" />
-            </svg>
-            Details
-          </button>
+          {canDock ? (
+            <button
+              type="button"
+              title="Minimize and show details (Esc)"
+              aria-label="Minimize and show details"
+              className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12]"
+              onClick={minimize}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+          ) : null}
         </div>
 
         {/* Centre play / pause, shown while paused (−10 s / +30 s live in the bottom bar). */}

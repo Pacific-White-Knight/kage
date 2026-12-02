@@ -85,10 +85,6 @@ html.mn-desktop .mn-no-drag {
   -webkit-app-region: no-drag;
 }
 
-html.mn-desktop .mn-player-top {
-  padding-right: 156px;
-}
-
 html.mn-desktop .mn-titlebar-space {
   height: 4rem;
   flex-shrink: 0;

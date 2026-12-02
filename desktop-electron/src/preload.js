@@ -16,6 +16,14 @@ contextBridge.exposeInMainWorld('mediaNinja', {
   isDesktop: true,
   shell: 'electron',
   pickFolder: () => call('pick-folder'),
+  /** Which Kage server the app shows: the connect page, and Settings > Change server. */
+  server: {
+    current: () => call('server-current'),
+    change: () => call('server-change'),
+    discover: () => call('server-discover'),
+    check: (address) => call('server-check', String(address || '')),
+    use: (server) => call('server-use', server || {}),
+  },
   onClipboardUrls: (cb) => {
     const handler = (_e, urls) => cb(urls);
     ipcRenderer.on('clipboard-urls', handler);

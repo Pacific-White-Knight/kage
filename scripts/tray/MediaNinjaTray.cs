@@ -7,8 +7,9 @@
 //   csc /target:winexe /win32icon:<ico> /r:System.Windows.Forms.dll /r:System.Drawing.dll MediaNinjaTray.cs
 //
 // Layout: <release>\tray\MediaNinjaTray.exe runs <release>\server\dist\main.js.
-// Args: --node <path to node.exe>  (else PATH, else Program Files\nodejs)
-// <release>\..\stop.flag appearing (backend-prod.ps1 stop/deploy) stops node and quits.
+// Args: --node <path to node.exe>  (else <release>\node\node.exe, else PATH, else Program Files\nodejs)
+// <release>\..\stop.flag appearing (backend-prod.ps1 stop/deploy) stops node and quits. The Kage
+// Server installer (scripts/server-installer) bundles node.exe and uses <release>\stop.flag.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,6 +17,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -60,7 +62,10 @@ class TrayApp : ApplicationContext {
   State state = State.Stopped;
   DateTime restartAt;
   int ticks;
-  bool checking, everHealthy;
+  bool checking, everHealthy, ffmpegMissing, ffmpegWarned;
+  ToolStripMenuItem ffmpegItem;
+  ContextMenuStrip menu;
+  readonly List<ToolStripItem> addressItems = new List<ToolStripItem>();
 
   public bool ShouldRun { get; private set; }
 
@@ -75,10 +80,12 @@ class TrayApp : ApplicationContext {
     string logDir = Path.Combine(dataDir, "logs");
     Directory.CreateDirectory(logDir);
     logPath = Path.Combine(logDir, "server.log");
-    // %LOCALAPPDATA%\MediaNinja\stop.flag next to the release folders (current, previous).
-    stopFlag = Path.Combine(Path.GetDirectoryName(releaseDir), "stop.flag");
+    // backend-prod.ps1: %LOCALAPPDATA%\MediaNinja\stop.flag next to the release folders (current,
+    // previous). The installer's layout (it bundles node.exe): in the install folder.
+    bool installed = File.Exists(Path.Combine(releaseDir, @"node\node.exe"));
+    stopFlag = installed ? Path.Combine(releaseDir, "stop.flag") : Path.Combine(Path.GetDirectoryName(releaseDir), "stop.flag");
     port = ReadPort(Path.Combine(dataDir, "config.json"));
-    nodeExe = FindNode(args);
+    nodeExe = FindNode(args, releaseDir);
     string versionFile = Path.Combine(releaseDir, "VERSION.txt");
     versionText = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : "";
 
@@ -96,15 +103,19 @@ class TrayApp : ApplicationContext {
     icons[State.Stopped] = icons[State.PortBusy] = WithDot(baseIcon, Color.FromArgb(140, 140, 140));
     icons[State.Crashed] = WithDot(baseIcon, Color.FromArgb(215, 50, 40));
 
-    var menu = new ContextMenuStrip();
+    menu = new ContextMenuStrip();
     headerItem = new ToolStripMenuItem { Enabled = false };
     menu.Items.Add(headerItem);
     if (versionText.Length > 0) menu.Items.Add(new ToolStripMenuItem(versionText) { Enabled = false });
     menu.Items.Add(new ToolStripSeparator());
-    var open = new ToolStripMenuItem("Open Media Ninja", null, delegate { OpenUrl(); });
+    var open = new ToolStripMenuItem("Open Kage", null, delegate { OpenUrl(); });
     open.Font = new Font(open.Font, FontStyle.Bold);
     menu.Items.Add(open);
+    ffmpegItem = new ToolStripMenuItem("ffmpeg not found: how to install it", null, delegate { Shell(FFMPEG_HELP); }) { Visible = false };
+    menu.Items.Add(ffmpegItem);
     menu.Items.Add(new ToolStripSeparator());
+    // "Connect from other devices": this PC's addresses right now, filled in when the menu opens.
+    menu.Opening += delegate { AddressesFill(); };
     menu.Items.Add("Restart server", null, delegate { StopNode(); StartNode(); });
     toggleItem = new ToolStripMenuItem("Stop server", null, delegate {
       if (proc != null || state == State.Restarting) { StopNode(); SetState(State.Stopped); }
@@ -131,7 +142,7 @@ class TrayApp : ApplicationContext {
     if (proc != null) return;
     if (PortOpen()) {
       SetState(State.PortBusy);
-      tray.ShowBalloonTip(5000, "Media Ninja", "Port " + port + " is in use by another server (the dev server?). Stop it first.", ToolTipIcon.Warning);
+      tray.ShowBalloonTip(5000, "Kage Server", "Port " + port + " is in use by another server (the dev server?). Stop it first.", ToolTipIcon.Warning);
       return;
     }
     RotateLog();
@@ -206,7 +217,7 @@ class TrayApp : ApplicationContext {
     if (crashes.Count >= 5) {
       Log("crashed 5 times in 10 minutes; not restarting again");
       SetState(State.Crashed);
-      tray.ShowBalloonTip(10000, "Media Ninja server stopped", "It crashed 5 times in 10 minutes. See the log; use Start server from this icon to try again.", ToolTipIcon.Error);
+      tray.ShowBalloonTip(10000, "Kage Server stopped", "It crashed 5 times in 10 minutes. See the log; use Start server from this icon to try again.", ToolTipIcon.Error);
       return;
     }
     restartAt = now.AddSeconds(5);
@@ -236,7 +247,7 @@ class TrayApp : ApplicationContext {
     bool ok = await Task.Run(() => Healthy());
     checking = false;
     if (p != proc || proc == null) return;
-    if (ok) { everHealthy = true; SetState(State.Running); }
+    if (ok) { everHealthy = true; SetState(State.Running); FfmpegShow(); }
     else if (everHealthy) SetState(State.NotAnswering);
   }
 
@@ -245,8 +256,70 @@ class TrayApp : ApplicationContext {
       var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/api/health");
       req.Timeout = 3000;
       req.Proxy = null;
-      using (var res = (HttpWebResponse)req.GetResponse()) return res.StatusCode == HttpStatusCode.OK;
+      using (var res = (HttpWebResponse)req.GetResponse()) {
+        if (res.StatusCode != HttpStatusCode.OK) return false;
+        using (var reader = new StreamReader(res.GetResponseStream())) {
+          ffmpegMissing = Regex.IsMatch(reader.ReadToEnd(), "\"ffmpeg\"\\s*:\\s*false");
+        }
+        return true;
+      }
     } catch { return false; }
+  }
+
+  // The server needs a full ffmpeg, which isn't bundled: say so once, and keep a menu entry until
+  // it's there.
+  const string FFMPEG_HELP = "https://github.com/Pacific-White-Knight/kage#install-ffmpeg";
+
+  void FfmpegShow() {
+    ffmpegItem.Visible = ffmpegMissing;
+    if (!ffmpegMissing || ffmpegWarned) return;
+    ffmpegWarned = true;
+    tray.ShowBalloonTip(10000, "Kage Server needs ffmpeg",
+      "Scanning and playback need a full ffmpeg on PATH. Choose \"ffmpeg not found\" in this icon's menu for how to install it.", ToolTipIcon.Warning);
+  }
+
+  // ---- addresses for other devices -----------------------------------------------------------
+
+  void AddressesFill() {
+    foreach (var item in addressItems) { menu.Items.Remove(item); item.Dispose(); }
+    addressItems.Clear();
+    int at = menu.Items.IndexOf(ffmpegItem) + 2;  // after the separator below Open / ffmpeg
+    addressItems.Add(new ToolStripMenuItem("Connect from other devices (click to copy):") { Enabled = false });
+    List<string> found = LanAddresses();
+    if (found.Count == 0) addressItems.Add(new ToolStripMenuItem("    No network connection") { Enabled = false });
+    foreach (string entry in found) {
+      string[] parts = entry.Split('|');
+      string url = "http://" + parts[0] + ":" + port;
+      string label = "    " + url + (parts[1].Length > 0 ? "   (" + parts[1] + ")" : "");
+      addressItems.Add(new ToolStripMenuItem(label, null, delegate {
+        try { Clipboard.SetText(url); } catch { }
+        tray.ShowBalloonTip(3000, "Kage Server", "Copied " + url, ToolTipIcon.Info);
+      }));
+    }
+    addressItems.Add(new ToolStripSeparator());
+    for (int i = 0; i < addressItems.Count; i++) menu.Items.Insert(at + i, addressItems[i]);
+  }
+
+  // "ip|label" for each IPv4 address other devices can use. Virtual adapters (Hyper-V, WSL,
+  // Docker, VMs) are left out; Tailscale is kept and named.
+  static List<string> LanAddresses() {
+    var result = new List<string>();
+    try {
+      foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces()) {
+        if (nic.OperationalStatus != OperationalStatus.Up) continue;
+        if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+        string what = (nic.Name + " " + nic.Description).ToLowerInvariant();
+        bool tailscale = what.Contains("tailscale");
+        if (!tailscale && Regex.IsMatch(what, "vethernet|hyper-v|virtual|vmware|virtualbox|wsl|docker|bluetooth|loopback")) continue;
+        foreach (UnicastIPAddressInformation a in nic.GetIPProperties().UnicastAddresses) {
+          if (a.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+          string ip = a.Address.ToString();
+          if (ip.StartsWith("169.254.")) continue;  // no address from the router: not reachable
+          result.Add(ip + "|" + (tailscale ? "Tailscale" : ""));
+        }
+      }
+    } catch { }
+    return result;
   }
 
   bool PortOpen() {
@@ -275,7 +348,7 @@ class TrayApp : ApplicationContext {
     headerItem.Text = "Server: " + text;
     toggleItem.Text = proc != null || s == State.Restarting ? "Stop server" : "Start server";
     tray.Icon = icons[s];
-    string tip = "Media Ninja server: " + text;
+    string tip = "Kage Server: " + text;
     tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
   }
 
@@ -338,9 +411,11 @@ class TrayApp : ApplicationContext {
     return 18470;
   }
 
-  static string FindNode(string[] args) {
+  static string FindNode(string[] args, string releaseDir) {
     for (int i = 0; i + 1 < args.Length; i++)
       if (args[i] == "--node" && File.Exists(args[i + 1])) return args[i + 1];
+    string bundled = Path.Combine(releaseDir, @"node\node.exe");
+    if (File.Exists(bundled)) return bundled;
     foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';')) {
       try { string c = Path.Combine(dir.Trim().Trim('"'), "node.exe"); if (File.Exists(c)) return c; } catch { }
     }

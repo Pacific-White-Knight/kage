@@ -1,0 +1,330 @@
+# Builds the apps and publishes them as one GitHub release with stable download links:
+#   https://github.com/<owner>/<repo>/releases/latest/download/Kage-Server-Setup.exe  (the server)
+#   .../releases/latest/download/Kage-Setup.exe                                      (Windows desktop)
+#   .../releases/latest/download/KageAmp.apk                                         (Android music app)
+#   .../releases/latest/download/Kage.apk                                            (Android video app)
+#
+# Only the newest release is kept: publishing deletes the previous build-* release and its tag.
+# An app that wasn't rebuilt keeps its file from the previous release. Nothing is cached, and the
+# build artifacts passed between jobs are deleted as soon as the release is up.
+#
+# Runs on pushes to main that touch an app (shared/ counts for the server and the Android apps),
+# or by hand (Actions > Release apps > Run workflow) for one app or all of them.
+#
+# Android signing (the Kage Android key, one for every Kage Android app; see kageamp/README.md
+# "Releases") comes from organization secrets: KAGE_ANDROID_KEYSTORE_BASE64 (the .jks, base64),
+# KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD (repository
+# secrets with the same names work too). Without them the Android builds fail rather than ship a
+# debug-signed APK, which couldn't update an installed release build.
+# No server address is built into anything: the desktop app finds the server on the network or
+# asks (desktop-electron/src/servers.js), and the server's tray icon shows its address.
+name: Release apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'web/**'
+      - 'scripts/tray/**'
+      - 'scripts/server-installer/**'
+      - 'scripts/pack-server.ps1'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'desktop-electron/**'
+      - 'kageamp/**'
+      - 'kage-mobile/**'
+      - 'shared/**'
+      - '.github/workflows/release.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: Apps to rebuild (the others keep the files from the current release)
+        type: choice
+        options: [all, server, desktop, kageamp, kage-mobile]
+        default: all
+
+permissions:
+  contents: write
+
+# One release at a time: a second run waits instead of racing the first one's cleanup.
+concurrency:
+  group: release-apps
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.pick.outputs.server }}
+      desktop: ${{ steps.pick.outputs.desktop }}
+      android: ${{ steps.pick.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          APPS: ${{ inputs.apps }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          server=false; desktop=false; kageamp=false; mobile=false
+          everything() { server=true; desktop=true; kageamp=true; mobile=true; }
+          if [ "$EVENT" = workflow_dispatch ]; then
+            case "$APPS" in
+              server) server=true ;;
+              desktop) desktop=true ;;
+              kageamp) kageamp=true ;;
+              kage-mobile) mobile=true ;;
+              *) everything ;;
+            esac
+          elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            everything  # new branch or force-push: no range to compare
+          else
+            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -v '\.md$' || true)
+            echo "$changed"
+            grep -qE '^\.github/workflows/release\.yml$' <<<"$changed" && everything
+            grep -qE '^(server|web|shared|scripts/tray|scripts/server-installer)/|^scripts/pack-server\.ps1$|^package(-lock)?\.json$' <<<"$changed" && server=true
+            grep -qE '^desktop-electron/' <<<"$changed" && desktop=true
+            grep -qE '^(kageamp|shared)/' <<<"$changed" && kageamp=true
+            grep -qE '^(kage-mobile|shared)/' <<<"$changed" && mobile=true
+          fi
+          # No release yet: build everything so the first one is complete.
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1 || everything
+
+          items=()
+          $kageamp && items+=('{"app":"kageamp","name":"KageAmp (Android music)","asset":"KageAmp.apk"}')
+          $mobile && items+=('{"app":"kage-mobile","name":"Kage (Android video)","asset":"Kage.apk"}')
+          android="[$(IFS=,; echo "${items[*]:-}")]"
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "Build: server=$server desktop=$desktop android=$android"
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The server, the web UI and the types they share (not the legacy desktop app's Electron).
+      - run: npm ci --workspace server --workspace web --workspace shared
+      - name: Build installer
+        run: |
+          # major.minor from package.json, patch = this workflow's run number.
+          $base = ((Get-Content package.json -Raw | ConvertFrom-Json).version -split '\.')[0..1] -join '.'
+          $version = "$base.${{ github.run_number }}"
+          ./scripts/pack-server.ps1 -Version $version
+          $out = New-Item -ItemType Directory -Force release-out
+          Copy-Item release/Kage-Server-Setup.exe (Join-Path $out 'Kage-Server-Setup.exe')
+          @{ server = @{ name = 'Kage Server (Windows)'; file = 'Kage-Server-Setup.exe'; version = $version;
+                         commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'server.version.json')
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-server
+          path: release-out/
+          retention-days: 1
+          compression-level: 0
+
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop-electron
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Build installer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          # major.minor from package.json, patch = this workflow's run number: every build differs.
+          $base = ((Get-Content package.json -Raw | ConvertFrom-Json).version -split '\.')[0..1] -join '.'
+          $version = "$base.${{ github.run_number }}"
+          ./scripts/pack.ps1 -Version $version
+          $out = New-Item -ItemType Directory -Force ../release-out
+          Copy-Item "dist/Kage-Setup-$version.exe" (Join-Path $out 'Kage-Setup.exe')
+          @{ desktop = @{ name = 'Kage for Windows'; file = 'Kage-Setup.exe'; version = $version;
+                          commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'desktop.version.json')
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-desktop
+          path: release-out/
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.android != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.android) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Release key
+        env:
+          KEYSTORE: ${{ secrets.KAGE_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KAGE_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KAGE_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KAGE_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Android release key secrets are missing (KAGE_ANDROID_KEYSTORE_BASE64, KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD)."
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          # Java properties: a backslash in a value must be doubled.
+          esc() { printf '%s' "${1//\\/\\\\}"; }
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$(esc "$STORE_PASSWORD")"
+            echo "keyAlias=$(esc "$KEY_ALIAS")"
+            echo "keyPassword=$(esc "$KEY_PASSWORD")"
+          } > "$RUNNER_TEMP/signing.properties"
+          echo "KAGE_ANDROID_SIGNING=$RUNNER_TEMP/signing.properties" >> "$GITHUB_ENV"
+      - name: CMake for the native build (scripts/build-apk.js pins it)
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.31.6" < /dev/null > /dev/null
+      - name: Version code
+        # Minutes since 1970: always grows, so each build installs over the last (kageamp's
+        # release.js does the same for local releases).
+        run: |
+          node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            j.expo.android.versionCode = Math.max(j.expo.android.versionCode || 1, Math.floor(Date.now() / 60000));
+            fs.writeFileSync("app.json", JSON.stringify(j, null, 2) + "\n");
+            console.log(j.expo.version, j.expo.android.versionCode);
+          '
+      - run: npm ci
+      - name: Build APK
+        run: node scripts/build-apk.js --clean
+      - name: Check the signature and collect the APK
+        env:
+          NAME: ${{ matrix.name }}
+          ASSET: ${{ matrix.asset }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          apk=$(ls dist/*.apk | head -1)
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
+          if grep -qi 'Android Debug' certs.txt; then
+            echo "::error::$APP was signed with the debug key"; exit 1
+          fi
+          mkdir -p ../release-out
+          cp "$apk" "../release-out/$ASSET"
+          node -e '
+            const j = JSON.parse(require("fs").readFileSync("app.json", "utf8"));
+            const [app, name, file, sha, run] = process.argv.slice(1);
+            const entry = { name, file, version: `${j.expo.version} (${j.expo.android.versionCode})`, commit: sha.slice(0, 7), run: Number(run) };
+            require("fs").writeFileSync(`../release-out/${app}.version.json`, JSON.stringify({ [app]: entry }));
+          ' "$APP" "$NAME" "$ASSET" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.app }}
+          path: release-out/
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: [plan, server, desktop, android]
+    # Publish whatever built; an app whose build failed keeps its file from the previous release.
+    if: >-
+      always() && needs.plan.result == 'success'
+      && (needs.server.result == 'success' || needs.desktop.result == 'success'
+          || needs.android.result == 'success' || needs.android.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: built
+          merge-multiple: true
+      - name: Publish the release, delete the previous one
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          new=(built/*.exe built/*.apk)
+          if [ ${#new[@]} -eq 0 ]; then echo "::error::Nothing built"; exit 1; fi
+
+          # Start from the current release's files, then lay this run's builds over them.
+          mkdir -p assets
+          prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            gh release download "$prev" --dir assets --pattern '*.exe' --pattern '*.apk' --pattern 'versions.json' || true
+          fi
+          [ -f assets/versions.json ] || echo '{}' > assets/versions.json
+          cp "${new[@]}" assets/
+          jq -s 'reduce .[] as $x ({}; . * $x)' assets/versions.json built/*.version.json > versions.json
+          mv versions.json assets/versions.json
+
+          {
+            echo "Built from ${GITHUB_SHA::7}. Only the newest release is kept; the links below always point to it."
+            echo
+            echo "| App | Download | Version | Built from |"
+            echo "|---|---|---|---|"
+            jq -r --argjson run "$GITHUB_RUN_NUMBER" --arg repo "$GITHUB_REPOSITORY" '
+              to_entries | sort_by(.key as $k | ["server", "desktop", "kageamp", "kage-mobile"] | index($k))[] | .value
+              | "| \(.name)\(if .run == $run then " (new)" else "" end) | [\(.file)](https://github.com/\($repo)/releases/latest/download/\(.file)) | \(.version) | \(.commit) |"
+            ' assets/versions.json
+            echo
+            echo "Start with Kage Server on the PC that holds your media; the desktop and phone apps find it or ask for its address (its tray icon shows it)."
+            echo "The Windows installers aren't code-signed: SmartScreen asks once (More info > Run anyway)."
+            echo "The APKs install over earlier Kage release builds (same signing key)."
+          } > notes.md
+
+          files=(assets/*.exe assets/*.apk assets/versions.json)
+          tag="build-${GITHUB_RUN_NUMBER}"
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # re-run of this run
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
+            --title "Kage build ${GITHUB_RUN_NUMBER}" --notes-file notes.md --latest
+
+          # Keep only this one (build-* releases only: a release made by hand stays).
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r t; do
+            if [ "$t" != "$tag" ] && [[ "$t" == build-* ]]; then gh release delete "$t" --yes --cleanup-tag; fi
+          done
+      - name: Delete this run's build artifacts
+        if: always()
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          done

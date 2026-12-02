@@ -39,8 +39,8 @@ Not in yet: switching Windows HDR on/off and matching the refresh rate (desktop-
 ```
 npm install
 npm run fetch:mpv      # vendor/mpv: shinchiro's mpv build 20261109 (pinned; -Tag latest for newer)
-npm start              # UI from http://127.0.0.1:18470 (MEDIA_NINJA_URL or server.url to change)
-npm run pack           # dist/Kage-Setup-<version>.exe, talks to http://192.168.1.100:18470
+npm start              # the saved server, else one on this PC or the network, else asks (MEDIA_NINJA_URL overrides)
+npm run pack           # dist/Kage-Setup-<version>.exe, no server built in (-ServerUrl pre-sets one)
 ```
 
 From a VS Code terminal, clear `ELECTRON_RUN_AS_NODE` first (`pack.ps1` does), or Electron
