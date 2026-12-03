@@ -466,7 +466,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Shows with an episode airing this week (or aired in the last week) that has no file yet.
+   * Shows in the library with an episode that aired in the last 90 days and has no file yet.
    * Dates come from listAiring, filled from the TMDB detail the show was last matched or refreshed with.
    */
   private async newThisWeek(scope: IAccessScope) {
@@ -514,7 +514,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         label: airingLabel(pick.airDate, today),
       });
     }
-    cards.sort((a, b) => a.airDate.localeCompare(b.airDate) || a.seriesTitle.localeCompare(b.seriesTitle));
+    cards.sort((a, b) => b.airDate.localeCompare(a.airDate) || a.seriesTitle.localeCompare(b.seriesTitle));
     return cards.slice(0, 40);
   }
 

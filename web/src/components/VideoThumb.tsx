@@ -16,7 +16,6 @@ export const VideoThumb = ({
   progress,
   className = '',
   children,
-  showPlay = true,
 }: {
   /** For the ▶ label and the colour placeholder when there's no image. */
   title: string;
@@ -30,8 +29,6 @@ export const VideoThumb = ({
   className?: string;
   /** Badges laid over the image (Viewing, watched…). */
   children?: ReactNode;
-  /** False when the card opens a page and there is no file to play. */
-  showPlay?: boolean;
 }) => {
   const navigate = useNavigate();
   return (
@@ -56,27 +53,26 @@ export const VideoThumb = ({
       <div className="pointer-events-none absolute inset-0" style={{ background: 'linear-gradient(0deg, #0B0B0Db3 0%, #0B0B0D00 42%)' }} />
       {/* Inner border: a clean frame for very bright or very dark thumbs. */}
       <div className="pointer-events-none absolute inset-0 rounded-lg shadow-[inset_0_0_0_1px_#ffffff14]" />
-      {showPlay ? (
-        <div className="absolute inset-0 flex items-center justify-center transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover/thumb:opacity-100">
-          {playTo ? (
-            <button
-              type="button"
-              title="Play"
-              aria-label={`Play ${title}`}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B0B0Daa] text-sm text-text-1 transition-colors duration-150 hover:bg-accent hover:text-accent-on"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                navigate(playTo);
-              }}
-            >
-              ▶
-            </button>
-          ) : (
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B0B0Daa] text-sm text-text-1">▶</div>
-          )}
-        </div>
-      ) : null}
+      {/* ▶ appears on hover (or keyboard focus); touch screens can't hover, so there it stays. */}
+      <div className="absolute inset-0 flex items-center justify-center transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover/thumb:opacity-100">
+        {playTo ? (
+          <button
+            type="button"
+            title="Play"
+            aria-label={`Play ${title}`}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B0B0Daa] text-sm text-text-1 transition-colors duration-150 hover:bg-accent hover:text-accent-on"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              navigate(playTo);
+            }}
+          >
+            ▶
+          </button>
+        ) : (
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0B0B0Daa] text-sm text-text-1">▶</div>
+        )}
+      </div>
       {children}
       {progress && progress > 0 ? (
         <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">

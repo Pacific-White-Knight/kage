@@ -14,7 +14,6 @@ export const ContinueCard = ({
   menuOpen,
   onMore,
   onContextMenu,
-  showPlay = true,
 }: {
   /** The movie or episode page. */
   to: string;
@@ -28,15 +27,13 @@ export const ContinueCard = ({
   menuOpen?: boolean;
   onMore?: (event: MouseEvent<HTMLButtonElement>) => void;
   onContextMenu?: (event: MouseEvent<HTMLAnchorElement>) => void;
-  /** Episodes that are not in the library yet have nothing to play. */
-  showPlay?: boolean;
 }) => (
   <Link
     to={to}
     className={`block shrink-0 text-text-1 transition-opacity duration-150 hover:text-text-1 hover:opacity-[0.92] ${widthClass}`}
     onContextMenu={onContextMenu}
   >
-    <VideoThumb title={title} imageUrl={imageUrl} playTo={playTo} progress={progress} showPlay={showPlay} />
+    <VideoThumb title={title} imageUrl={imageUrl} playTo={playTo} progress={progress} />
     <div className="mt-2.5 flex items-start gap-2">
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{title}</div>

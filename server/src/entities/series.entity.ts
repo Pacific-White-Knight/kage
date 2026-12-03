@@ -34,7 +34,7 @@ export class Series {
   @Column('text', { nullable: true }) listRelated: string | null;
   /**
    * JSON { next, last } of the show's next and last aired episode (air date, season, episode,
-   * title). Home's "New this week" reads this instead of providerJson.
+   * title). Home's "New episodes you're missing" reads this instead of providerJson.
    */
   @Column('text', { nullable: true }) listAiring: string | null;
   @Column('integer', { default: 0 }) listVersion: number;

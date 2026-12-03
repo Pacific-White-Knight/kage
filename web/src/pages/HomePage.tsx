@@ -329,19 +329,14 @@ export const HomePage = () => {
         ) : null}
 
         {home.newThisWeek?.length ? (
-          <Row title="New this week" count={home.newThisWeek.length}>
+          <Row title="New episodes you're missing" count={home.newThisWeek.length}>
             {home.newThisWeek.map((item) => (
-              <ContinueCard
+              <PosterCard
                 key={`${item.seriesId}:${item.seasonNumber}:${item.episodeNumber}`}
                 to={`/tv/${item.seriesId}`}
                 title={item.seriesTitle}
-                meta={[
-                  `S${item.seasonNumber} · E${item.episodeNumber}`,
-                  item.episodeTitle,
-                  item.label,
-                ].filter(Boolean).join(' · ')}
-                imageUrl={item.backdropUrl || item.posterUrl}
-                showPlay={false}
+                subtitle={`S${item.seasonNumber} · E${item.episodeNumber} · ${item.label}`}
+                imageUrl={item.posterUrl}
               />
             ))}
           </Row>

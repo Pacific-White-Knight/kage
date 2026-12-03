@@ -36,33 +36,47 @@ describe('airingPick', () => {
     next_episode_to_air: episode('2026-12-08', 2, 5, 'Next week'),
   });
 
-  it('picks the date closest to today when the file is not in the library', () => {
+  it('picks the episode that aired this week when its file is not in the library', () => {
     const pick = airingPick(fields, TODAY, () => false);
     assert.equal(pick?.episode, 4);
     assert.equal(pick?.days, -1);
   });
 
-  it('moves on to the upcoming episode once yesterday is in the library', () => {
-    const pick = airingPick(fields, TODAY, (season, episodeNumber) => season === 2 && episodeNumber === 4);
-    assert.equal(pick?.episode, 5);
-    assert.equal(airingLabel(pick!.airDate, TODAY), 'Tue, Dec 8');
+  it('never shows an episode that has not aired yet', () => {
+    assert.equal(airingPick(fields, TODAY, (season, episodeNumber) => season === 2 && episodeNumber === 4), null);
+    const upcoming = airingFieldsFromRaw({ next_episode_to_air: episode('2026-12-03', 1, 2) });
+    assert.equal(airingPick(upcoming, TODAY, () => false), null);
   });
 
-  it('skips a show whose only episode this week is already in the library', () => {
+  it('counts a stored "next" episode once its date has passed', () => {
+    const stale = airingFieldsFromRaw({
+      last_episode_to_air: episode('2026-11-22', 3, 6),
+      next_episode_to_air: episode('2026-11-29', 3, 7),
+    });
+    const pick = airingPick(stale, TODAY, () => false);
+    assert.equal(pick?.episode, 7);
+    assert.equal(airingLabel(pick!.airDate, TODAY), 'Aired Sun');
+  });
+
+  it('keeps an episode for 90 days, then drops it', () => {
+    const recent = airingFieldsFromRaw({ last_episode_to_air: episode('2026-09-03', 1, 3) });
+    assert.equal(airingPick(recent, TODAY, () => false)?.days, -90);
+    const older = airingFieldsFromRaw({ last_episode_to_air: episode('2026-09-02', 1, 3) });
+    assert.equal(airingPick(older, TODAY, () => false), null);
+  });
+
+  it('skips a show whose new episode is already in the library', () => {
     assert.equal(airingPick(fields, TODAY, () => true), null);
-  });
-
-  it('leaves out an episode that aired more than a week ago', () => {
-    const old = airingFieldsFromRaw({ last_episode_to_air: episode('2026-11-01', 1, 1) });
-    assert.equal(airingPick(old, TODAY, () => false), null);
   });
 });
 
 describe('airingLabel', () => {
-  it('names today, tomorrow and yesterday', () => {
-    assert.equal(airingLabel('2026-12-02', TODAY), 'Today');
-    assert.equal(airingLabel('2026-12-03', TODAY), 'Tomorrow');
-    assert.equal(airingLabel('2026-12-01', TODAY), 'Yesterday');
+  it('says when the episode aired', () => {
+    assert.equal(airingLabel('2026-12-02', TODAY), 'Aired today');
+    assert.equal(airingLabel('2026-12-01', TODAY), 'Aired yesterday');
+    assert.equal(airingLabel('2026-11-30', TODAY), 'Aired Mon');
+    assert.equal(airingLabel('2026-11-25', TODAY), 'Aired last Wed');
+    assert.equal(airingLabel('2026-11-12', TODAY), 'Aired Nov 12');
   });
 
   it('uses the server calendar day', () => {

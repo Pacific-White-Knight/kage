@@ -1,13 +1,12 @@
 /**
- * "New this week" on Home. TMDB stores the last episode that aired and the next one on the show
- * detail (next_episode_to_air / last_episode_to_air). Those two are copied into a small column so
- * Home never loads the full TMDB payload. A show appears when one of them falls inside the week
- * and that episode has no file in the library yet.
+ * "New episodes you're missing" on Home. TMDB stores the last episode that aired and the next one
+ * on the show detail (next_episode_to_air / last_episode_to_air). Those two are copied into a small
+ * column so Home never loads the full TMDB payload. A show appears when one of them aired in the
+ * last 90 days and that episode has no file in the library yet. Upcoming episodes are left out.
  */
 
-/** How far back an aired episode still counts, and how far ahead an upcoming one does. */
-export const AIRING_PAST_DAYS = 7;
-export const AIRING_AHEAD_DAYS = 7;
+/** How far back an aired episode still counts. */
+export const AIRING_PAST_DAYS = 90;
 
 export interface IAiringEpisode {
   airDate: string;
@@ -86,21 +85,24 @@ export const airingDayDiff = (airDate: string, todayIso: string) => {
   return day(airDate) - day(todayIso);
 };
 
+/** When an aired episode came out: "Aired today", "Aired yesterday", "Aired Mon", "Aired last Mon", "Aired Nov 12". */
 export const airingLabel = (airDate: string, todayIso: string) => {
   const days = airingDayDiff(airDate, todayIso);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Tomorrow';
-  if (days === -1) return 'Yesterday';
+  if (days === 0) return 'Aired today';
+  if (days === -1) return 'Aired yesterday';
   const [year, month, date] = airDate.split('-').map(Number);
   const utc = new Date(Date.UTC(year, month - 1, date));
   const weekday = WEEKDAYS[utc.getUTCDay()];
-  if (days > 1) return `${weekday}, ${MONTHS[utc.getUTCMonth()]} ${utc.getUTCDate()}`;
-  return `Aired ${weekday}`;
+  if (days >= -6) return `Aired ${weekday}`;
+  if (days === -7) return `Aired last ${weekday}`;
+  return `Aired ${MONTHS[utc.getUTCMonth()]} ${utc.getUTCDate()}`;
 };
 
 /**
- * The episode to show for one series, or null. One card per show: the date closest to today.
- * An episode that already has a file is left out (it belongs in Recently added / Continue watching).
+ * The episode to show for one series, or null. One card per show: the most recent episode that
+ * aired in the last 90 days and has no file. An episode with a file is left out (it belongs in
+ * Recently added / Continue watching), and so is one that hasn't aired yet. TMDB's "next" episode
+ * counts once its date has passed, since the stored detail can be a few days old.
  */
 export const airingPick = (
   fields: IAiringFields,
@@ -115,9 +117,9 @@ export const airingPick = (
     if (seen.has(key) || hasEpisode(row.season, row.episode)) continue;
     seen.add(key);
     const days = airingDayDiff(row.airDate, todayIso);
-    if (days < -AIRING_PAST_DAYS || days > AIRING_AHEAD_DAYS) continue;
+    if (days < -AIRING_PAST_DAYS || days > 0) continue;
     options.push({ ...row, days });
   }
-  options.sort((a, b) => Math.abs(a.days) - Math.abs(b.days) || a.days - b.days);
+  options.sort((a, b) => b.days - a.days);
   return options[0] || null;
 };
