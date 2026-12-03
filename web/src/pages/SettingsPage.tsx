@@ -5,6 +5,7 @@ import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
 import { DownloaderSettings } from '../components/DownloaderSettings';
 import { SearchSourcesSettings } from '../components/SearchSourcesSettings';
+import { LiveTvSettings } from '../components/LiveTvSettings';
 import { Menu } from '../components/Menu';
 import { DesktopServerCard } from '../components/DesktopServerCard';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
@@ -19,7 +20,7 @@ import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
 import { BusyLabel } from '../components/BusyLabel';
 
-type SettingsTab = 'libraries' | 'downloader' | 'sources' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'downloader' | 'sources' | 'livetv' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
@@ -30,6 +31,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'metadata', label: 'Metadata sources' },
   { id: 'downloader', label: 'Downloader' },
   { id: 'sources', label: 'Search sites' },
+  { id: 'livetv', label: 'Live TV' },
   // Desktop app (Qt) only: its player's display / audio settings.
   ...(desktopPlaybackAvailable() ? [{ id: 'playback' as const, label: 'Playback' }] : []),
   { id: 'server', label: 'Server' },
@@ -1036,6 +1038,8 @@ export const SettingsPage = () => {
           {tab === 'downloader' ? <DownloaderSettings /> : null}
 
           {tab === 'sources' ? <SearchSourcesSettings /> : null}
+
+          {tab === 'livetv' ? <LiveTvSettings /> : null}
 
           {tab === 'playback' ? <PlaybackSettings /> : null}
 

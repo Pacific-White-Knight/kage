@@ -1140,3 +1140,63 @@ export interface IVideoPlaybackRequest {
   /** IAudioTrack.index, for a transcode. */
   audioIndex?: number;
 }
+
+/** Live TV (server/src/livetv): a channel list and its guide, from a playlist or a built-in service. */
+export interface ILiveTvSource {
+  id: string;
+  name: string;
+  /** M3U playlist; null for a built-in service, whose channels come from its guide. */
+  playlistUrl: string | null;
+  /** XMLTV guide (.xml or .xml.gz); null uses the playlist's own x-tvg-url. */
+  guideUrl: string | null;
+  /** Built-in services: the stream address of a guide channel, with {id} for its guide id. */
+  streamTemplate: string | null;
+  enabled: boolean;
+  channelCount: number;
+  programCount: number;
+  /** ISO time of the last good refresh. */
+  refreshedAt: string | null;
+  error: string | null;
+  refreshing: boolean;
+}
+
+export interface ILiveTvPreset {
+  id: string;
+  name: string;
+  regions: Array<{ id: string; label: string }>;
+}
+
+export interface ILiveTvChannel {
+  id: string;
+  sourceId: string;
+  name: string;
+  number: string | null;
+  /** Our cropped copy once the server has it (else the original address). */
+  logo: string | null;
+  /** The logo is too dark for the guide's dark tiles: show it on a light one. */
+  logoDark: boolean;
+  group: string | null;
+  hidden: boolean;
+  /** What's on as the list was made (search, and rows whose programs aren't loaded yet). */
+  now: { title: string; start: number; stop: number } | null;
+  /** Starred by the signed-in user. */
+  favorite: boolean;
+}
+
+export interface ILiveTvProgram {
+  /** Epoch ms. */
+  start: number;
+  stop: number;
+  title: string;
+  subtitle: string | null;
+  desc: string | null;
+  category: string | null;
+  image: string | null;
+  episode: string | null;
+}
+
+/** GET /api/livetv/channels; programs come from /api/livetv/programs, a screenful at a time. */
+export interface ILiveTvChannels {
+  sources: Array<{ id: string; name: string }>;
+  channels: ILiveTvChannel[];
+}

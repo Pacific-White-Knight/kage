@@ -2,7 +2,7 @@ import path from 'path';
 
 /** Folders under `<data>/images` that `/api/images/:kind/:id/:file` may serve from. */
 export const IMAGE_KINDS: ReadonlySet<string> = new Set([
-  'albums', 'audio', 'cast', 'episodes', 'movies', 'music-artists', 'people', 'seasons', 'series', 'tracks',
+  'albums', 'audio', 'cast', 'episodes', 'livetv', 'movies', 'music-artists', 'people', 'seasons', 'series', 'tracks',
 ]);
 
 /** One path segment: letters, digits, `.`, `_`, `-`; must start with a letter or digit (so no `.`/`..`). */

@@ -27,3 +27,4 @@ export { AudioPart } from './audio-part.entity';
 export { TmdbCollection } from './tmdb-collection.entity';
 export { SoundtrackChoice } from './soundtrack-choice.entity';
 export { MusicDownload } from './music-download.entity';
+export { LiveTvChannel, LiveTvFavorite, LiveTvProgram, LiveTvSource } from './live-tv.entity';
