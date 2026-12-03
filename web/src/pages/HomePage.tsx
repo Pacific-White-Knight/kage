@@ -13,7 +13,7 @@ import { PosterCard } from '../components/PosterCard';
 import { HomeSkeleton } from '../components/Skeleton';
 import { Row } from '../components/Row';
 import { heroBackdrop, progressRatio, qualityMeta, runtimeLabel, timeLeftLabel } from '../lib/format';
-import { IAlbumCard, IAudioCollection, IAudioLibrary, IHistoryItem, IMovieCard, ISeriesCard } from '../types';
+import { IAlbumCard, IAudioCollection, IAudioLibrary, IHistoryItem, IMovieCard, INewThisWeek, ISeriesCard } from '../types';
 
 type HideKind = 'watched' | 'removed';
 
@@ -60,6 +60,7 @@ interface IContinueToast {
 
 interface IHome {
   continueWatching: IHistoryItem[];
+  newThisWeek?: INewThisWeek[];
   recentlyAdded: { movies: IMovieCard[]; series: ISeriesCard[]; albums: IAlbumCard[] };
 }
 
@@ -322,6 +323,20 @@ export const HomePage = () => {
                 collection={row}
                 playing={listeningId === row.id}
                 onPlay={() => { void audioPlayCollection(row.id); }}
+              />
+            ))}
+          </Row>
+        ) : null}
+
+        {home.newThisWeek?.length ? (
+          <Row title="New episodes you're missing" count={home.newThisWeek.length}>
+            {home.newThisWeek.map((item) => (
+              <PosterCard
+                key={`${item.seriesId}:${item.seasonNumber}:${item.episodeNumber}`}
+                to={`/tv/${item.seriesId}`}
+                title={item.seriesTitle}
+                subtitle={`S${item.seasonNumber} · E${item.episodeNumber} · ${item.label}`}
+                imageUrl={item.posterUrl}
               />
             ))}
           </Row>

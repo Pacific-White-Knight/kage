@@ -28,6 +28,7 @@ import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
 import { AudioIndexService } from '../audio/audio-index.service';
 import { autostartStatus, productionMode } from './autostart-status';
+import { airingFieldsJson, airingFieldsParse, airingLabel, airingPick, localDateIso } from './airing';
 import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, qualityFromSize } from './movie-browse';
 import {
   collectionOrder, ICollectionPart, IRelatedFields, IRelatedItem, relatedFieldsFromRaw, relatedFieldsJson, relatedFieldsParse, relatedRank,
@@ -464,6 +465,59 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
+  /**
+   * Shows in the library with an episode that aired in the last 90 days and has no file yet.
+   * Dates come from listAiring, filled from the TMDB detail the show was last matched or refreshed with.
+   */
+  private async newThisWeek(scope: IAccessScope) {
+    await this.listBackfill;
+    const shows: Array<{ id: string; title: string; posterPath: string | null; backdropPath: string | null; listAiring: string | null }> = await this.series.query(
+      'SELECT id, title, posterPath, backdropPath, listAiring FROM series WHERE listAiring IS NOT NULL',
+    );
+    const visible = accessFilter(scope, 'series', shows, (row) => row.id);
+    if (!visible.length) return [];
+    const files: Array<{ seriesId: string; seasonNumber: number; episodeNumber: number; libraryRootId: string }> = await this.series.query(
+      `SELECT e.seriesId AS seriesId, se.seasonNumber AS seasonNumber, e.episodeNumber AS episodeNumber, f.libraryRootId AS libraryRootId
+         FROM episodes e
+         JOIN seasons se ON se.id = e.seasonId
+         JOIN media_files f ON f.episodeId = e.id`,
+    );
+    const owned = new Set<string>();
+    for (const file of files) {
+      if (!scope.all && scope.roots.has(String(file.libraryRootId))) continue;
+      owned.add(`${file.seriesId}:${Number(file.seasonNumber)}:${Number(file.episodeNumber)}`);
+    }
+    const today = localDateIso();
+    const cards: Array<{
+      seriesId: string;
+      seriesTitle: string;
+      posterUrl: string | null;
+      backdropUrl: string | null;
+      seasonNumber: number;
+      episodeNumber: number;
+      episodeTitle: string;
+      airDate: string;
+      label: string;
+    }> = [];
+    for (const show of visible) {
+      const pick = airingPick(airingFieldsParse(show.listAiring), today, (season, episode) => owned.has(`${show.id}:${season}:${episode}`));
+      if (!pick) continue;
+      cards.push({
+        seriesId: show.id,
+        seriesTitle: show.title,
+        posterUrl: this.imageUrl(show.posterPath),
+        backdropUrl: this.imageUrl(show.backdropPath),
+        seasonNumber: pick.season,
+        episodeNumber: pick.episode,
+        episodeTitle: pick.title,
+        airDate: pick.airDate,
+        label: airingLabel(pick.airDate, today),
+      });
+    }
+    cards.sort((a, b) => b.airDate.localeCompare(a.airDate) || a.seriesTitle.localeCompare(b.seriesTitle));
+    return cards.slice(0, 40);
+  }
+
   async home(userId: string, scope: IAccessScope) {
     const continueWatching = await this.continueWatching(userId, scope);
     const movies = await this.recentMovieCards(userId, 40, scope);
@@ -480,6 +534,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       .slice(0, 40);
     return {
       continueWatching,
+      newThisWeek: await this.newThisWeek(scope),
       recentlyAdded: {
         movies,
         series: recentSeries.map((row) => this.seriesListCard(row)),
@@ -554,6 +609,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
           listRating: fields.rating,
           listScore: fields.score,
           listRelated: relatedFieldsJson(row.providerJson, row.listRelated),
+          listAiring: airingFieldsJson(row.providerJson),
           listVersion: SERIES_LIST_FIELDS_VERSION,
         });
       }
