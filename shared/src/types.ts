@@ -1075,9 +1075,28 @@ export interface IAudioLibrary {
 
 // ---- Video (movies, shows): kage-mobile ----
 
+/**
+ * GET /api/home `newThisWeek`: a show's episode that airs this week (or aired in the last week)
+ * and is not in the library yet. The card opens the show. The file, once scanned, leaves this row.
+ */
+export interface INewThisWeek {
+  seriesId: string;
+  seriesTitle: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  seasonNumber: number;
+  episodeNumber: number;
+  episodeTitle: string;
+  /** YYYY-MM-DD. */
+  airDate: string;
+  /** Today, Tomorrow, Yesterday, "Thu, Dec 4", or "Aired Mon". */
+  label: string;
+}
+
 /** GET /api/home: Continue watching and recently added (the web and phone home pages). */
 export interface IVideoHome {
   continueWatching: IHistoryItem[];
+  newThisWeek: INewThisWeek[];
   recentlyAdded: { movies: IMovieCard[]; series: ISeriesCard[]; albums: IAlbumCard[] };
 }
 

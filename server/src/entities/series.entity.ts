@@ -1,12 +1,13 @@
 import { randomUUID } from 'crypto';
 import { BeforeInsert, BeforeUpdate, Column, Entity, OneToMany, PrimaryColumn } from 'typeorm';
+import { airingFieldsJson } from '../library/airing';
 import { providerListFields } from '../library/provider-fields';
 import { relatedFieldsJson } from '../library/related';
 import { Season } from './season.entity';
 import { Episode } from './episode.entity';
 
 /** Bump when the list-field derivation changes so existing rows are recomputed at startup. */
-export const SERIES_LIST_FIELDS_VERSION = 3;
+export const SERIES_LIST_FIELDS_VERSION = 4;
 
 @Entity('series')
 export class Series {
@@ -31,6 +32,11 @@ export class Series {
   @Column('real', { nullable: true }) listScore: number | null;
   /** JSON IRelatedFields (library/related.ts): TMDB recommendations and keywords. */
   @Column('text', { nullable: true }) listRelated: string | null;
+  /**
+   * JSON { next, last } of the show's next and last aired episode (air date, season, episode,
+   * title). Home's "New this week" reads this instead of providerJson.
+   */
+  @Column('text', { nullable: true }) listAiring: string | null;
   @Column('integer', { default: 0 }) listVersion: number;
 
   @OneToMany(() => Season, (season) => season.series) seasons: Season[];
@@ -51,6 +57,7 @@ export class Series {
     this.listRating = fields.rating;
     this.listScore = fields.score;
     this.listRelated = relatedFieldsJson(this.providerJson, this.listRelated);
+    this.listAiring = airingFieldsJson(this.providerJson);
     this.listVersion = SERIES_LIST_FIELDS_VERSION;
   }
 }
