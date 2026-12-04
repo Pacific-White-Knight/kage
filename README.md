@@ -62,7 +62,7 @@ PowerShell.
 ### Requirements
 
 - **Node 20+**
-- **ffmpeg and ffprobe**, a *full* build: see the next step.
+- **ffmpeg and ffprobe**, a *full* build: Kage downloads its own when it needs to (next step).
 - **A TMDB API key** (free): <https://www.themoviedb.org/settings/api>. Needed for movie and TV
   metadata; music and audiobooks work without it.
 - Optional: an **OMDb API key** for IMDb / Rotten Tomatoes ratings, **7-Zip** for extracting
@@ -72,8 +72,17 @@ PowerShell.
 
 The server uses ffmpeg for scanning, transcoding and intro / credits detection, and needs a full
 build: HDR tone-mapping uses the `zscale` filter and intro detection uses chromaprint, which
-smaller builds (including the `ffmpeg-static` npm package) leave out. On Windows, install the
-gyan.dev full build:
+smaller builds (including the `ffmpeg-static` npm package) leave out.
+
+**You don't have to install it.** When the server finds no full ffmpeg, it downloads
+[Jellyfin's portable ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) for its OS (Windows,
+macOS, Linux; x64 and arm64), checks it against the checksum pinned in
+`server/src/ffmpeg/ffmpeg-builds.ts`, and keeps it in the data folder under `ffmpeg/<version>`.
+That takes a minute or so the first time; **Settings → Server** shows the progress, and **Try
+again** if it failed. An ffmpeg set with `FFMPEG_PATH`, or a full one on `PATH`, is used instead.
+`KAGE_FFMPEG_DOWNLOAD=0` turns the download off; the Docker image brings its own.
+
+To use your own, on Windows install the gyan.dev full build:
 
 ```powershell
 winget install --id Gyan.FFmpeg -e
@@ -92,7 +101,7 @@ extract it anywhere, and add its `bin` folder to your `PATH` (or set `FFMPEG_PAT
 chromaprint, such as `jellyfin-ffmpeg`.
 
 The server looks for ffmpeg when it starts, so restart it after installing. **Settings → Server**
-shows whether it was found. "Found, without chromaprint" means intro detection can't compare
+shows which one it uses. "Found, without chromaprint" means intro detection can't compare
 episodes' audio and relies only on chapters and black frames, so it finds far fewer intros.
 
 ### Install and run
@@ -251,7 +260,8 @@ TMDB key comes from the environment or the file.)
 | `TMDB_API_KEY`, `OMDB_API_KEY` | from `config.json` | Metadata keys |
 | `KAGE_PORT` | `18470` | Server port |
 | `KAGE_DATA` | `%APPDATA%\Kage Server` | Data folder |
-| `FFMPEG_PATH`, `FFPROBE_PATH` | from `PATH` | ffmpeg binaries |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | full one on `PATH`, else Kage's own | ffmpeg binaries |
+| `KAGE_FFMPEG_DOWNLOAD` | on | `0`: don't download Kage's own ffmpeg |
 | `KAGE_YOUTUBE_DOWNLOADER_URL` | `http://localhost:3501` | youtube-downloader service for "Get album" |
 | `KAGE_SCAN_CONCURRENCY` | `8` | Files probed at once while scanning (max 32) |
 | `KAGE_FFMPEG_CONCURRENCY` | from CPU count | ffmpeg analysis jobs at once (max 32) |
@@ -318,8 +328,8 @@ The same steps are VS Code tasks ("Backend Dev · …", "Backend Production · �
 
 `Kage-Server-Setup.exe` (from the releases, or `npm run pack:server`, which needs Inno Setup 6)
 installs the server for the current Windows user, no admin needed, in
-`%LOCALAPPDATA%\Programs\Kage Server`. It brings its own Node; ffmpeg is still a separate install
-([Install ffmpeg](#install-ffmpeg)), and the tray icon says when it's missing. The tray app starts
+`%LOCALAPPDATA%\Programs\Kage Server`. It brings its own Node, and downloads ffmpeg the first time it starts
+([Install ffmpeg](#install-ffmpeg)); the tray icon says if that fails. The tray app starts
 at sign-in, keeps the server running, opens Kage when clicked, and its menu lists this PC's current
 addresses for the phone apps (click one to copy it). The desktop app finds the server by itself.
 Windows asks once whether to let it through the firewall: allow **Private networks**. Data stays in
@@ -338,7 +348,7 @@ cd "$env:LOCALAPPDATA\Kage Server"
 .\scripts\install-backend-autostart.ps1
 ```
 
-The target PC needs Node 20+ and a full ffmpeg ([Install ffmpeg](#install-ffmpeg)). That registers the logon task against
+The target PC needs Node 20+; the server downloads ffmpeg itself ([Install ffmpeg](#install-ffmpeg)). That registers the logon task against
 the extracted copy. Data stays in that PC's `%APPDATA%\Kage Server`; the zip holds none.
 
 ### Docker (Linux, unmaintained)
@@ -442,9 +452,9 @@ kage-mobile builds, and production deploys.
 ## Troubleshooting
 
 - **"TMDB API key is not set"**: add it in Settings → Metadata sources (or set `TMDB_API_KEY`).
-- **ffmpeg not found, or HDR / tone-mapping errors**: install a full build ([Install ffmpeg](#install-ffmpeg))
-  and put it on `PATH`, or set `FFMPEG_PATH` / `FFPROBE_PATH`. Settings → Server shows what the
-  server found.
+- **ffmpeg not found, or HDR / tone-mapping errors**: Settings → Server shows which ffmpeg the
+  server uses, and why its own download failed (**Try again**). Or install a full build
+  ([Install ffmpeg](#install-ffmpeg)) and put it on `PATH`, or set `FFMPEG_PATH` / `FFPROBE_PATH`.
 - **Port 18470 already in use**: the production server is probably running; `npm run server:stop`
   before `npm run dev`.
 - **UI changes don't show on `:18470`**: that port serves the built `web/dist`; run

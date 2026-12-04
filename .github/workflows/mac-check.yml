@@ -1,0 +1,81 @@
+name: Mac check
+
+# Runs Kage Server's Mac code on the organization's Mac runner: what the machine has for building and
+# signing a Mac release, the server's tests, and scripts/mac/platform-check.cjs (Trash, keep awake,
+# Kage's own ffmpeg download, VideoToolbox). This repository is public and so are its logs: nothing prints names, paths in the
+# home folder or secret values (only whether each secret is set). Never triggered by pull requests,
+# so code from a fork can't run on the Mac.
+
+on:
+  push:
+    branches: [platform-mac]
+    paths:
+      - '.github/workflows/mac-check.yml'
+      - 'server/src/platform/**'
+      - 'server/src/ffmpeg/**'
+      - 'scripts/mac/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 30
+    steps:
+      - name: Machine and build tools
+        run: |
+          yes_no() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+          echo "macOS $(sw_vers -productVersion) ($(uname -m)), $(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          echo "Free on the system disk: $(df -h / | awk 'NR==2 {print $4}')"
+          echo "Xcode command line tools: $(yes_no xcode-select -p)"
+          echo "Full Xcode (xcodebuild): $(yes_no xcodebuild -version)"
+          echo "notarytool: $(yes_no xcrun --find notarytool)"
+          echo "stapler: $(yes_no xcrun --find stapler)"
+          echo "Swift: $(swift --version 2>/dev/null | head -1 || echo no)"
+          ids="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+          echo "Developer ID Application identities in the keychain: $(echo "$ids" | grep -c 'Developer ID Application' || true)"
+          echo "Homebrew: $(yes_no command -v brew)"
+          for tool in ffmpeg ffprobe 7zz 7z create-dmg; do
+            found="$(command -v "$tool" || true)"
+            if [ -z "$found" ]; then
+              for dir in /opt/homebrew/bin /usr/local/bin; do
+                if [ -x "$dir/$tool" ]; then found="$dir/$tool"; break; fi
+              done
+            fi
+            echo "$tool: ${found:-missing}"
+          done
+
+      - name: Apple secrets reach this repository
+        env:
+          MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then echo "$name: set"; else echo "$name: missing"; fi
+          done
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install and build the server
+        run: |
+          npm ci --workspace server
+          npm run build --workspace server
+
+      - name: Server tests
+        run: npm test --workspace server
+
+      - name: Mac platform code, for real
+        run: node scripts/mac/platform-check.cjs

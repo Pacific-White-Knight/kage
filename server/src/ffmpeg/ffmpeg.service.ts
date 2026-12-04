@@ -9,6 +9,10 @@ import { HdrKind } from '../common/enums';
 import { DRIVE_HEADER_READ, driveRead } from '../common/drive-limit';
 import { Limit, WeightedLimit } from '../common/limit';
 import { envGet } from '../config/env';
+import { commandLookup, gpuDecode, toolDirs } from '../platform/os';
+import { dataDirGet } from '../config/data-dir';
+import { FFMPEG_BUILD_VERSION, ffmpegBuildFor, ffmpegIsFull } from './ffmpeg-builds';
+import { FfmpegFetchPhase, ffmpegFetch, ffmpegManagedFind } from './ffmpeg-fetch';
 
 const execFileAsync = promisify(execFile);
 
@@ -24,6 +28,37 @@ export interface IFfmpegCapabilities {
   /** zscale + tonemap filters (HDR frames to SDR for episode stills). */
   tonemap: boolean;
 }
+
+/** Where the ffmpeg in use came from: Settings / FFMPEG_PATH, the PATH, or Kage's own download. */
+export type FfmpegSource = 'settings' | 'system' | 'kage' | null;
+
+/** Kage's own ffmpeg download (ffmpeg-fetch), for Settings and the tray app. */
+export interface IFfmpegInstall {
+  state: 'idle' | 'downloading' | 'done' | 'failed' | 'unavailable';
+  phase: FfmpegFetchPhase | null;
+  /** Bytes so far and in all, while downloading. */
+  done: number;
+  total: number;
+  error: string | null;
+}
+
+/** What an ffmpeg can do that Kage needs (by its muxers and filters). */
+const capabilitiesProbe = async (bin: string): Promise<IFfmpegCapabilities> => {
+  const list = async (what: string) => {
+    try {
+      const { stdout, stderr } = await execFileAsync(bin, ['-hide_banner', what], { windowsHide: true, maxBuffer: 2 * 1024 * 1024, timeout: 20_000 });
+      return `${stdout}\n${stderr}`.toLowerCase();
+    } catch {
+      return '';
+    }
+  };
+  const [muxers, filters] = await Promise.all([list('-muxers'), list('-filters')]);
+  return {
+    chromaprint: muxers.includes('chromaprint'),
+    blackframe: filters.includes('blackdetect'),
+    tonemap: /\bzscale\b/.test(filters) && /\btonemap\b/.test(filters),
+  };
+};
 
 export interface IAudioTrack {
   index: number;
@@ -77,7 +112,10 @@ interface IVideoInfo {
   height: number;
 }
 
-/** The format D3D11VA hands back for this video's frames, or null when it can't decode it. */
+/**
+ * The format the GPU decoder (D3D11VA on Windows, VideoToolbox on a Mac) copies this video's frames
+ * back in, or null when it can't decode it.
+ */
 const gpuDownloadFormat = (info: IVideoInfo | null): string | null => {
   if (!info) return null;
   const eight = /^(yuv420p|yuvj420p|nv12)$/.test(info.pixFmt);
@@ -92,7 +130,13 @@ export class FfmpegService {
   private readonly logger = new Logger(FfmpegService.name);
   private ffmpegPath: string | null = null;
   private ffprobePath: string | null = null;
+  private source: FfmpegSource = null;
   private resolved = false;
+  private resolving: Promise<void> | null = null;
+  private generation = 0;
+  private install: IFfmpegInstall = { state: 'idle', phase: null, done: 0, total: 0, error: null };
+  private installFailures = 0;
+  private installRetry: ReturnType<typeof setTimeout> | null = null;
   private capabilitiesCache: IFfmpegCapabilities | null = null;
   private chromaprintLogged = false;
   private readonly analysisConcurrency = analysisConcurrencyGet();
@@ -104,49 +148,137 @@ export class FfmpegService {
   private readonly inflight = new Map<number, { name: string; started: number }>();
   private summaryTimer: ReturnType<typeof setInterval> | null = null;
 
+  /**
+   * Which ffmpeg and ffprobe to run, chosen once (again after Kage's own finishes downloading or
+   * the paths change in Settings): the one set in Settings / FFMPEG_PATH; else a full one on the
+   * PATH; else Kage's own (ffmpeg-fetch); else a limited one on the PATH. Kage's own is downloaded
+   * in the background when neither of the first two is there (see installStart).
+   */
   async resolve(): Promise<{ ffmpeg: string | null; ffprobe: string | null }> {
     if (this.resolved) return { ffmpeg: this.ffmpegPath, ffprobe: this.ffprobePath };
-    const config = appConfigResolved();
-    this.ffmpegPath = await this.binaryFind(config.ffmpegPath || 'ffmpeg');
-    this.ffprobePath = await this.binaryFind(config.ffprobePath || 'ffprobe');
-    this.resolved = true;
-    if (!this.ffmpegPath) this.logger.warn('ffmpeg not found on PATH');
-    if (!this.ffprobePath) this.logger.warn('ffprobe not found on PATH');
-    if (this.ffmpegPath) {
-      const caps = await this.capabilities();
-      this.logger.log(`ffmpeg capabilities: chromaprint=${caps.chromaprint} blackframe=${caps.blackframe} source=host concurrency=${this.analysisConcurrency}`);
-    }
+    this.resolving ??= this.pick().finally(() => { this.resolving = null; });
+    await this.resolving;
     return { ffmpeg: this.ffmpegPath, ffprobe: this.ffprobePath };
+  }
+
+  private async pick() {
+    const generation = this.generation;
+    const config = appConfigResolved();
+    const managed = ffmpegManagedFind(dataDirGet());
+    const probeSet = config.ffprobePath ? await this.binaryFind(config.ffprobePath) : null;
+    let ffmpeg: string | null;
+    let ffprobe: string | null;
+    let source: FfmpegSource;
+    let wantOwn = false;
+    if (config.ffmpegPath) {
+      ffmpeg = await this.binaryFind(config.ffmpegPath);
+      ffprobe = probeSet ?? (await this.binaryFind('ffprobe')) ?? managed?.ffprobe ?? null;
+      source = 'settings';
+    } else {
+      const system = await this.binaryFind('ffmpeg');
+      const systemProbe = probeSet ?? (await this.binaryFind('ffprobe'));
+      const systemFull = system ? ffmpegIsFull(await capabilitiesProbe(system)) : false;
+      if (system && systemFull) {
+        [ffmpeg, ffprobe, source] = [system, systemProbe, 'system'];
+      } else if (managed) {
+        [ffmpeg, ffprobe, source] = [managed.ffmpeg, probeSet ?? managed.ffprobe, 'kage'];
+      } else {
+        [ffmpeg, ffprobe, source] = [system, systemProbe, system ? 'system' : null];
+      }
+      wantOwn = !systemFull && !managed?.current;
+    }
+    if (generation !== this.generation) return; // reset while looking: the next resolve looks again
+    this.ffmpegPath = ffmpeg;
+    this.ffprobePath = ffprobe;
+    this.source = source;
+    this.capabilitiesCache = null;
+    this.resolved = true;
+    if (!ffmpeg) this.logger.warn('ffmpeg not found');
+    if (!ffprobe) this.logger.warn('ffprobe not found');
+    if (ffmpeg) {
+      const caps = await this.capabilities();
+      this.logger.log(`ffmpeg ${source} ${ffmpeg}: chromaprint=${caps.chromaprint} blackframe=${caps.blackframe} tonemap=${caps.tonemap} concurrency=${this.analysisConcurrency}`);
+    }
+    if (wantOwn) this.installStart();
+  }
+
+  /**
+   * Looks for ffmpeg again on the next use, and tells whoever cached something about the old one
+   * (generationGet). After Settings changes the paths, and after Kage's own ffmpeg installs.
+   */
+  reset() {
+    this.generation += 1;
+    this.resolved = false;
+    this.capabilitiesCache = null;
+    this.videoInfoCache.clear();
+  }
+
+  /** Changes whenever the ffmpeg in use may have: caches of what it can do compare against it. */
+  generationGet() {
+    return this.generation;
+  }
+
+  /** Whether Kage may download its own ffmpeg here (not in Docker, which brings its own). */
+  private installAllowed() {
+    if (envGet('FFMPEG_DOWNLOAD') === '0') return 'Turned off with KAGE_FFMPEG_DOWNLOAD=0';
+    if (fs.existsSync('/.dockerenv') || process.env.KAGE_DOCKER === '1') return 'The Docker image brings its own ffmpeg';
+    if (!ffmpegBuildFor()) return `Kage has no ready-made ffmpeg for ${process.platform} on ${process.arch}`;
+    return null;
+  }
+
+  /**
+   * Downloads and installs Kage's own ffmpeg in the background (once at a time); progress and
+   * failures are in installStatus. A failed download is tried again by itself after a while (a
+   * server started before the network was up), or now from Settings.
+   */
+  installStart(): IFfmpegInstall {
+    if (this.install.state === 'downloading') return this.installStatus();
+    const refused = this.installAllowed();
+    if (refused) {
+      this.install = { state: 'unavailable', phase: null, done: 0, total: 0, error: refused };
+      return this.installStatus();
+    }
+    if (this.installRetry) clearTimeout(this.installRetry);
+    this.installRetry = null;
+    this.install = { state: 'downloading', phase: 'download', done: 0, total: ffmpegBuildFor()?.size ?? 0, error: null };
+    this.logger.log(`Getting ffmpeg ${FFMPEG_BUILD_VERSION} (Jellyfin's portable build) for this ${process.platform} ${process.arch} server`);
+    void ffmpegFetch(dataDirGet(), (phase, done, total) => {
+      this.install = { ...this.install, phase, done, total };
+    }).then((installed) => {
+      this.logger.log(`ffmpeg ${installed.version} installed in ${path.dirname(installed.ffmpeg)}`);
+      this.install = { state: 'done', phase: null, done: 0, total: 0, error: null };
+      this.installFailures = 0;
+      this.reset();
+      void this.resolve();
+    }, (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      this.installFailures += 1;
+      const minutes = Math.min(60, 4 ** (this.installFailures - 1));
+      this.logger.warn(`Couldn't get ffmpeg (trying again in ${minutes} min): ${message}`);
+      this.install = { state: 'failed', phase: null, done: 0, total: 0, error: message };
+      // Looks again then: by that time ffmpeg may be installed by hand, or set in Settings.
+      this.installRetry = setTimeout(() => {
+        this.installRetry = null;
+        this.reset();
+        void this.resolve();
+      }, minutes * 60_000);
+      this.installRetry.unref?.();
+    });
+    return this.installStatus();
+  }
+
+  installStatus(): IFfmpegInstall {
+    return { ...this.install };
   }
 
   async capabilities(): Promise<IFfmpegCapabilities> {
     await this.resolvePaths();
     if (this.capabilitiesCache) return this.capabilitiesCache;
-    if (!this.ffmpegPath) {
-      this.capabilitiesCache = { chromaprint: false, blackframe: false, tonemap: false };
-      return this.capabilitiesCache;
-    }
-    let chromaprint = false;
-    let blackframe = false;
-    let tonemap = false;
-    try {
-      const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-muxers']);
-      chromaprint = `${stdout}\n${stderr}`.toLowerCase().includes('chromaprint');
-    } catch {
-      chromaprint = false;
-    }
-    try {
-      const { stdout, stderr } = await this.execTool('ffmpeg', ['-hide_banner', '-filters']);
-      const filters = `${stdout}\n${stderr}`.toLowerCase();
-      blackframe = filters.includes('blackdetect');
-      tonemap = /\bzscale\b/.test(filters) && /\btonemap\b/.test(filters);
-    } catch {
-      blackframe = false;
-    }
-    this.capabilitiesCache = { chromaprint, blackframe, tonemap };
-    if (!chromaprint && !this.chromaprintLogged) {
+    if (!this.ffmpegPath) return { chromaprint: false, blackframe: false, tonemap: false };
+    this.capabilitiesCache = await capabilitiesProbe(this.ffmpegPath);
+    if (!this.capabilitiesCache.chromaprint && !this.chromaprintLogged) {
       this.chromaprintLogged = true;
-      this.logger.warn('This ffmpeg build has no chromaprint muxer; install a full Windows ffmpeg (gyan full) for intro matching');
+      this.logger.warn('This ffmpeg has no chromaprint, so intros and credits can\'t be matched: clear the ffmpeg path in Settings to use Kage\'s own');
     }
     return this.capabilitiesCache;
   }
@@ -168,9 +300,13 @@ export class FfmpegService {
       ffprobe: Boolean(bins.ffprobe),
       ffmpegPath: bins.ffmpeg,
       ffprobePath: bins.ffprobe,
+      source: this.source,
       version,
       chromaprint: caps.chromaprint,
       blackframe: caps.blackframe,
+      tonemap: caps.tonemap,
+      full: ffmpegIsFull(caps),
+      install: this.installStatus(),
     };
   }
 
@@ -188,13 +324,18 @@ export class FfmpegService {
   }
 
   ffmpegGet(): string {
-    if (!this.ffmpegPath) throw new Error('ffmpeg is not available. Install a full ffmpeg build and put it on PATH.');
+    if (!this.ffmpegPath) throw new Error(this.missingText('ffmpeg'));
     return this.ffmpegPath;
   }
 
   ffprobeGet(): string {
-    if (!this.ffprobePath) throw new Error('ffprobe is not available. Install a full ffmpeg build and put it on PATH.');
+    if (!this.ffprobePath) throw new Error(this.missingText('ffprobe'));
     return this.ffprobePath;
+  }
+
+  private missingText(tool: string) {
+    if (this.install.state === 'downloading') return `${tool} is still downloading: try again in a minute`;
+    return `${tool} is not available: see Settings → Server`;
   }
 
   async probe(filePath: string): Promise<IProbeResult> {
@@ -458,19 +599,20 @@ export class FfmpegService {
     // copied back and checked (every full frame was 4x slower on 4K). Same dark runs to within
     // 0.25 s, well inside DARK_MERGE_GAP / DARK_MIN. Anything else (or a GPU failure): every frame.
     const info = await this.videoInfo(filePath);
-    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const gpu = gpuDecode();
+    const download = gpu.framesFormat ? gpuDownloadFormat(info) : null;
     const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
     const detect = `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`;
-    const argsFor = (gpu: boolean) => [
+    const argsFor = (onGpu: boolean) => [
       '-hide_banner', '-nostats',
       '-threads', '1',
-      '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
-      ...(gpu ? ['-hwaccel_output_format', 'd3d11'] : []),
+      '-hwaccel', gpu.hwaccel,
+      ...(onGpu && gpu.framesFormat ? ['-hwaccel_output_format', gpu.framesFormat] : []),
       '-ss', String(ss),
       '-t', String(duration),
       '-i', filePath,
       '-an', '-dn', '-sn',
-      '-vf', gpu ? `fps=${BLACK_GPU_FPS},hwdownload,format=${download},${detect}` : detect,
+      '-vf', onGpu ? `fps=${BLACK_GPU_FPS},hwdownload,format=${download},${detect}` : detect,
       '-f', 'null',
       '-',
     ];
@@ -501,7 +643,7 @@ export class FfmpegService {
    * when `durationSeconds` is null), for recap / preview matching (tasks/frame-match). Frame i is
    * at startSeconds + i / fps.
    *
-   * On Windows, codecs the GPU decodes keep their frames on the GPU until `fps` has dropped all
+   * On Windows and a Mac, codecs the GPU decodes keep their frames on the GPU until `fps` has dropped all
    * but the few kept, and only those are copied back: copying every full frame (24/s, 4K) and
    * shrinking it on the CPU took 4x longer than the decode itself. The output is byte-identical to
    * the CPU path, which is also the fallback if the GPU path fails. A 2h 4K episode takes ~8 min.
@@ -515,22 +657,23 @@ export class FfmpegService {
   ): Promise<Buffer> {
     await this.resolve();
     const info = await this.videoInfo(filePath);
-    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const gpu = gpuDecode();
+    const download = gpu.framesFormat ? gpuDownloadFormat(info) : null;
     const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
     const thumbs = 'scale=9:8:flags=area,format=gray';
-    const argsFor = (gpu: boolean) => {
+    const argsFor = (onGpu: boolean) => {
       const args = [
         '-hide_banner', '-nostats', '-loglevel', 'error',
         '-threads', '1',
-        '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
+        '-hwaccel', gpu.hwaccel,
       ];
-      if (gpu) args.push('-hwaccel_output_format', 'd3d11');
+      if (onGpu && gpu.framesFormat) args.push('-hwaccel_output_format', gpu.framesFormat);
       if (startSeconds > 0) args.push('-ss', String(startSeconds));
       if (durationSeconds) args.push('-t', String(Math.max(1, durationSeconds)));
       args.push(
         '-i', filePath,
         '-an', '-dn', '-sn',
-        '-vf', gpu ? `fps=${fps},hwdownload,format=${download},${thumbs}` : `fps=${fps},${thumbs}`,
+        '-vf', onGpu ? `fps=${fps},hwdownload,format=${download},${thumbs}` : `fps=${fps},${thumbs}`,
         '-f', 'rawvideo',
         'pipe:1',
       );
@@ -737,13 +880,13 @@ export class FfmpegService {
 
   private async binaryFind(command: string): Promise<string | null> {
     try {
-      const lookup = process.platform === 'win32' ? 'where' : 'which';
-      const { stdout } = await execFileAsync(lookup, [command], { windowsHide: true });
+      const { stdout } = await execFileAsync(commandLookup(), [command], { windowsHide: true });
       const first = stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
       return first || command;
     } catch {
       if (command.includes('\\') || command.includes('/')) return command;
-      return null;
+      // Not on the PATH: a Mac app started at login doesn't see Homebrew's folders.
+      return toolDirs().map((dir) => path.join(dir, command)).find((full) => fs.existsSync(full)) ?? null;
     }
   }
 }

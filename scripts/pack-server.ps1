@@ -1,7 +1,7 @@
 # Builds the Kage Server installer: release\Kage-Server-Setup.exe (Inno Setup, per-user, no admin).
 # It holds its own node.exe, the built server and web UI, their production packages and the tray
 # app (scripts\tray\KageServer.cs), which starts at sign-in and shows the
-# address other devices connect to. ffmpeg isn't included: the tray says when it's missing.
+# address other devices connect to. ffmpeg isn't included: the server downloads its own the first time.
 #
 #   powershell -File scripts\pack-server.ps1 [-Version 0.1.7] [-SkipBuild]
 #

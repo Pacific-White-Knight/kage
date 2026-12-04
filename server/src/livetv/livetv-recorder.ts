@@ -2,7 +2,6 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { InjectRepository } from '@nestjs/typeorm';
 import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { In, IsNull, LessThan, MoreThan, Repository } from 'typeorm';
 import { ItemKind, LibraryKind } from '../common/enums';
@@ -10,6 +9,7 @@ import {
   LibraryRoot, LiveTvChannel, LiveTvProgram, LiveTvRecording, LiveTvSeriesRule, LiveTvSettings, MediaFile, PlaybackState,
 } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { examplePath, recordingsDirDefault } from '../platform/os';
 import { textClean } from './guide-rules';
 import { conflictsOf, episodeKeyOf, recordingKindGuess, titleKey } from './recording-rules';
 import { BROWSER_UA } from './livetv-relay';
@@ -106,16 +106,9 @@ export class LiveRecorderService implements OnModuleInit, OnModuleDestroy {
 
   // ── Settings ─────────────────────────────────────────────────────────────
 
-  /**
-   * "Kage Recordings" on the drive the server runs from: at the top of it on Windows (C:\, D:\);
-   * on a Mac or Linux the top of the system disk ("/") isn't writable, so it's the top of the
-   * external disk the server is on (/Volumes/X, /mnt/x, /media/user/x), else the home folder.
-   */
+  /** "Kage Recordings" on the drive the server runs from (platform/os recordingsDirDefault). */
   dirDefault() {
-    const here = path.resolve(__dirname);
-    if (process.platform === 'win32') return path.join(path.parse(here).root, 'Kage Recordings');
-    const volume = /^(\/Volumes\/[^/]+|\/mnt\/[^/]+|\/media\/[^/]+\/[^/]+)(\/|$)/.exec(here)?.[1];
-    return path.join(volume ?? os.homedir(), 'Kage Recordings');
+    return recordingsDirDefault(path.resolve(__dirname));
   }
 
   async settingsGet() {
@@ -132,7 +125,7 @@ export class LiveRecorderService implements OnModuleInit, OnModuleDestroy {
       const raw = typeof body.recordingsDir === 'string' ? body.recordingsDir.trim() : '';
       if (!raw) row.recordingsDir = null;
       else {
-        if (!path.isAbsolute(raw)) throw new BadRequestException('Use a full folder path, like D:\\Recordings');
+        if (!path.isAbsolute(raw)) throw new BadRequestException(`Use a full folder path, like ${examplePath('Recordings')}`);
         const dir = path.resolve(raw);
         try {
           fs.mkdirSync(dir, { recursive: true });

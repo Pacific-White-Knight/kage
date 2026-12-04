@@ -8,6 +8,7 @@ import { PlaybackState } from '../entities/playback-state.entity';
 import { SchedulerSettings } from '../entities/scheduler-settings.entity';
 import { User } from '../entities/user.entity';
 import { ScanModule } from '../scan/scan.module';
+import { KeepAwakeService } from './keep-awake.service';
 import { ReleaseNotesService } from './release-notes.service';
 import { UpdatesController } from './updates.controller';
 import { UpdatesService } from './updates.service';
@@ -19,6 +20,6 @@ import { UpdatesService } from './updates.service';
     TypeOrmModule.forFeature([LiveTvRecording, PlaybackState, DownloadPackage, DownloadIntake, SchedulerSettings, User]),
   ],
   controllers: [UpdatesController],
-  providers: [UpdatesService, ReleaseNotesService],
+  providers: [UpdatesService, ReleaseNotesService, KeepAwakeService],
 })
 export class UpdatesModule {}

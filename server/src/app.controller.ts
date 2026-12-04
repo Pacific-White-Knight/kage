@@ -10,7 +10,8 @@ export class AppController {
   @Get('health')
   async health() {
     const bins = await this.ffmpeg.resolve();
-    return { ok: true, ffmpeg: Boolean(bins.ffmpeg), ffprobe: Boolean(bins.ffprobe) };
+    // ffmpegInstall: the tray app says "getting ffmpeg" rather than "ffmpeg missing" meanwhile.
+    return { ok: true, ffmpeg: Boolean(bins.ffmpeg), ffprobe: Boolean(bins.ffprobe), ffmpegInstall: this.ffmpeg.installStatus().state };
   }
 
   /**

@@ -1,4 +1,3 @@
-import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -13,8 +12,12 @@ export const LEGACY_DATA_DIR_NAME = 'media-ninja';
 /** The library database's file name, and the one it had before the rename. */
 export const DB_FILE = 'kage.sqlite';
 export const LEGACY_DB_FILE = 'media-ninja.sqlite';
-/** The logon task that started the production copy before the rename (now "Kage Server"). */
-const LEGACY_TASK_NAME = 'Media Ninja Server';
+/**
+ * The logon task that started the production copy before the rename (now "Kage Server"). A copy
+ * from before the rename would start at the next logon and make a new, empty media-ninja folder, so
+ * config/data-dir turns it off when it moves the folder. Deploying (scripts/backend-prod.ps1) removes it.
+ */
+export const LEGACY_TASK_NAME = 'Media Ninja Server';
 
 /**
  * <appData>\Kage Server. The first start after the rename moves <appData>\media-ninja there (one
@@ -35,15 +38,6 @@ export const dataDirMigrate = (appData: string, onMoved?: () => void): string =>
   console.log(`Moved the data folder ${legacy} to ${dir}`);
   onMoved?.();
   return dir;
-};
-
-/**
- * A production copy from before the rename would start at the next logon and make a new, empty
- * media-ninja folder: turn its task off. Deploying (scripts/backend-prod.ps1) removes it.
- */
-export const legacyTaskDisable = () => {
-  if (process.platform !== 'win32') return;
-  execFile('schtasks.exe', ['/Change', '/TN', LEGACY_TASK_NAME, '/DISABLE'], { windowsHide: true }, () => undefined);
 };
 
 /**

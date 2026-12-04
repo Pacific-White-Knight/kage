@@ -1,5 +1,5 @@
-import os from 'os';
 import { envGet } from '../config/env';
+import { driveKeyOf } from '../platform/os';
 import { WeightedLimit } from './limit';
 
 /**
@@ -28,23 +28,8 @@ export const DRIVE_HEADER_READ = 1;
 
 const limits = new Map<string, WeightedLimit>();
 
-/**
- * Which drive a path is on: the drive letter, or for a share of this machine (\\THIS-PC\Y\...)
- * the drive it shares, so the same disk reached two ways counts once. Other shares count per share.
- */
-export const driveKeyOf = (filePath: string): string => {
-  const letter = /^([a-z]):/i.exec(filePath);
-  if (letter) return `${letter[1].toUpperCase()}:`;
-  const unc = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/.exec(filePath);
-  if (unc) {
-    const host = unc[1].toLowerCase();
-    const share = unc[2];
-    const local = host === os.hostname().toLowerCase() || host === 'localhost' || host === '127.0.0.1';
-    if (local && /^[a-z]\$?$/i.test(share)) return `${share[0].toUpperCase()}:`;
-    return `\\\\${host}\\${share.toLowerCase()}`;
-  }
-  return '/';
-};
+/** Which drive a path is on (per OS, see platform/os). */
+export { driveKeyOf };
 
 /** What reading a file through costs (its bitrate in Mbit/s), from the library row's size and duration. */
 export const driveWeightOf = (source?: { size?: number | null; duration?: number | null } | null): number => {

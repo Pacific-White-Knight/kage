@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { sevenZipCandidates } from '../platform/os';
 import { downloadConfigRead } from './download-config';
 
 const WRONG_PASSWORD = /wrong password|incorrect password|encrypted/i;
@@ -24,10 +25,7 @@ export class ExtractService {
     const cfg = downloadConfigRead();
     const candidates = [
       cfg.sevenZipPath,
-      '7z',
-      '7za',
-      'C:\\Program Files\\7-Zip\\7z.exe',
-      'C:\\Program Files (x86)\\7-Zip\\7z.exe',
+      ...sevenZipCandidates(),
     ].filter(Boolean);
     for (const bin of candidates) {
       const ok = await this.sevenZipProbe(bin);
