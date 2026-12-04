@@ -26,6 +26,7 @@ on:
     paths:
       - 'server/**'
       - 'web/**'
+      - 'kage-tv/**'
       - 'scripts/tray/**'
       - 'scripts/server-installer/**'
       - 'scripts/pack-server.ps1'
@@ -88,7 +89,7 @@ jobs:
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -v '\.md$' || true)
             echo "$changed"
             grep -qE '^\.github/workflows/release\.yml$' <<<"$changed" && everything
-            grep -qE '^(server|web|shared|scripts/tray|scripts/server-installer)/|^scripts/pack-server\.ps1$|^package(-lock)?\.json$' <<<"$changed" && server=true
+            grep -qE '^(server|web|kage-tv|shared|scripts/tray|scripts/server-installer)/|^scripts/pack-server\.ps1$|^package(-lock)?\.json$' <<<"$changed" && server=true
             grep -qE '^desktop-electron/' <<<"$changed" && desktop=true
             grep -qE '^(kageamp|shared)/' <<<"$changed" && kageamp=true
             grep -qE '^(kage-mobile|shared)/' <<<"$changed" && mobile=true
@@ -117,8 +118,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      # The server, the web UI and the types they share (not the legacy desktop app's Electron).
-      - run: npm ci --workspace server --workspace web --workspace shared
+      # The server, the web UI, the TV UI (Big Picture, served at /tv) and the types they share
+      # (not the legacy desktop app's Electron).
+      - run: npm ci --workspace server --workspace web --workspace kage-tv --workspace shared
       - name: Build installer
         run: |
           # major.minor from package.json, patch = this workflow's run number.
