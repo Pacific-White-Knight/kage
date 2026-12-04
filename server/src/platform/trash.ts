@@ -68,6 +68,8 @@ ConvertTo-Json -InputObject @($out) -Compress
  * Mac: moves each path to the Trash with NSFileManager (JavaScript for Automation), the same call
  * Finder makes, without asking to control Finder. A disk with no Trash (most network volumes)
  * refuses, so nothing is deleted for good. Results are in input order.
+ * The error comes back through `$()`: a `Ref()` there crashes osascript (segmentation fault) when
+ * the move fails, as it does for a file that's already gone (macOS 26).
  */
 const MAC_SCRIPT = String.raw`
 ObjC.import('Foundation');
@@ -75,13 +77,15 @@ function run(argv) {
   const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null).js;
   const fm = $.NSFileManager.defaultManager;
   return JSON.stringify(JSON.parse(text).map((p, i) => {
-    const error = Ref();
-    const ok = fm.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(p), null, error);
-    if (ok && !fm.fileExistsAtPath(p)) return { i: i, ok: true };
     let message = 'The Mac could not move it to the Trash (a network volume, or open in a player?)';
     try {
-      if (error[0] && !error[0].isNil()) message = error[0].localizedDescription.js;
-    } catch (e) {}
+      const error = $();
+      const ok = fm.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(p), null, error);
+      if (ok && !fm.fileExistsAtPath(p)) return { i: i, ok: true };
+      if (!error.isNil()) message = error.localizedDescription.js;
+    } catch (e) {
+      message = 'The Mac could not move it to the Trash: ' + e;
+    }
     return { i: i, ok: false, error: message };
   }));
 }
@@ -113,11 +117,20 @@ export const trashSend = async (paths: string[]): Promise<ITrashResult[]> => {
   if (kind === 'linux') {
     return paths.map((filePath) => ({ path: filePath, ok: false, error: 'Moving files to the Trash isn\'t supported on Linux yet' }));
   }
-  const rows = kind === 'windows'
-    ? await helperRun(paths, 'recycle.ps1', `﻿${WINDOWS_SCRIPT}`, (script, list) => [
-      'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, list],
-    ])
-    : await helperRun(paths, 'trash.js', MAC_SCRIPT, (script, list) => ['osascript', ['-l', 'JavaScript', script, list]]);
+  let rows: Array<{ i: number; ok: boolean; error?: string }>;
+  try {
+    rows = kind === 'windows'
+      ? await helperRun(paths, 'recycle.ps1', `﻿${WINDOWS_SCRIPT}`, (script, list) => [
+        'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, list],
+      ])
+      : await helperRun(paths, 'trash.js', MAC_SCRIPT, (script, list) => ['osascript', ['-l', 'JavaScript', script, list]]);
+  } catch (err) {
+    // The helper itself failed, maybe partway: a file no longer on disk was moved, the rest stay.
+    const reason = err instanceof Error ? err.message : String(err);
+    return paths.map((filePath) => (fs.existsSync(filePath)
+      ? { path: filePath, ok: false, error: `The ${name} helper failed: ${reason}` }
+      : { path: filePath, ok: true }));
+  }
   return paths.map((filePath, index) => {
     const row = rows.find((item) => item.i === index);
     if (!row) return { path: filePath, ok: false, error: `No result from the ${name} helper` };
