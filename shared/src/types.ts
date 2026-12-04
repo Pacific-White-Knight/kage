@@ -1325,6 +1325,8 @@ export interface IAppRelease {
   sha256: string | null;
   size: number | null;
   url: string;
+  /** The server has the file (it fetches each new release's files as soon as it sees them). Older servers leave it out. */
+  ready?: boolean;
 }
 
 export interface IAppReleases {

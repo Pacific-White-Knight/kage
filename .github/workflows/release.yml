@@ -293,6 +293,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # Release notes (release-notes/, one file per change; its README says how to write one):
+      # published as release-notes.json, which servers read to say what an update brings.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            release-notes
+            server/scripts/release-notes-json.ts
+            server/src/updates/release-notes.ts
+          sparse-checkout-cone-mode: false
+          path: repo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v8
         with:
           pattern: app-*
@@ -310,6 +323,13 @@ jobs:
           prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           if [ -n "$prev" ]; then
             gh release download "$prev" --dir assets --pattern '*.exe' --pattern '*.apk' --pattern 'versions.json' || true
+            gh release download "$prev" --dir prev --pattern 'release-notes.json' || true
+          fi
+          node repo/server/scripts/release-notes-json.ts repo/release-notes > assets/release-notes.json
+          node repo/server/scripts/release-notes-json.ts repo/release-notes --new prev/release-notes.json --markdown > new-notes.md
+          # A build that changed an app but brings no note goes out unannounced (CLAUDE.md, "Release notes").
+          if [ ! -s new-notes.md ]; then
+            echo "::warning title=No release notes::This build has no new note in release-notes/. If people will notice the change, add one (the /release-note skill drafts it); it goes out with the next build."
           fi
           [ -f assets/versions.json ] || echo '{}' > assets/versions.json
           cp "${new[@]}" assets/
@@ -319,6 +339,13 @@ jobs:
           {
             echo "Built from ${GITHUB_SHA::7}. Only the newest release is kept; the links below always point to it."
             echo
+            if [ -s new-notes.md ]; then
+              echo "## What's new"
+              echo
+              cat new-notes.md
+              echo "Every release note is kept in the repository's [release-notes](https://github.com/$GITHUB_REPOSITORY/tree/main/release-notes) folder."
+              echo
+            fi
             echo "| App | Download | Version | Built from |"
             echo "|---|---|---|---|"
             jq -r --argjson run "$GITHUB_RUN_NUMBER" --arg repo "$GITHUB_REPOSITORY" '
@@ -331,7 +358,7 @@ jobs:
             echo "The APKs install over earlier Kage release builds (same signing key)."
           } > notes.md
 
-          files=(assets/*.exe assets/*.apk assets/versions.json)
+          files=(assets/*.exe assets/*.apk assets/versions.json assets/release-notes.json)
           tag="build-${GITHUB_RUN_NUMBER}"
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # re-run of this run
           gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \

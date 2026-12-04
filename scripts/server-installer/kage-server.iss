@@ -46,6 +46,7 @@ Name: autostart; Description: "Start Kage Server when I sign in to Windows"
 Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\kage-tv"
+Type: filesandordirs; Name: "{app}elease-notes"
 Type: filesandordirs; Name: "{app}\node"
 Type: filesandordirs; Name: "{app}\tray"
 

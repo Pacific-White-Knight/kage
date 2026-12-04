@@ -209,6 +209,7 @@ switch ($Action) {
     Copy-Item (Join-Path $repo 'server\package.json') (Join-Path $staging 'server\package.json')
     Copy-Item -Recurse (Join-Path $repo 'web\dist') (Join-Path $staging 'web\dist')
     Copy-Item -Recurse (Join-Path $repo 'kage-tv\dist') (Join-Path $staging 'kage-tv\dist')
+    Copy-Item -Recurse (Join-Path $repo 'release-notes') (Join-Path $staging 'release-notes')
     Copy-Item (Join-Path $repo 'scripts\start-backend.ps1') (Join-Path $staging 'scripts\start-backend.ps1')
     BuildTray (Join-Path $staging 'tray')
     $commit = (git -C $repo rev-parse --short HEAD 2>$null)

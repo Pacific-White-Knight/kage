@@ -1,20 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { getJson, postJson } from '../api';
-
-/** GET /api/updates (server/src/updates/updates.service.ts). */
-interface IUpdatesStatus {
-  checkedAt: number | null;
-  error: string | null;
-  server: {
-    kind: 'installer' | 'docker' | 'source';
-    version: string | null;
-    commit: string | null;
-    latest: { version: string; commit: string | null; size: number | null } | null;
-    available: boolean;
-    install: { state: 'idle' | 'downloading' | 'waiting' | 'installing' | 'failed'; version?: string; done?: number; total?: number; message?: string };
-  };
-  apps: Array<{ app: string; name: string; version: string; size: number | null; url: string }>;
-}
+import { useState } from 'react';
+import { putJson } from '../api';
+import { useAuth } from '../store/auth';
+import { IUpdatesStatus, useServerUpdate, useServerUpdateFeed } from '../store/server-update';
+import { NotesList, ReleaseNotesHistory } from './ReleaseNotes';
+import { secondaryBtn, ServerUpdateActions, ServerUpdateSteps, updateAct } from './ServerUpdate';
+import { Toggle } from './Toggle';
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
@@ -26,93 +16,60 @@ const ago = (at: number) => {
   return h < 24 ? `${h} hr ago` : `${Math.round(h / 24)} days ago`;
 };
 
-const btn = 'flex h-10 items-center whitespace-nowrap rounded-lg px-4 text-sm font-medium disabled:opacity-50';
-const primary = `${btn} bg-accent text-accent-on hover:bg-accent-hover`;
-const secondary = `${btn} bg-surface-2 hover:bg-surface-3`;
+/** A finished update stays mentioned this long. */
+const LAST_SHOWN_MS = 3 * 24 * 60 * 60 * 1000;
 
 /**
- * Settings > Server: this server's version against the newest release, and installing it (Kage
- * Server installs on Windows update themselves, waiting until nothing is playing or recording).
- * The apps' newest versions are listed too: they update from this server.
+ * Settings > Server: this server's version against the newest release, and its update as a job
+ * (also in the navbar status). Kage Server installs on Windows update themselves, by themselves in
+ * the task window or when asked, waiting until nothing is playing or recording. The apps' newest
+ * versions are listed too: they update from this server.
  */
 export const UpdatesCard = () => {
-  const [status, setStatus] = useState<IUpdatesStatus | null>(null);
+  const admin = useAuth((s) => s.user?.role === 'admin');
+  useServerUpdateFeed(admin);
+  const status = useServerUpdate((s) => s.status);
+  const restarting = useServerUpdate((s) => s.restarting);
+  const restartFailed = useServerUpdate((s) => s.restartFailed);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  /** Installing: the server is restarting; set when it stops answering. */
-  const [restarting, setRestarting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [history, setHistory] = useState(false);
 
-  const load = useCallback(async () => {
+  const check = async () => {
+    setChecking(true);
     try {
-      setStatus(await getJson<IUpdatesStatus>('/api/updates'));
+      await updateAct('/api/updates/check');
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't load updates");
-    }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const state = status?.server.install.state ?? 'idle';
-  const target = status?.server.install.version;
-
-  // Follow a download / wait / install as it goes; once the new server answers, reload the page.
-  useEffect(() => {
-    if (state !== 'downloading' && state !== 'waiting' && state !== 'installing') return undefined;
-    const timer = window.setInterval(() => {
-      if (state === 'installing') {
-        void getJson<{ server: { version: string | null } }>('/api/updates/apps').then(
-          (apps) => { if (apps.server.version === target) window.location.reload(); },
-          () => setRestarting(true),
-        );
-      } else void load();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [state, target, load]);
-
-  const act = async (path: string, body?: unknown) => {
-    setBusy(true);
-    try {
-      setStatus(await postJson<IUpdatesStatus>(path, body));
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'That didn\'t work');
+      setError(err instanceof Error ? err.message : 'Couldn’t check');
     } finally {
-      setBusy(false);
+      setChecking(false);
+    }
+  };
+
+  const autoSet = async (auto: boolean) => {
+    try {
+      useServerUpdate.setState({ status: await putJson<IUpdatesStatus>('/api/updates/settings', { auto }) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t save');
     }
   };
 
   const server = status?.server;
   const install = server?.install;
   const latest = server?.latest;
+  const inProgress = Boolean(install && install.state !== 'idle') || restarting || restartFailed;
+  const last = server?.last && Date.now() - server.last.at < LAST_SHOWN_MS ? server.last : null;
 
-  let line: string;
-  let actions: JSX.Element | null = null;
+  let line = '';
   if (!server) line = error || 'Loading…';
-  else if (install?.state === 'downloading') {
-    const pct = install.total ? Math.round(((install.done ?? 0) / install.total) * 100) : null;
-    line = `Downloading Kage Server ${install.version}${pct !== null ? ` · ${pct}%` : ''}`;
-    actions = <button type="button" className={secondary} disabled={busy} onClick={() => void act('/api/updates/server/cancel')}>Cancel</button>;
-  } else if (install?.state === 'waiting') {
-    line = `Ready to install ${install.version} when it's quiet: ${install.message ?? ''}`;
-    actions = (
-      <>
-        <button type="button" className={primary} disabled={busy} onClick={() => void act('/api/updates/server/install', { now: true })}>Install now</button>
-        <button type="button" className={secondary} disabled={busy} onClick={() => void act('/api/updates/server/cancel')}>Cancel</button>
-      </>
-    );
-  } else if (install?.state === 'installing') {
-    line = restarting
-      ? `Installing Kage Server ${install.version}. The server is restarting; this page reloads when it's back.`
-      : `Installing Kage Server ${install.version}…`;
-  } else if (server.kind !== 'installer') {
+  else if (server.kind !== 'installer') {
     line = server.kind === 'docker'
       ? `Runs in Docker: pull the new image and recreate the container to update.${latest ? ` Newest release: ${latest.version}.` : ''}`
-      : `Runs from source: update it with git and npm run server:deploy.${latest ? ` Newest release: ${latest.version}.` : ''}`;
-  } else if (server.available && latest) {
+      : `Runs from the source (development or npm run server:deploy): update it with git and a deploy, not from here.${latest ? ` Newest release: ${latest.version}.` : ''}`;
+  } else if (!inProgress && server.available && latest) {
     line = `Kage Server ${latest.version} is available${latest.size ? ` (${mb(latest.size)})` : ''}. It installs when nothing is playing or recording, and the server restarts.`;
-    actions = <button type="button" className={primary} disabled={busy} onClick={() => void act('/api/updates/server/install')}>Install update</button>;
-  } else line = latest ? 'Up to date.' : 'No release information yet.';
+  } else if (!inProgress) line = latest ? 'Up to date.' : 'No release information yet.';
 
   return (
     <div className="mb-5 rounded-xl border border-line bg-surface-1">
@@ -122,11 +79,10 @@ export const UpdatesCard = () => {
             Kage Server {server?.version ?? ''}
             {server?.commit ? <span className="ml-2 font-mono text-xs text-text-3">{server.commit}</span> : null}
           </div>
-          <div className="mt-1 text-[13px] text-text-2">{line}</div>
-          {install?.state === 'failed' ? <div className="mt-1 text-[13px] text-danger">{install.message}</div> : null}
-          {install?.state === 'downloading' && install.total ? (
-            <div className="mt-3 h-1.5 max-w-[420px] overflow-hidden rounded-full bg-surface-3">
-              <div className="h-full bg-accent" style={{ width: `${Math.min(100, ((install.done ?? 0) / install.total) * 100)}%` }} />
+          {line ? <div className="mt-1 text-[13px] text-text-2">{line}</div> : null}
+          {last && !inProgress ? (
+            <div className={`mt-1 text-[13px] ${last.ok ? 'text-text-3' : 'text-danger'}`}>
+              {last.ok ? `Updated${last.from ? ` from ${last.from}` : ''} ${ago(last.at)}.` : `${last.message ?? `The update to ${last.to} failed`} (${ago(last.at)}).`}
             </div>
           ) : null}
           {status?.error ? <div className="mt-1 text-[13px] text-danger">{status.error}</div> : null}
@@ -134,14 +90,50 @@ export const UpdatesCard = () => {
           {status?.checkedAt ? <div className="mt-1 text-xs text-text-3">Checked {ago(status.checkedAt)}</div> : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {actions}
-          {!actions && state !== 'installing' ? (
-            <button type="button" className={secondary} disabled={busy} onClick={() => void act('/api/updates/check')}>
-              {busy ? 'Checking…' : 'Check now'}
+          {status ? <ServerUpdateActions status={status} restartFailed={restartFailed} onError={setError} /> : null}
+          {!inProgress && !(server?.available && server.kind === 'installer') ? (
+            <button type="button" className={secondaryBtn} disabled={checking || status?.checking} onClick={() => void check()}>
+              {checking || status?.checking ? 'Checking…' : 'Check now'}
             </button>
           ) : null}
         </div>
       </div>
+
+      {status && inProgress ? (
+        <div className="border-t border-line px-5 py-4">
+          <div className="mb-3 text-[13px] font-medium">Updating to Kage Server {install?.version ?? latest?.version}</div>
+          <ServerUpdateSteps status={status} restarting={restarting} restartFailed={restartFailed} />
+          {install?.state === 'failed' ? <div className="mt-3 text-[13px] text-danger">{install.message}</div> : null}
+          {restartFailed && server?.last?.message ? <div className="mt-3 text-[13px] text-danger">{server.last.message}</div> : null}
+          {(install?.state === 'failed' || restartFailed) && server?.last?.logTail ? (
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-bg p-3 font-mono text-[11px] text-text-3">{server.last.logTail}</pre>
+          ) : null}
+        </div>
+      ) : null}
+
+      {server?.notes.length ? (
+        <div className="border-t border-line px-5 py-4">
+          <div className="mb-3 font-mono text-[11px] tracking-[0.08em] text-text-3">WHAT’S NEW IN {latest?.version}</div>
+          <NotesList notes={server.notes} />
+        </div>
+      ) : null}
+
+      {server?.kind === 'installer' ? (
+        <div className="flex items-center gap-4 border-t border-line px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm">Install updates automatically</div>
+            <div className="text-[13px] text-text-3">
+              Downloads a new version when it’s out and installs it between {status?.window ?? 'the task window’s hours'} (Settings → Tasks), when nothing is playing or recording.
+            </div>
+          </div>
+          <Toggle on={Boolean(status?.settings.auto)} onToggle={() => void autoSet(!status?.settings.auto)} title="Install updates automatically" />
+        </div>
+      ) : null}
+
+      <div className="flex items-center border-t border-line px-5 py-3">
+        <button type="button" className="text-[13px] text-accent hover:underline" onClick={() => setHistory(true)}>Release notes</button>
+      </div>
+
       {status?.apps.length ? (
         <div className="border-t border-line px-5 py-4">
           <div className="mb-2 text-[13px] text-text-3">The apps update from this server. Newest versions, to install on another device:</div>
@@ -150,14 +142,19 @@ export const UpdatesCard = () => {
               <div key={a.app} className="flex items-center gap-3 text-sm">
                 <span className="min-w-[180px]">{a.name}</span>
                 <span className="font-mono text-xs text-text-3">{a.version}</span>
-                <a className="ml-auto text-[13px] text-accent hover:underline" href={a.url} download>
-                  Download{a.size ? ` (${mb(a.size)})` : ''}
-                </a>
+                {a.ready === false ? (
+                  <span className="ml-auto text-[13px] text-text-3">Fetching from the release…</span>
+                ) : (
+                  <a className="ml-auto text-[13px] text-accent hover:underline" href={a.url} download>
+                    Download{a.size ? ` (${mb(a.size)})` : ''}
+                  </a>
+                )}
               </div>
             ))}
           </div>
         </div>
       ) : null}
+      {history ? <ReleaseNotesHistory onClose={() => setHistory(false)} /> : null}
     </div>
   );
 };

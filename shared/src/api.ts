@@ -296,6 +296,7 @@ export type ApiClient = ReturnType<typeof createApiClient>;
 export const appUpdateFor = (releases: IAppReleases | null | undefined, app: IAppRelease['app'], installed: number | string | null | undefined) => {
   const release = releases?.apps.find((r) => r.app === app);
   const current = Number(installed);
-  if (!release || !release.versionCode || !Number.isFinite(current) || current <= 0) return null;
+  // Not offered until the server has the file, so the download starts at once.
+  if (!release || release.ready === false || !release.versionCode || !Number.isFinite(current) || current <= 0) return null;
   return release.versionCode > current ? release : null;
 };

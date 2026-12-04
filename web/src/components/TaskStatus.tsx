@@ -5,7 +5,9 @@ import { useAuth } from '../store/auth';
 import { useDownloadsFeed } from '../store/downloads';
 import { useMusicDownloadsFeed } from '../store/music-downloads';
 import { ILibraryRoot, IScanProgress, LibraryKind } from '../types';
+import { useServerUpdateFeed } from '../store/server-update';
 import { DownloadTasks, INavTask, useDownloadTasks } from './DownloadTasks';
+import { ServerUpdatePanel, useServerUpdateTask } from './ServerUpdate';
 
 const RING = 50.27;
 const SCAN_STAGES = new Set(['starting', 'scanning', 'probing', 'matching', 'covers', 'done', 'stopped', 'error']);
@@ -53,7 +55,9 @@ export const TaskStatus = () => {
   const admin = useAuth((s) => s.user?.role === 'admin');
   useDownloadsFeed(admin);
   useMusicDownloadsFeed(admin);
+  useServerUpdateFeed(admin);
   const { tasks: downloadTasks } = useDownloadTasks();
+  const updateTask = useServerUpdateTask();
   const [progress, setProgress] = useState<IScanProgress | null>(null);
   const [roots, setRoots] = useState<ILibraryRoot[]>([]);
   const [dismissed, setDismissed] = useState(true);
@@ -166,11 +170,11 @@ export const TaskStatus = () => {
   const unmatched = unmatchedSum(roots);
   const check = parseCheck(progress?.message || '', root?.path || '');
   const scanTask: INavTask[] = scanVisible && running ? [{ key: 'scan', label: 'Scanning', color: '#E8BC5A', ratio }] : [];
-  const active = [...scanTask, ...downloadTasks];
+  const active = [...(updateTask ? [updateTask] : []), ...scanTask, ...downloadTasks];
   const lead = active[0];
   const pillLabel = lead ? lead.label : done ? 'Scan complete' : 'Scan stopped';
   const pillSub = lead
-    ? `${Math.floor(lead.ratio * 100)}%`
+    ? lead.sub ?? `${Math.floor(lead.ratio * 100)}%`
     : done
       ? `${newTitles} new`
       : `${current.toLocaleString()} of ${total.toLocaleString()}`;
@@ -205,7 +209,7 @@ export const TaskStatus = () => {
     seen.current = false;
   };
 
-  if (!scanVisible && !downloadTasks.length) return null;
+  if (!scanVisible && !downloadTasks.length && !updateTask) return null;
 
   return (
     <div
@@ -256,6 +260,11 @@ export const TaskStatus = () => {
       {open ? (
         <div className="absolute right-0 top-9 z-[41] pt-2.5">
           <div className="max-h-[calc(100vh-96px)] w-[360px] overflow-y-auto rounded-xl border border-line bg-surface-2 shadow-[0_20px_50px_#000000b3]">
+            {updateTask ? (
+              <div className={scanVisible || downloadTasks.length ? 'border-b border-line' : ''}>
+                <ServerUpdatePanel onNavigate={() => { setPinned(false); setHovered(false); }} />
+              </div>
+            ) : null}
             {scanVisible ? (
               <>
                 <div className="flex flex-col gap-3 px-4 pb-3.5 pt-4">

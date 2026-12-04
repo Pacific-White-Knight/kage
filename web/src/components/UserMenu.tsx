@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { Menu } from './Menu';
+import { ReleaseNotesHistory } from './ReleaseNotes';
 
 const GearIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -34,6 +35,14 @@ const TvIcon = () => (
   </svg>
 );
 
+/** A sparkle: what's new. */
+const NewsIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+    <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />
+  </svg>
+);
+
 const SignOutIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
@@ -45,6 +54,7 @@ export const UserMenu = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const admin = user?.role === 'admin';
   const name = user?.username || 'User';
@@ -55,78 +65,89 @@ export const UserMenu = () => {
   const role = `${admin ? 'Admin' : 'Member'} · this server`;
 
   return (
-    <Menu open={open} onClose={close} className="mn-no-drag relative shrink-0">
-      <button
-        type="button"
-        title={name}
-        aria-label="Account menu"
-        aria-expanded={open}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold ${open ? '' : 'hover:shadow-[0_0_0_2px_#0B0B0D,0_0_0_4px_#F2F0EB66]'}`}
-        style={{
-          background: color,
-          color: avatarOn(color),
-          boxShadow: open ? '0 0 0 2px #0B0B0D,0 0 0 4px #F2F0EB' : undefined,
-        }}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {letter}
-      </button>
-      {open ? (
-        <div className="absolute right-0 top-[46px] z-[41] flex w-[240px] flex-col rounded-xl border border-line bg-surface-2 p-1.5 shadow-[0_20px_50px_#000000b3]">
-          <div className="flex flex-col gap-0.5 px-2.5 pb-3 pt-2.5">
-            <span className="text-sm font-semibold text-text-1">{name}</span>
-            <span className="font-mono text-[11px] text-text-3">{role}</span>
-          </div>
-          <div className="mx-1 mb-1.5 h-px bg-line" />
-          {admin ? (
-            <button
-              type="button"
-              className={`flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3 hover:text-text-1 ${onSettings ? 'bg-surface-3 text-text-1' : 'text-text-2'}`}
-              onClick={() => { setOpen(false); navigate('/settings'); }}
-            >
-              <GearIcon />
-              Settings
-            </button>
-          ) : null}
-          {admin ? (
-            <button
-              type="button"
-              className={`flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3 hover:text-text-1 ${onDownloads ? 'bg-surface-3 text-text-1' : 'text-text-2'}`}
-              onClick={() => { setOpen(false); navigate('/downloads'); }}
-            >
-              <DownloadIcon />
-              Downloads
-            </button>
-          ) : null}
-          {admin ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
-          {window.mediaNinja?.bigPicture ? (
+    <>
+      <Menu open={open} onClose={close} className="mn-no-drag relative shrink-0">
+        <button
+          type="button"
+          title={name}
+          aria-label="Account menu"
+          aria-expanded={open}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold ${open ? '' : 'hover:shadow-[0_0_0_2px_#0B0B0D,0_0_0_4px_#F2F0EB66]'}`}
+          style={{
+            background: color,
+            color: avatarOn(color),
+            boxShadow: open ? '0 0 0 2px #0B0B0D,0 0 0 4px #F2F0EB' : undefined,
+          }}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {letter}
+        </button>
+        {open ? (
+          <div className="absolute right-0 top-[46px] z-[41] flex w-[240px] flex-col rounded-xl border border-line bg-surface-2 p-1.5 shadow-[0_20px_50px_#000000b3]">
+            <div className="flex flex-col gap-0.5 px-2.5 pb-3 pt-2.5">
+              <span className="text-sm font-semibold text-text-1">{name}</span>
+              <span className="font-mono text-[11px] text-text-3">{role}</span>
+            </div>
+            <div className="mx-1 mb-1.5 h-px bg-line" />
+            {admin ? (
+              <button
+                type="button"
+                className={`flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3 hover:text-text-1 ${onSettings ? 'bg-surface-3 text-text-1' : 'text-text-2'}`}
+                onClick={() => { setOpen(false); navigate('/settings'); }}
+              >
+                <GearIcon />
+                Settings
+              </button>
+            ) : null}
+            {admin ? (
+              <button
+                type="button"
+                className={`flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-surface-3 hover:text-text-1 ${onDownloads ? 'bg-surface-3 text-text-1' : 'text-text-2'}`}
+                onClick={() => { setOpen(false); navigate('/downloads'); }}
+              >
+                <DownloadIcon />
+                Downloads
+              </button>
+            ) : null}
+            {admin ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
+            {window.mediaNinja?.bigPicture ? (
+              <button
+                type="button"
+                className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
+                onClick={() => { setOpen(false); void window.mediaNinja?.bigPicture?.enter(); }}
+              >
+                <TvIcon />
+                Big Picture
+              </button>
+            ) : null}
             <button
               type="button"
               className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
-              onClick={() => { setOpen(false); void window.mediaNinja?.bigPicture?.enter(); }}
+              onClick={() => { setOpen(false); setNotes(true); }}
             >
-              <TvIcon />
-              Big Picture
+              <NewsIcon />
+              What’s new
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
-            onClick={() => { setOpen(false); clearProfile(); }}
-          >
-            <SwitchProfileIcon />
-            Switch profile
-          </button>
-          <button
-            type="button"
-            className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
-            onClick={() => { setOpen(false); void logout(); }}
-          >
-            <SignOutIcon />
-            Sign out
-          </button>
-        </div>
-      ) : null}
-    </Menu>
+            <button
+              type="button"
+              className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
+              onClick={() => { setOpen(false); clearProfile(); }}
+            >
+              <SwitchProfileIcon />
+              Switch profile
+            </button>
+            <button
+              type="button"
+              className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
+              onClick={() => { setOpen(false); void logout(); }}
+            >
+              <SignOutIcon />
+              Sign out
+            </button>
+          </div>
+        ) : null}
+      </Menu>
+      {notes ? <ReleaseNotesHistory onClose={() => setNotes(false)} /> : null}
+    </>
   );
 };

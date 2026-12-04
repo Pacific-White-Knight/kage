@@ -23,6 +23,8 @@ export interface INavTask {
   label: string;
   color: string;
   ratio: number;
+  /** Shown beside the label instead of the percentage. */
+  sub?: string;
 }
 
 const bytesOf = (rows: IDownloadPackage[]) => {
