@@ -1,5 +1,6 @@
 # Builds the apps and publishes them as one GitHub release with stable download links:
 #   https://github.com/<owner>/<repo>/releases/latest/download/Kage-Server-Setup.exe  (the server)
+#   .../releases/latest/download/Kage-Server.dmg                                     (the server on a Mac)
 #   .../releases/latest/download/Kage-Setup.exe                                      (Windows desktop)
 #   .../releases/latest/download/KageAmp.apk                                         (Android music app)
 #   .../releases/latest/download/Kage.apk                                            (Android video app)
@@ -16,6 +17,9 @@
 # KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD (repository
 # secrets with the same names work too). Without them the Android builds fail rather than ship a
 # debug-signed APK, which couldn't update an installed release build.
+# The Mac server builds on the organization's Mac runner ([self-hosted, macOS]), signed with the
+# Developer ID certificate and notarized (organization secrets MACOS_DEVELOPER_ID_APPLICATION_P12_*,
+# APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID); if the Mac is offline the job waits for it.
 # The Android apps build on Kage's own runners, two Docker containers on the home PC with the
 # label kage-android (ci/android-runner/README.md); if they're offline the job waits for them.
 # A manual run can pick GitHub's runners instead (android_runner: github).
@@ -33,6 +37,7 @@ on:
       - 'scripts/tray/**'
       - 'scripts/server-installer/**'
       - 'scripts/pack-server.ps1'
+      - 'scripts/mac/**'
       - 'package.json'
       - 'package-lock.json'
       - 'desktop-electron/**'
@@ -97,7 +102,7 @@ jobs:
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -v '\.md$' || true)
             echo "$changed"
             grep -qE '^\.github/workflows/release\.yml$' <<<"$changed" && everything
-            grep -qE '^(server|web|kage-tv|shared|scripts/tray|scripts/server-installer)/|^scripts/pack-server\.ps1$|^package(-lock)?\.json$' <<<"$changed" && server=true
+            grep -qE '^(server|web|kage-tv|shared|scripts/tray|scripts/server-installer|scripts/mac)/|^scripts/pack-server\.ps1$|^package(-lock)?\.json$' <<<"$changed" && server=true
             grep -qE '^desktop-electron/' <<<"$changed" && desktop=true
             grep -qE '^(kageamp|shared)/' <<<"$changed" && kageamp=true
             grep -qE '^(kage-mobile|shared)/' <<<"$changed" && mobile=true
@@ -147,6 +152,52 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: app-server
+          path: release-out/
+          retention-days: 1
+          compression-level: 0
+
+  server-mac:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --workspace server --workspace web --workspace kage-tv --workspace shared
+      - name: Build Kage Server.app, sign and notarize it
+        env:
+          MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Same version as the Windows server: major.minor from package.json, patch = run number.
+          version="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}"
+          # A release must be notarized: Macs refuse to open it otherwise.
+          for name in MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then echo "::error::$name isn't set: the Mac server can't be signed and notarized"; exit 1; fi
+          done
+          bash scripts/mac/pack-server-mac.sh "$version"
+          bash scripts/mac/app-check.sh release/Kage-Server.dmg
+          mkdir -p release-out
+          cp release/Kage-Server.dmg release-out/
+          sha="$(shasum -a 256 release-out/Kage-Server.dmg | cut -d' ' -f1)"
+          size="$(stat -f %z release-out/Kage-Server.dmg)"
+          # sha256 and size: servers that update themselves check the download against them.
+          VERSION="$version" SHA="$sha" SIZE="$size" node -e '
+            const e = process.env;
+            const entry = { name: "Kage Server (Mac)", file: "Kage-Server.dmg", version: e.VERSION, commit: e.GITHUB_SHA.slice(0, 7),
+              run: Number(e.GITHUB_RUN_NUMBER), sha256: e.SHA, size: Number(e.SIZE) };
+            console.log(JSON.stringify({ "server-mac": entry }, null, 2));
+          ' > release-out/server-mac.version.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-server-mac
           path: release-out/
           retention-days: 1
           compression-level: 0
@@ -293,11 +344,11 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/signing.properties"
 
   publish:
-    needs: [plan, server, desktop, android]
+    needs: [plan, server, server-mac, desktop, android]
     # Publish whatever built; an app whose build failed keeps its file from the previous release.
     if: >-
       always() && needs.plan.result == 'success'
-      && (needs.server.result == 'success' || needs.desktop.result == 'success'
+      && (needs.server.result == 'success' || needs.server-mac.result == 'success' || needs.desktop.result == 'success'
           || needs.android.result == 'success' || needs.android.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
@@ -329,14 +380,14 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          new=(built/*.exe built/*.apk)
+          new=(built/*.exe built/*.dmg built/*.apk)
           if [ ${#new[@]} -eq 0 ]; then echo "::error::Nothing built"; exit 1; fi
 
           # Start from the current release's files, then lay this run's builds over them.
           mkdir -p assets
           prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           if [ -n "$prev" ]; then
-            gh release download "$prev" --dir assets --pattern '*.exe' --pattern '*.apk' --pattern 'versions.json' || true
+            gh release download "$prev" --dir assets --pattern '*.exe' --pattern '*.dmg' --pattern '*.apk' --pattern 'versions.json' || true
             gh release download "$prev" --dir prev --pattern 'release-notes.json' || true
           fi
           node repo/server/scripts/release-notes-json.ts repo/release-notes > assets/release-notes.json
@@ -363,16 +414,17 @@ jobs:
             echo "| App | Download | Version | Built from |"
             echo "|---|---|---|---|"
             jq -r --argjson run "$GITHUB_RUN_NUMBER" --arg repo "$GITHUB_REPOSITORY" '
-              to_entries | sort_by(.key as $k | ["server", "desktop", "kageamp", "kage-mobile"] | index($k))[] | .value
+              to_entries | sort_by(.key as $k | ["server", "server-mac", "desktop", "kageamp", "kage-mobile"] | index($k))[] | .value
               | "| \(.name)\(if .run == $run then " (new)" else "" end) | [\(.file)](https://github.com/\($repo)/releases/latest/download/\(.file)) | \(.version) | \(.commit) |"
             ' assets/versions.json
             echo
-            echo "Start with Kage Server on the PC that holds your media; the desktop and phone apps find it or ask for its address (its tray icon shows it)."
+            echo "Start with Kage Server on the computer that holds your media; the desktop and phone apps find it or ask for its address (its tray or menu-bar icon shows it)."
             echo "The Windows installers aren't code-signed: SmartScreen asks once (More info > Run anyway)."
+            echo "Kage Server for Mac (Apple silicon, macOS 14 or later) is signed and notarized: open the disk image and drag it to Applications."
             echo "The APKs install over earlier Kage release builds (same signing key)."
           } > notes.md
 
-          files=(assets/*.exe assets/*.apk assets/versions.json assets/release-notes.json)
+          files=(assets/*.exe assets/*.dmg assets/*.apk assets/versions.json assets/release-notes.json)
           tag="build-${GITHUB_RUN_NUMBER}"
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # re-run of this run
           gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \

@@ -6,9 +6,15 @@ import path from 'path';
  * naming each app's file and version, next to the files. Kept free of Nest so it can be tested.
  */
 
-/** The release's apps, by their key in versions.json. */
-export type FeedApp = 'server' | 'desktop' | 'kageamp' | 'kage-mobile';
-export const FEED_APPS: FeedApp[] = ['server', 'desktop', 'kage-mobile', 'kageamp'];
+/** The release's apps, by their key in versions.json. `server` is the Windows server (from before there was a Mac one). */
+export type FeedApp = 'server' | 'server-mac' | 'desktop' | 'kageamp' | 'kage-mobile';
+export const FEED_APPS: FeedApp[] = ['server', 'server-mac', 'desktop', 'kage-mobile', 'kageamp'];
+
+/** This server's own entry in versions.json: the one it updates itself from. */
+export const serverFeedApp = (platform: string = process.platform): FeedApp => (platform === 'darwin' ? 'server-mac' : 'server');
+
+/** Whether an entry is a server (installed on the machine itself), not an app the server hands to devices. */
+export const feedAppIsServer = (app: FeedApp) => app === 'server' || app === 'server-mac';
 
 export interface IFeedEntry {
   name: string;

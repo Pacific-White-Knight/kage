@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Kage Server.app. __VERSION__ is filled in by scripts/mac/pack-server-mac.sh. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Kage Server</string>
+  <key>CFBundleDisplayName</key>
+  <string>Kage Server</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.pacific-white-knight.kage-server</string>
+  <key>CFBundleExecutable</key>
+  <string>KageServer</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.entertainment</string>
+  <!-- A menu-bar app: no Dock icon, no main window. -->
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- What macOS shows when it asks (once each) to let the server reach these. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Kage Server lets the Kage apps on your other devices find it on this network.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Kage Server reads the movies, shows and music in the library folders you add.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Kage Server reads the movies, shows and music in the library folders you add.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Kage Server reads the movies, shows and music in the library folders you add, and saves downloads.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Kage Server reads the movies, shows and music in library folders on external drives.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Kage Server reads the movies, shows and music in library folders on network shares.</string>
+</dict>
+</plist>

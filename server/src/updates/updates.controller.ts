@@ -6,7 +6,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { IAuthUser } from '../auth/auth.types';
 import { ReleaseNotesService } from './release-notes.service';
-import { FEED_APPS, FeedApp } from './update-feed';
+import { FEED_APPS, FeedApp, feedAppIsServer } from './update-feed';
 import { UpdatesService } from './updates.service';
 
 @Controller('api/updates')
@@ -100,7 +100,7 @@ export class UpdatesController {
   /** The app's installer or APK, from this server's copy (fetched from the release once). */
   @Get('apps/:app/download')
   async download(@Param('app') app: string, @Res() res: Response) {
-    if (!FEED_APPS.includes(app as FeedApp) || app === 'server') throw new NotFoundException('No such app');
+    if (!FEED_APPS.includes(app as FeedApp) || feedAppIsServer(app as FeedApp)) throw new NotFoundException('No such app');
     let file: { path: string; name: string };
     try {
       file = await this.updates.appFile(app as FeedApp);

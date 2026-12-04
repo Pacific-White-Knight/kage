@@ -13,12 +13,12 @@ import { DownloadPackage } from '../entities/download-package.entity';
 import { LiveTvRecording } from '../entities/live-tv.entity';
 import { PlaybackState } from '../entities/playback-state.entity';
 import { SchedulerSettings } from '../entities/scheduler-settings.entity';
-import { installerFileName, installerFilesPresent, installerLaunch } from '../platform/install';
+import { installerFileIs, installerFileName, installerFilesPresent, installerLaunch } from '../platform/install';
 import { LibraryJobService } from '../scan/library-job.service';
 import { mediaActivityLast } from './media-activity';
 import { IReleaseNote, notesFeedParse } from './release-notes';
 import { ReleaseNotesService } from './release-notes.service';
-import { FEED_APPS, FeedApp, feedParse, feedUrl, IFeed, IFeedEntry, IInstall, installDetect, versionNewer } from './update-feed';
+import { FEED_APPS, FeedApp, feedAppIsServer, feedParse, feedUrl, IFeed, IFeedEntry, IInstall, installDetect, serverFeedApp, versionNewer } from './update-feed';
 
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const FIRST_CHECK_MS = 2 * 60 * 1000;
@@ -160,6 +160,11 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     return dir;
   }
 
+  /** This server's entry in the newest release: Windows' or the Mac's. */
+  private serverEntry() {
+    return this.feed[serverFeedApp()];
+  }
+
   /** This server's version: the release's (installer), else server/package.json's. */
   private serverVersion() {
     return this.install.version ?? this.packageVersion;
@@ -198,13 +203,13 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       try {
         const res = await fetch(`${feedUrl()}versions.json`, { signal: AbortSignal.timeout(20_000), headers: { 'Cache-Control': 'no-cache' } });
         if (!res.ok) throw new Error(`the release answered ${res.status}`);
-        const before = this.feed.server?.version;
+        const before = this.serverEntry()?.version;
         this.feed = feedParse(await res.json());
         this.checkedAt = Date.now();
         this.checkError = null;
         this.feedNotes = await this.feedNotesFetch();
         this.windowCache = await this.windowGet().catch(() => this.windowCache);
-        const latest = this.feed.server?.version;
+        const latest = this.serverEntry()?.version;
         if (latest && latest !== before && this.serverUpdateAvailable()) this.logger.log(`Kage Server ${latest} is available (this is ${this.serverVersion() || 'unknown'})`);
         this.appsPrefetch();
         this.autoStart();
@@ -230,13 +235,13 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private serverUpdateAvailable() {
-    const latest = this.feed.server?.version;
+    const latest = this.serverEntry()?.version;
     return Boolean(latest && this.install.kind === 'installer' && versionNewer(latest, this.serverVersion()));
   }
 
   /** Settings → Server and the navbar status (admins). */
   status() {
-    const latest = this.feed.server ?? null;
+    const latest = this.serverEntry() ?? null;
     const newer = Boolean(latest && versionNewer(latest.version, this.serverVersion()));
     return {
       checkedAt: this.checkedAt,
@@ -264,7 +269,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     const apps: Array<{ app: FeedApp; name: string; version: string; versionCode: number | null; sha256: string | null; size: number | null; url: string; ready: boolean }> = [];
     for (const app of FEED_APPS) {
       const e = this.feed[app];
-      if (!e || app === 'server') continue;
+      if (!e || feedAppIsServer(app)) continue;
       apps.push({
         app, name: e.name, version: e.version, versionCode: e.versionCode ?? null, sha256: e.sha256 ?? null, size: e.size ?? null,
         url: `/api/updates/apps/${app}/download`, ready: fs.existsSync(this.appPath(app, e)),
@@ -307,7 +312,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   /** The app's newest file in the local copy, downloaded once per version (old versions removed). */
   appFile(app: FeedApp): Promise<{ path: string; name: string }> {
     const entry = this.feed[app];
-    if (!entry || app === 'server') return Promise.reject(new Error('No such app in the newest release'));
+    if (!entry || feedAppIsServer(app)) return Promise.reject(new Error('No such app in the newest release'));
     const dest = this.appPath(app, entry);
     const name = path.basename(dest);
     const found = { path: dest, name: entry.file };
@@ -334,7 +339,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   /** A new release: fetch the apps' files now, so the first device to update doesn't wait on GitHub. */
   private appsPrefetch() {
     for (const app of FEED_APPS) {
-      if (app === 'server' || !this.feed[app]) continue;
+      if (feedAppIsServer(app) || !this.feed[app]) continue;
       this.appFile(app).catch((err) => this.logger.warn(`Couldn't fetch ${this.feed[app]?.name ?? app}: ${err instanceof Error ? err.message : err}`));
     }
   }
@@ -382,7 +387,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
 
   /** The automatic update: starts the download when there's a newer server (the install waits for the window). */
   private autoStart() {
-    const latest = this.feed.server?.version;
+    const latest = this.serverEntry()?.version;
     if (!this.settingsGet().auto || !this.serverUpdateAvailable() || !latest || this.autoFailed === latest) return;
     if (this.serverInstall.state !== 'idle') return;
     this.serverInstallStart({ auto: true }).catch((err) => this.logger.warn(`Automatic update: ${err instanceof Error ? err.message : err}`));
@@ -407,7 +412,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
       }
       return this.serverInstall;
     }
-    const entry = this.feed.server!;
+    const entry = this.serverEntry()!;
     const run = (this.installRun += 1);
     this.installNow = now;
     this.windowCache = await this.windowGet();
@@ -470,7 +475,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   /** Stops waiting for a quiet moment (or a download); dismisses a failure. */
   serverInstallCancel() {
     if (this.serverInstall.state === 'installing') return this.serverInstall;
-    const latest = this.feed.server?.version;
+    const latest = this.serverEntry()?.version;
     // Turned down by hand: the automatic update leaves this version alone.
     if (latest && this.serverInstall.state !== 'failed') this.autoFailed = latest;
     this.installRun += 1;
@@ -534,7 +539,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     }
     this.lastSave();
     for (const f of fs.readdirSync(this.dir())) {
-      if (f.startsWith('Kage-Server-Setup-')) fs.rmSync(path.join(this.dir(), f), { force: true });
+      if (installerFileIs(f)) fs.rmSync(path.join(this.dir(), f), { force: true });
     }
   }
 }

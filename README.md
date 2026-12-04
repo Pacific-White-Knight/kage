@@ -336,6 +336,24 @@ Windows asks once whether to let it through the firewall: allow **Private networ
 `%APPDATA%\Kage Server`, also after uninstalling. Don't install it on the PC that runs
 `npm run server:deploy`: both use the same port and data folder.
 
+### Kage Server for Mac
+
+`Kage-Server.dmg` (from the releases) holds **Kage Server.app**, for Apple silicon Macs with
+macOS 14 or later, signed and notarized. Open it and drag the app to Applications, then open it
+there. It lives in the menu bar (no Dock icon): its menu opens Kage, lists the Mac's addresses for
+the phone apps (click one to copy it), restarts or stops the server, and turns **Start at login**
+on or off (on after the first start). Like the Windows server, it brings its own Node, downloads
+ffmpeg the first time, and updates itself from Settings → Server. Data is in
+`~/Library/Application Support/Kage Server`, and the log in its `logs` folder (**Show log** in the
+menu). macOS asks once each before the server reads library folders in Desktop, Documents,
+Downloads, external drives or network shares, and before it looks for devices on the network:
+allow them.
+
+To build it on a Mac (Xcode command line tools, Node 24): `bash scripts/mac/pack-server-mac.sh`.
+Without the signing secrets it's signed ad hoc and runs on that Mac only. The release workflow
+builds the signed one on the organization's Mac runner; `.github/workflows/mac-check.yml` builds
+and checks it on every push to the Mac branches.
+
 ### On another Windows PC (zip)
 
 `npm run pack` builds a deployable folder and zip (no git repo, no TypeScript) in `release/`:
