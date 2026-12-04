@@ -25,7 +25,7 @@ import { EmptyBox, LoadState } from '@/components/ui';
 import { chromeHide } from '@/lib/chrome';
 import { useOffline } from '@/lib/connectivity';
 import {
-  channelInitials, clockText, episodeLabel, minutesLeftText, programsFrom, programTitle, progressOf, relativeText, sourceShort,
+  channelInitials, clockText, episodeLabel, guideLine, minutesLeftText, programsFrom, programTitle, progressOf, relativeText, sourceShort,
 } from '@/lib/live';
 import { useLivePrograms } from '@/lib/live-programs';
 import { useApi } from '@/lib/session';
@@ -196,7 +196,7 @@ const ChannelRow = memo(({ channel, programs, loaded, now, selected, slots, sour
           );
         }
         const onNow = program.start <= now;
-        const episode = episodeLabel(program);
+        const episode = guideLine(program);
         return (
           <Pressable
             key={program.start}

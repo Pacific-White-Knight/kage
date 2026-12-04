@@ -1140,6 +1140,11 @@ export interface IVideoPlaybackRequest {
   maxQuality?: string;
   /** IAudioTrack.index, for a transcode. */
   audioIndex?: number;
+  /**
+   * A browser's <video> (kage-tv): the server's `browser` profile, direct play when the browser
+   * takes the file (`hevc`: it decodes HEVC), else H.264 HLS from `startSeconds`. Wins over `caps`.
+   */
+  browser?: { hevc: boolean };
 }
 
 /** Live TV (server/src/livetv): a channel list and its guide, from a playlist or a built-in service. */

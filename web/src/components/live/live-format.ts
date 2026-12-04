@@ -37,17 +37,20 @@ export const episodeLabel = (program: ILiveTvProgram) => {
   return [program.episode, program.subtitle].filter(Boolean).join(' · ');
 };
 
-/** Narrower guide cells than this show no text. */
-export const TEXT_MIN_W = 56;
-/** Narrower than this, a cell's second line leaves out the episode code (the name is what fits). */
-export const CODE_MIN_W = 200;
+/** An episode code: "S3E12", "S03E29", "S1 E2", "E5", "S4". */
+const EPISODE_CODE = /^(S\d+(\s?E\d+)?|E\d+)$/i;
 
-/** "S4E8 · Self-Esteem Tempura" → "Self-Esteem Tempura"; a code alone ("S1E13") stays. */
-export const withoutCode = (label: string) => {
-  const cut = label.indexOf(' · ');
-  return cut > 0 && /^S?\d*\s?E\d+$/i.test(label.slice(0, cut)) ? label.slice(cut + 3) : label;
+/**
+ * A guide cell's second line: the episode's name without its code ("S4E4 · In 4/4" → "In 4/4"),
+ * and none when the code is all there is. The hero and the program's details keep the code.
+ */
+export const guideLine = (program: ILiveTvProgram) => {
+  const parts = (episodeLabel(program) ?? '').split(' · ').map((part) => part.trim()).filter((part) => part && !EPISODE_CODE.test(part));
+  return parts.length ? parts.join(' · ') : null;
 };
 
+/** Narrower guide cells than this show no text. */
+export const TEXT_MIN_W = 56;
 /** The badge by the times: the guide's first category, "Movies" read as "Movie". */
 export const kindLabel = (category: string | null) => {
   if (!category) return null;

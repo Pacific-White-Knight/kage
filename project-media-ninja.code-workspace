@@ -10,6 +10,9 @@
 		},
 		{
 			"path": "../project-devops-code"
+		},
+		{
+			"path": "../platform-designs"
 		}
 	],
 	"settings": {}

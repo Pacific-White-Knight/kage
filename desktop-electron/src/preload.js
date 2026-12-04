@@ -29,6 +29,12 @@ contextBridge.exposeInMainWorld('mediaNinja', {
     ipcRenderer.on('clipboard-urls', handler);
     return () => { ipcRenderer.removeListener('clipboard-urls', handler); };
   },
+  /** Big Picture: the server's TV UI (/tv) fullscreen, for remote, gamepad or keyboard. */
+  bigPicture: {
+    enter: () => call('big-picture-set', true),
+    exit: () => call('big-picture-set', false),
+    isOn: () => call('big-picture-is-on'),
+  },
   window: {
     minimize: () => call('window-minimize'),
     maximize: () => call('window-maximize'),

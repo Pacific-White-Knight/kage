@@ -1,0 +1,30 @@
+{
+  "name": "kage-tv",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kage for the big screen: the 10-foot UI (remote, gamepad, keyboard). Runs in the desktop app's Big Picture mode, a browser at /tv, and later packaged TV apps (webOS, Tizen).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/bricolage-grotesque": "^5.2.5",
+    "@fontsource/geist-mono": "^5.2.5",
+    "@fontsource/geist-sans": "^5.2.5",
+    "@media-ninja/shared": "*",
+    "hls.js": "^1.6.15",
+    "mpegts.js": "^1.8.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.9"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.2",
+    "vite": "^5.4.11"
+  }
+}

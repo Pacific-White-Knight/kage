@@ -124,9 +124,12 @@ export class LiveTvController {
 
   /** A playlist, segment or key a channel's playlist pointed at (signed by the relay). */
   @Get('relay/:id')
-  async relay(@Param('id') id: string, @Query('u') u: string, @Query('s') s: string, @Req() req: Request, @Res() res: Response) {
-    const url = relayVerify(id, String(u || ''), String(s || ''));
-    if (!url) throw new ForbiddenException('Not a relay link');
+  async relay(@Param('id') id: string, @Query('u') u: string, @Query('s') s: string, @Query('k') k: string, @Req() req: Request, @Res() res: Response) {
+    const url = relayVerify(id, String(u || ''), String(s || ''), String(k || ''));
+    if (!url) {
+      if (k) throw new NotFoundException('That stream link has expired. Reload the channel.');
+      throw new ForbiddenException('Not a relay link');
+    }
     const channel = await this.livetv.channelGet(id);
     await relayServe(channel, url, req, res, false);
   }

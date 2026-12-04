@@ -42,6 +42,12 @@ declare global {
         current: () => Promise<{ url: string | null; fixed: boolean }>;
         change: () => Promise<void>;
       };
+      /** Electron desktop app: the TV UI (kage-tv at /tv) fullscreen, for remote / gamepad / keyboard. */
+      bigPicture?: {
+        enter: () => Promise<void>;
+        exit: () => Promise<void>;
+        isOn: () => Promise<boolean>;
+      };
       window?: {
         minimize: () => Promise<void>;
         maximize: () => Promise<void>;

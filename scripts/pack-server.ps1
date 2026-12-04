@@ -33,13 +33,14 @@ if (-not $SkipBuild) {
 $out = Join-Path $repo 'release'
 $stage = Join-Path $out 'kage-server'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force (Join-Path $stage 'server'), (Join-Path $stage 'web'), (Join-Path $stage 'node'), (Join-Path $stage 'tray') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stage 'server'), (Join-Path $stage 'web'), (Join-Path $stage 'kage-tv'), (Join-Path $stage 'node'), (Join-Path $stage 'tray') | Out-Null
 
 Write-Host '== Staging'
 Copy-Item -Recurse (Join-Path $repo 'server\dist') (Join-Path $stage 'server\dist')
 Copy-Item -Recurse (Join-Path $repo 'server\assets') (Join-Path $stage 'server\assets')
 Copy-Item (Join-Path $repo 'server\package.json') (Join-Path $stage 'server\package.json')
 Copy-Item -Recurse (Join-Path $repo 'web\dist') (Join-Path $stage 'web\dist')
+Copy-Item -Recurse (Join-Path $repo 'kage-tv\dist') (Join-Path $stage 'kage-tv\dist')
 $commit = (git -C $repo rev-parse --short HEAD 2>$null)
 Set-Content -Encoding utf8 (Join-Path $stage 'VERSION.txt') "Kage Server $Version ($commit)"
 

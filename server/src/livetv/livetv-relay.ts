@@ -1,10 +1,11 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
 import { dataDirEnsure } from '../config/data-dir';
 import { hlsLooksLikePlaylist, hlsRewrite } from './hls-rewrite';
+import { relayLinks } from './relay-links';
 
 /**
  * Streams pass through the server: browsers can't fetch most of them directly (no CORS, or a
@@ -41,20 +42,8 @@ const keyGet = () => {
   return key;
 };
 
-const sign = (channelId: string, url: string) => createHmac('sha256', keyGet()).update(`${channelId}\n${url}`).digest('base64url').slice(0, 24);
-
-export const relayPath = (channelId: string, url: string) => (
-  `/api/livetv/relay/${encodeURIComponent(channelId)}?u=${Buffer.from(url).toString('base64url')}&s=${sign(channelId, url)}`
-);
-
-/** The address a relay link stands for, or null when it wasn't signed here. */
-export const relayVerify = (channelId: string, u: string, s: string) => {
-  if (!u || !s) return null;
-  const url = Buffer.from(u, 'base64url').toString();
-  const want = Buffer.from(sign(channelId, url));
-  const got = Buffer.from(s);
-  return want.length === got.length && timingSafeEqual(want, got) ? url : null;
-};
+/** Signed relay links (see relay-links.ts), with the key kept in the data folder. */
+export const { relayPath, relayVerify } = relayLinks(keyGet);
 
 /**
  * How a channel streams: an HLS playlist (Pluto, Plex), or one endless MPEG-TS stream over HTTP

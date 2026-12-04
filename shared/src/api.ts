@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IEpisodeDetail, ILiveTvChannels, ILiveTvProgram, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IEpisodeDetail, ILiveTvChannels, ILiveTvProgram, ILiveTvRecordings, ILiveTvStorage, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -181,8 +181,16 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
      * it can, else transcodes to HLS (also for a lower `quality`); without, always the original.
      */
     videoPlayback: (fileId: string, options: IVideoPlaybackRequest = {}) => {
-      const { startSeconds = 0, caps, quality, maxQuality, audioIndex } = options;
-      const query = caps
+      const { startSeconds = 0, caps, quality, maxQuality, audioIndex, browser } = options;
+      const query = browser
+        ? {
+          profile: 'browser',
+          start: startSeconds > 0 ? startSeconds.toFixed(2) : undefined,
+          hevc: browser.hevc ? 1 : 0,
+          quality,
+          audio: audioIndex || undefined,
+        }
+        : caps
         ? {
           profile: 'mobile',
           start: startSeconds > 0 ? startSeconds.toFixed(2) : undefined,
@@ -194,7 +202,7 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
         }
         : { profile: 'native', start: Math.floor(startSeconds) || undefined };
       // A transcode can take a while to write its first segment.
-      return request<IVideoPlayback>(`/api/playback/${encodeURIComponent(fileId)}${queryString(query)}`, { timeoutMs: caps ? 60_000 : undefined });
+      return request<IVideoPlayback>(`/api/playback/${encodeURIComponent(fileId)}${queryString(query)}`, { timeoutMs: caps || browser ? 60_000 : undefined });
     },
     /** Resume point; the server marks it watched near the end (or as `watched` says). */
     progressSave: (body: { itemKind: ItemKind; itemId: string; positionSeconds: number; durationSeconds: number; watched?: boolean }) =>
@@ -260,6 +268,20 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     liveStreamUrl: (channelId: string, kind: 'hls' | 'ts' | 'remux' = 'hls') => absolute(
       `/api/livetv/channels/${encodeURIComponent(channelId)}/${kind === 'hls' ? 'stream.m3u8' : kind === 'ts' ? 'stream.ts' : 'remux/index.m3u8'}`,
     ),
+    /** Recordings (scheduled, recording, recorded) and series rules; each action answers with the new state. */
+    liveRecordings: () => request<ILiveTvRecordings>('/api/livetv/recordings'),
+    liveStorage: () => request<ILiveTvStorage>('/api/livetv/recordings/storage'),
+    /** Record one airing (a program's channel and start, epoch ms). */
+    liveRecord: (channelId: string, start: number) => request<ILiveTvRecordings>('/api/livetv/recordings', { method: 'POST', body: { channelId, start } }),
+    /** Cancels a scheduled recording (skips a series airing) or stops one in progress. */
+    liveRecordingCancel: (id: string) => request<ILiveTvRecordings>(`/api/livetv/recordings/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+    /** Deletes a finished recording and its file. */
+    liveRecordingDelete: (id: string) => request<ILiveTvRecordings>(`/api/livetv/recordings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** Record every airing of that program's title on that channel. */
+    liveSeriesAdd: (channelId: string, start: number) => request<ILiveTvRecordings>('/api/livetv/series', { method: 'POST', body: { channelId, start } }),
+    liveSeriesRemove: (id: string) => request<ILiveTvRecordings>(`/api/livetv/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** An audio library part (audiobook chapter, radio episode), as stored. */
+    audioPartUrl: (partId: string) => absolute(`/api/audio-library/parts/${encodeURIComponent(partId)}/stream`),
   };
 };
 

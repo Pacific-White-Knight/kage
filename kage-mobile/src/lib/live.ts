@@ -27,6 +27,18 @@ export const episodeLabel = (program: ILiveTvProgram) => {
   return [program.episode, program.subtitle].filter(Boolean).join(' · ');
 };
 
+/** An episode code: "S3E12", "S03E29", "S1 E2", "E5", "S4". */
+const EPISODE_CODE = /^(S\d+(\s?E\d+)?|E\d+)$/i;
+
+/**
+ * A guide cell's second line: the episode's name without its code ("S4E4 · In 4/4" → "In 4/4"),
+ * and none when the code is all there is. The hero and the program's details keep the code.
+ */
+export const guideLine = (program: ILiveTvProgram) => {
+  const parts = (episodeLabel(program) ?? '').split(' · ').map((part) => part.trim()).filter((part) => part && !EPISODE_CODE.test(part));
+  return parts.length ? parts.join(' · ') : null;
+};
+
 /** How far through the program `now` is, 0..1. */
 export const progressOf = (program: { start: number; stop: number }, now: number) => (
   program.stop > program.start ? Math.min(1, Math.max(0, (now - program.start) / (program.stop - program.start))) : 0

@@ -5,8 +5,8 @@ import { Bone } from '../Skeleton';
 import { ChannelLogo, CloseIcon } from './live-bits';
 import { RecordButtons, RecordIcon } from './LiveRecord';
 import {
-  CHANNEL_W, CODE_MIN_W, episodeLabel, GRID_ROW_H, GUIDE_HEADER_H, programTitle, PX_PER_MIN, rangeLabel, relativeLabel, SLOT_MS,
-  TEXT_MIN_W, timeLabel, withoutCode,
+  CHANNEL_W, episodeLabel, GRID_ROW_H, guideLine, GUIDE_HEADER_H, programTitle, PX_PER_MIN, rangeLabel, relativeLabel, SLOT_MS,
+  TEXT_MIN_W, timeLabel,
 } from './live-format';
 import { blockKey, BLOCK_MS, BLOCKS, IProgramCache } from './useProgramCache';
 import { IRecordMark } from './useRecordings';
@@ -126,7 +126,7 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                 const live = program.start <= now && program.stop > now;
                 const past = program.stop <= now;
                 const name = programTitle(program);
-                const episode = episodeLabel(program);
+                const episode = guideLine(program);
                 const cellW = width - 4;
                 const mark = markOf(channel.id, program);
                 // Guide data is uneven: one line that always says what's on, an optional muted
@@ -135,7 +135,7 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                   <button
                     key={program.start}
                     type="button"
-                    title={`${name}${episode ? ` · ${episode}` : ''}\n${rangeLabel(program)}`}
+                    title={[name, episodeLabel(program)].filter(Boolean).join(' · ') + `\n${rangeLabel(program)}`}
                     className={`absolute inset-y-1 overflow-clip rounded-md text-left ${live ? 'hover:!bg-surface-3' : 'hover:shadow-[inset_0_0_0_1px_#2E2E36]'}`}
                     style={{
                       left: left + 2,
@@ -143,7 +143,7 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                       background: selected && live ? '#E8BC5A24' : live ? '#1C1C21' : past ? '#0F0F12' : '#141417',
                       boxShadow: mark.conflict ? 'inset 0 0 0 1px #FF636980' : selected && live ? 'inset 0 0 0 1px #E8BC5A80' : undefined,
                     }}
-                    onClick={(event) => (live ? onTune(channel.id) : onInfo(event, channel, program))}
+                    onClick={(event) => onInfo(event, channel, program)}
                   >
                     <div className="sticky flex h-full w-max max-w-full flex-col justify-center gap-0.5 px-3" style={{ left: CHANNEL_W }}>
                       {cellW >= TEXT_MIN_W ? (
@@ -153,7 +153,7 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                         </div>
                       ) : null}
                       {episode && cellW >= TEXT_MIN_W ? (
-                        <div className="truncate text-xs" style={{ color: past ? '#85837D' : '#A8A6A0' }}>{cellW < CODE_MIN_W ? withoutCode(episode) : episode}</div>
+                        <div className="truncate text-xs" style={{ color: past ? '#85837D' : '#A8A6A0' }}>{episode}</div>
                       ) : null}
                     </div>
                   </button>
@@ -193,7 +193,7 @@ export const programInfoAt = (event: MouseEvent<HTMLElement>, channel: ILiveTvCh
   return { channel, program, left, top: below ? rect.bottom + 6 : null, bottom: below ? null : window.innerHeight - rect.top + 6 };
 };
 
-/** A program's details, from a click in the guide (programs not on now). */
+/** A program's details, from a click in the guide (the channel's name tunes it straight away). */
 export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, onHide, mark, canSeries, onRecord, onSeries, conflictMessage }: {
   info: IProgramInfo;
   now: number;
@@ -215,6 +215,7 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
   }, [onClose]);
   const { channel, program } = info;
   const episode = episodeLabel(program);
+  const onNow = program.start <= now && program.stop > now;
   return (
     <>
       <div className="fixed inset-0 z-[40]" onClick={onClose} />
@@ -243,9 +244,9 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
         <div className="my-1 h-px bg-line" />
         <div className="flex items-center gap-3">
           <button type="button" className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-accent-on hover:bg-accent-hover" onClick={onWatch}>
-            ▶ Watch channel
+            ▶ {onNow ? 'Watch now' : 'Watch channel'}
           </button>
-          {nowTitle ? <span className="min-w-0 truncate text-xs text-text-3">Now: {nowTitle}</span> : null}
+          {nowTitle && !onNow ? <span className="min-w-0 truncate text-xs text-text-3">Now: {nowTitle}</span> : null}
         </div>
         {admin ? (
           <button type="button" className="self-start text-xs text-text-3 hover:text-danger" onClick={onHide}>Hide this channel from the guide</button>

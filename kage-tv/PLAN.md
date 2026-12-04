@@ -1,34 +1,70 @@
-# kage-tv — LG webOS TV app (plan)
+# kage-tv — the 10-foot UI (plan)
 
-A packaged webOS app (`.ipk`) for movies and shows on the **LG TV at home**. It talks to the Media
-Ninja server over the home network only (see `../server/REMOTE-ACCESS-PLAN.md`: nothing is exposed
-to the internet). Decided 2026-11-17: a fully packaged app (not a launcher that loads a page from
-the server), LG first. Samsung (Tizen) may come later from the same code, behind the platform layer.
+Kage for the big screen: remote, gamepad or keyboard, from the KageTV design. **One UI, several
+shells** (decided 2026-12-03):
 
-Music stays in KageAmp; the TV app is video first. Music on the TV can come later.
+| Device | Shell | Video |
+|---|---|---|
+| Windows PC, Mac mini | desktop-electron, **Big Picture** mode (loads `<server>/tv/` fullscreen) | mpv under the page (`window.mediaNinja.player`) |
+| Any browser | `<server>/tv/` | `<video>`: direct play or the server's HLS (`browser` profile) |
+| LG TV | packaged webOS app (`.ipk`), later | `<video>` (the TV's decoders) |
+| Samsung TV | packaged Tizen app (`.wgt`), later | `<video>` or AVPlay |
+
+It talks to the Kage server over the home network only (see `../server/REMOTE-ACCESS-PLAN.md`:
+nothing is exposed to the internet).
+
+## Status
+
+**v1 (built):** served by the server at `/tv` (`server/src/main.ts`), using the server's cookie
+session (same origin), so the desktop app's sign-in carries over and media URLs need no tokens.
+Platforms: `browser` and `electron` (`src/platform/`). Desktop Big Picture: tray → Big Picture,
+the web UI's account menu → Big Picture, or `--big-picture` on the command line; Settings → Exit
+Big Picture goes back.
+
+Screens: Home, Movies, TV, movie / show / person pages, Search (on-screen keyboard), Live guide,
+Recordings, Player (files and live), Music (albums, artists, playlists), album / playlist / artist
+pages, Audio (audiobooks, radio), Now playing, Settings, Who's watching, Sign in.
+
+**Next:** packaged TV builds (below). They run from their own origin, so they need a server
+address + app token (`client: 'app'`) and the server's **stream tickets** (server work 2) before
+`<video>` / `<img>` can load anything.
 
 ## Shape
 
-- New folder `kage-tv/`: Vite + React 18 + TypeScript, Tailwind like `web/`.
-- Uses `@media-ninja/shared` for types and the token API client (`createApiClient`,
-  `serverUrlNormalize`). Helpers worth sharing with `web/` (formatting, artwork URLs) move into
-  `shared/` instead of being copied.
-- `web/`'s components are mouse and desktop oriented; the TV gets its own components (10-foot UI).
-- One build (`dist/`), packaged with `appinfo.json` into an `.ipk`.
+- `kage-tv/`: Vite + React 18 + TypeScript, plain CSS (`src/styles.css`, the design's tokens), no
+  Tailwind. A 1920×1080 stage scaled to the window.
+- Uses `@media-ninja/shared` for types and the API client.
+- `web/`'s components are mouse and desktop oriented; the TV has its own (10-foot UI).
 
 ```
 kage-tv/
-  appinfo.json           webOS manifest (id, version, icons, disableBackHistoryAPI)
   src/
-    platform/            webos.ts, browser.ts: keys, device info, exit, capabilities
-    nav/                 spatial navigation setup, focus helpers
-    player/              Html5Player (webOS + browser), HLS fallback, track and subtitle handling
-    screens/             Connect, Login, WhoIsWatching, Home, Movies, Shows, Detail, Search, Settings, Player
-    components/          Rows, posters, buttons, on-screen keyboard
-  scripts/               package, install, launch, extend dev session
+    platform/   browser.ts, electron.ts (later webos.ts, tizen.ts): remote key codes, exit, native player
+    nav/        focus.ts (spatial focus, as the design: data-f / data-k, nearest in direction,
+                per-screen memory, data-scroll containers, data-modal traps), input.ts (keyboard,
+                remote keys, gamepad, media keys → actions; screens intercept with useAction)
+    app/        App (stage, shell, gates), router (stack + root tabs), session, settings, TopBar
+    player/     audio.ts (music / spoken queue), video + live engines (mpv or <video>)
+    screens/    one file per screen
+    ui/         Focusable, cards, rows, buttons, chips, sheets, pickers, toast, hints, keyboard
 ```
 
-## Tooling and installing on the TV
+Dev: `npm run dev -w kage-tv` (port 5174, proxies /api to the backend) in a browser with the arrow
+keys; `npm run build -w kage-tv` for the copy the server serves at /tv (the web's Vite dev server
+proxies /tv to the backend, so the dev desktop app's Big Picture shows the build).
+
+## Packaged TV builds (later)
+
+Each adds `src/platform/<name>.ts` (key codes, exit, device caps) and its packaging. Shared needs:
+a Connect screen (server address; discovery can't use UDP from a TV page), token sign-in, stream
+tickets, and a build target for the TV's engine (`@vitejs/plugin-legacy` for old webOS).
+
+**Samsung (Tizen):** Tizen Studio + certificate, Developer Mode on the TV, `.wgt` with `config.xml`.
+Back is keyCode 10009; media keys must be registered (`tizen.tvinputdevice.registerKey`).
+
+**LG (webOS):** below.
+
+## Tooling and installing on the LG TV
 
 - **LG developer account** + the **Developer Mode** app from the LG Content Store on the TV.
   Turn on Dev Mode and Key Server, and note the TV's IP and passphrase.
@@ -51,8 +87,8 @@ kage-tv/
   previous screen → exit prompt on Home. `disableBackHistoryAPI: true` so the app owns Back.
 - **Magic Remote pointer:** LG remotes also act as a mouse. Hovering must move focus, and clicking
   must activate, so pointer and arrow navigation don't fight.
-- **Spatial navigation:** `@noriginmedia/norigin-spatial-navigation` (or similar). Every screen
-  restores the last focused item when you come back to it.
+- **Spatial navigation:** done in `src/nav/focus.ts` (no library). Every screen restores the last
+  focused item when you come back to it.
 - **Text input:** on-screen keyboard for the server address, login and search (the webOS system
   keyboard also appears for `<input>`; test which is nicer).
 
@@ -79,7 +115,9 @@ kage-tv/
    which profiles the TV may use. Until then: sign in with username + password on the TV once
    (365-day app session, `client: 'app'`, device name "LG TV").
 
-## Phases
+## Phases (webOS)
+
+T1's screens exist already (v1 at /tv); for the TV they need the Connect screen and token sign-in.
 
 ### T0 — set up (acceptance: a hello-world `.ipk` launches on the TV)
 - LG developer account, Developer Mode on the TV, CLI connected (`ares-setup-device`).
