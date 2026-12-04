@@ -13,7 +13,7 @@ squares on NVIDIA GPUs, and the first Electron app (`desktop-electron-legacy/`),
   so the React controls draw over the video. Clicks over the video still go to the page.
   Chromium draws straight to its own window: no frame handoff. The child window moves, snaps,
   maximises and goes fullscreen with the app window by itself.
-- `src/preload.js` gives the page the same `window.mediaNinja.player` API as desktop-qt-legacy's bridge.
+- `src/preload.js` gives the page the same `window.kage.player` API as desktop-qt-legacy's bridge.
   `src/mpv.js` drives mpv over its JSON IPC pipe, with the same options and event names as
   desktop-qt-legacy's `MpvPlayer`.
 - Local files play from disk when the path exists on this PC; otherwise the stream URL plays
@@ -39,12 +39,12 @@ Not in yet: switching Windows HDR on/off and matching the refresh rate (desktop-
 ```
 npm install
 npm run fetch:mpv      # vendor/mpv: shinchiro's mpv build 20261109 (pinned; -Tag latest for newer)
-npm start              # the saved server, else one on this PC or the network, else asks (MEDIA_NINJA_URL overrides)
+npm start              # the saved server, else one on this PC or the network, else asks (KAGE_URL overrides)
 npm run pack           # dist/Kage-Setup-<version>.exe, no server built in (-ServerUrl pre-sets one)
 ```
 
 From a VS Code terminal, clear `ELECTRON_RUN_AS_NODE` first (`pack.ps1` does), or Electron
-starts as plain Node. `MN_DEVTOOLS=1` opens DevTools on port 9225; `MN_USER_DATA` points the
+starts as plain Node. `KAGE_DEVTOOLS=1` opens DevTools on port 9225; `KAGE_USER_DATA` points the
 profile elsewhere. Logs: `app.log` and `mpv.log` in `%APPDATA%\Kage`.
 
 `spike/spike.js` is the first experiment (transparent window + mpv child, hit-testing and

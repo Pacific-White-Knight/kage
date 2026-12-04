@@ -13,7 +13,7 @@ export const imageCacheWriteBuffer = (destRelative: string, buffer: Buffer): str
 
 export const imageCacheWriteUrl = async (url: string, destRelative: string, headers?: Record<string, string>): Promise<string | null> => {
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'MediaNinja/0.1 (https://github.com/media-ninja)', ...(headers || {}) },
+    headers: { 'User-Agent': 'Kage/0.1 (https://github.com/Pacific-White-Knight/kage)', ...(headers || {}) },
   });
   if (!res.ok) return null;
   const buffer = Buffer.from(await res.arrayBuffer());

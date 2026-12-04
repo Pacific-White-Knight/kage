@@ -1,4 +1,4 @@
-import type { ICastMember, IMovieCollection, ITitleScore } from '@media-ninja/shared';
+import type { ICastMember, IMovieCollection, ITitleScore } from '@kage/shared';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';

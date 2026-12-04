@@ -11,7 +11,7 @@ WORKDIR /build
 COPY shared/ ./shared/
 COPY kage-tv/ ./kage-tv/
 WORKDIR /build/kage-tv
-RUN npm pkg set "dependencies.@media-ninja/shared=file:../shared" && npm install && npm run build
+RUN npm pkg set "dependencies.@kage/shared=file:../shared" && npm install && npm run build
 
 FROM node:22-bookworm-slim AS server-build
 WORKDIR /server
@@ -45,7 +45,7 @@ COPY --from=web-build /web/dist /app/web/dist
 COPY --from=tv-build /build/kage-tv/dist /app/kage-tv/dist
 
 ENV NODE_ENV=production
-ENV MEDIA_NINJA_DATA=/data
+ENV KAGE_DATA=/data
 EXPOSE 18470
 WORKDIR /app/server
 CMD ["node", "dist/main"]

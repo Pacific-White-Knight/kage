@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { dataDirEnsure } from './data-dir';
+import { envGet } from './env';
 
 export interface IAppFileConfig {
   port: number;
@@ -45,7 +46,7 @@ export const appConfigWrite = (patch: Partial<IAppFileConfig>): IAppFileConfig =
 export const appConfigResolved = (): IAppFileConfig => {
   const file = appConfigRead();
   return {
-    port: Number(process.env.MEDIA_NINJA_PORT || file.port || DEFAULT_PORT),
+    port: Number(envGet('PORT') || file.port || DEFAULT_PORT),
     tmdbApiKey: process.env.TMDB_API_KEY || file.tmdbApiKey || '',
     omdbApiKey: process.env.OMDB_API_KEY || file.omdbApiKey || '',
     ffmpegPath: process.env.FFMPEG_PATH || file.ffmpegPath || '',

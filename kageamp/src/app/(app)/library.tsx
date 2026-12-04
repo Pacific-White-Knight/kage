@@ -1,4 +1,4 @@
-import { IAlbumCard, IAudioCollection, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
+import { IAlbumCard, IAudioCollection, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@kage/shared';
 import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -234,7 +234,7 @@ export default function LibraryScreen() {
   ) : tab === 'audio' ? (
     <View style={styles.emptyBox}>
       <Text style={styles.emptyTitle}>No audiobooks or radio yet</Text>
-      <Text style={styles.emptyText}>Add a folder as an Audio library in Media Ninja’s Settings → Libraries on your PC.</Text>
+      <Text style={styles.emptyText}>Add a folder as an Audio library in Kage’s Settings → Libraries on your PC.</Text>
     </View>
   ) : undefined;
 

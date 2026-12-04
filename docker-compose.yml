@@ -1,20 +1,20 @@
 # Full app image for a Linux host. On this Windows PC the Nest server runs
 # natively and uses Windows ffmpeg (gyan full) — not this compose file.
 services:
-  media-ninja:
+  kage:
     build: .
     ports:
       - "18470:18470"
     environment:
-      MEDIA_NINJA_DATA: /data
+      KAGE_DATA: /data
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       OMDB_API_KEY: ${OMDB_API_KEY:-}
     volumes:
-      - media-ninja-data:/data
+      - kage-data:/data
       # Mount each library folder read-only at the same path stored in Settings.
       # Examples:
       # - /mnt/movies:/mnt/movies:ro
       # - /mnt/series:/mnt/series:ro
 
 volumes:
-  media-ninja-data:
+  kage-data:

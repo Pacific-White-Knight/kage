@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import dgram from 'dgram';
 import os from 'os';
+import { envGet } from './env';
 
 /**
  * Lets the apps find this server on the local network without anyone typing an address: they
@@ -8,14 +9,14 @@ import os from 'os';
  * and HTTP port. The app takes the address the answer came from, so it's whatever IP this PC has
  * right now (no fixed address anywhere). Broadcasts stay on the local network.
  *
- * MN_DISCOVERY=off turns it off. Started by main.ts once the HTTP server is listening.
+ * KAGE_DISCOVERY=off turns it off. Started by main.ts once the HTTP server is listening.
  */
 export const DISCOVERY_PORT = 18471;
 
 const MAX_REQUEST_BYTES = 512;
 
 export const discoveryStart = (httpPort: number, version: string) => {
-  if (/^(0|off|false|no)$/i.test(process.env.MN_DISCOVERY || '')) return;
+  if (/^(0|off|false|no)$/i.test(envGet('DISCOVERY') || '')) return;
   const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   const answer = Buffer.from(JSON.stringify({ kage: 'server', v: 1, name: os.hostname(), port: httpPort, version }));
 

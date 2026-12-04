@@ -1,4 +1,4 @@
-import type { IMovieCard, ISeriesCard, MovieBrowseStatus } from '@media-ninja/shared';
+import type { IMovieCard, ISeriesCard, MovieBrowseStatus } from '@kage/shared';
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

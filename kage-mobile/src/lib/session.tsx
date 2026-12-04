@@ -1,5 +1,5 @@
 import { KageNative } from '@modules/kage-player';
-import { ApiClient, ApiError, createApiClient, IUser, serverUrlNormalize } from '@media-ninja/shared';
+import { ApiClient, ApiError, createApiClient, IUser, serverUrlNormalize } from '@kage/shared';
 import * as Device from 'expo-device';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';

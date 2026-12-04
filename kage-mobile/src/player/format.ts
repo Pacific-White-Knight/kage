@@ -1,4 +1,4 @@
-import type { IAudioTrack, IEpisode } from '@media-ninja/shared';
+import type { IAudioTrack, IEpisode } from '@kage/shared';
 
 import type { IVideoTrack } from './types';
 

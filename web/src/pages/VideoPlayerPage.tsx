@@ -410,7 +410,7 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
   // The dock needs the desktop app's player-dock call to draw mpv's picture in it; an older
   // installed desktop app doesn't have it (the dock would be an empty box with sound), so it keeps
   // the full-screen player only there. The browser's <video> docks anywhere.
-  const canDock = !engine.native || Boolean(window.mediaNinja?.player?.setDock);
+  const canDock = !engine.native || Boolean(window.kage?.player?.setDock);
 
   const minimize = () => {
     if (!canDock) return;
@@ -544,26 +544,26 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
   const showMovieCredits = inCredits && suggestMode;
   // Desktop apps show minimise / maximise / close in the top-right corner (not in fullscreen): the
   // drag strip and title stop short of them and the episode list starts below them.
-  const windowButtons = Boolean(window.mediaNinja?.window) && !fullscreen;
+  const windowButtons = Boolean(window.kage?.window) && !fullscreen;
   /** The desktop app's player: the app's 64px top bar with the window buttons, instead of the web's large title. */
-  const desktopBar = Boolean(window.mediaNinja?.window);
+  const desktopBar = Boolean(window.kage?.window);
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   // mpv draws subtitles under this page: while the controls show, ask it to keep them above the
   // control bar (they'd sit under it, darkened); when the controls fade they go back down.
   const liftSubtitles = engine.native && chromeVisible && !postPlay && !mini;
   useEffect(() => {
-    const api = window.mediaNinja?.player;
+    const api = window.kage?.player;
     if (!api?.setSubtitleLift) return;
     const top = barRef.current?.getBoundingClientRect().top;
     const share = liftSubtitles && top && window.innerHeight ? (window.innerHeight - top + 16) / window.innerHeight : 0;
     void api.setSubtitleLift(share);
   }, [liftSubtitles, fullscreen]);
-  useEffect(() => () => { void window.mediaNinja?.player?.setSubtitleLift?.(0); }, []);
+  useEffect(() => () => { void window.kage?.player?.setSubtitleLift?.(0); }, []);
 
   // Native (mpv under the page): in the dock, mpv draws the video in the dock's rectangle (margins
   // as shares of the window) and the app page gets a dock-shaped hole (html.mn-native-dock).
   useEffect(() => {
-    const api = window.mediaNinja?.player;
+    const api = window.kage?.player;
     if (!engine.native || !api?.setDock) return undefined;
     const apply = () => {
       if (!mini) {
@@ -585,7 +585,7 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
     return () => window.removeEventListener('resize', apply);
   }, [engine, mini]);
   useEffect(() => () => {
-    void window.mediaNinja?.player?.setDock?.(null);
+    void window.kage?.player?.setDock?.(null);
     document.documentElement.classList.remove('mn-native-dock');
   }, []);
   useEffect(() => { if (!mini) setDockHover(false); }, [mini]);

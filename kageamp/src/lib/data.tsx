@@ -1,7 +1,7 @@
 import {
   IAlbumCard, IAlbumDetail, IMusicAlbumDetail, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicPage, IMusicPlaylist,
   IMusicPlaylistDetail, IMusicSearchResult, IMusicTrack,
-} from '@media-ninja/shared';
+} from '@kage/shared';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';

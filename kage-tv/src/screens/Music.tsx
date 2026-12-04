@@ -1,4 +1,4 @@
-import type { IAlbumCard, IMusicArtist, IMusicPlaylist } from '@media-ninja/shared';
+import type { IAlbumCard, IMusicArtist, IMusicPlaylist } from '@kage/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

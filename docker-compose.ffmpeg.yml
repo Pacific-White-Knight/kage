@@ -5,8 +5,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.ffmpeg
-    image: media-ninja-ffmpeg
-    container_name: media-ninja-ffmpeg
+    image: kage-ffmpeg
+    container_name: kage-ffmpeg
     restart: unless-stopped
     network_mode: none
     # Drive mounts are generated into docker-compose.ffmpeg.override.yml

@@ -13,7 +13,7 @@
     "@fontsource/bricolage-grotesque": "^5.2.5",
     "@fontsource/geist-mono": "^5.2.5",
     "@fontsource/geist-sans": "^5.2.5",
-    "@media-ninja/shared": "*",
+    "@kage/shared": "*",
     "hls.js": "^1.6.15",
     "mpegts.js": "^1.8.2",
     "react": "^18.3.1",

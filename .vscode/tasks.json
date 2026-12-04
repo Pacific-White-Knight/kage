@@ -39,7 +39,7 @@
       }
     },
     // ---------------------------------------------------------------------------------------
-    // Backend. Production runs by itself (starts when you log in) from %LOCALAPPDATA%\MediaNinja;
+    // Backend. Production runs by itself (starts when you log in) from %LOCALAPPDATA%\Kage Server;
     // see scripts/backend-prod.ps1. To work on it:
     //   1. "Backend Dev · Start developing (stops production)"   dev server in watch mode
     //   2. test your change
@@ -145,13 +145,13 @@
       }
     },
     {
-      // MN_DEVTOOLS opens the DevTools protocol on 127.0.0.1:9225 (for inspecting the UI).
+      // KAGE_DEVTOOLS opens the DevTools protocol on 127.0.0.1:9225 (for inspecting the UI).
       // dev:desktop:watch restarts the app when desktop-electron/src changes.
       "label": "Kage Desktop · app on the Vite UI (used by Dev with hot reload)",
       "type": "shell",
       "command": "npm run dev:desktop:watch",
       "options": {
-        "env": { "MEDIA_NINJA_URL": "http://127.0.0.1:5173", "MN_DEVTOOLS": "1" }
+        "env": { "KAGE_URL": "http://127.0.0.1:5173", "KAGE_DEVTOOLS": "1" }
       },
       "isBackground": true,
       "problemMatcher": {

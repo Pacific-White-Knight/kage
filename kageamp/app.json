@@ -9,7 +9,7 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B0B0D",
     "android": {
-      "package": "com.kage.medianinja.music",
+      "package": "com.kage.kageamp",
       "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#0B0B0D",

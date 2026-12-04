@@ -1,4 +1,4 @@
-import { appUpdateFor, IAppRelease } from '@media-ninja/shared';
+import { appUpdateFor, IAppRelease } from '@kage/shared';
 import * as Application from 'expo-application';
 import { File, Paths } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';

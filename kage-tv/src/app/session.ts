@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, IUser } from '@media-ninja/shared';
+import { ApiError, createApiClient, IUser } from '@kage/shared';
 import { create } from 'zustand';
 
 /**

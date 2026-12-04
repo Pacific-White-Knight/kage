@@ -1,12 +1,13 @@
 ﻿// Production backend supervisor with a tray icon (replaces scripts/start-backend.ps1 for the
-// "Media Ninja Server" login task). It's a GUI-subsystem exe, so no console window is ever shown:
-// node runs hidden, its output goes to %APPDATA%\media-ninja\logs\server.log, and it is restarted
+// "Kage Server" login task). It's a GUI-subsystem exe, so no console window is ever shown:
+// node runs hidden, its output goes to %APPDATA%\Kage Server\logs\server.log, and it is restarted
 // after a crash (gives up after 5 crashes in 10 minutes, like the old script).
 //
-// Built by scripts/backend-prod.ps1 (deploy) with the .NET Framework compiler (C# 5):
-//   csc /target:winexe /win32icon:<ico> /r:System.Windows.Forms.dll /r:System.Drawing.dll MediaNinjaTray.cs
+// Built by scripts/backend-prod.ps1 (deploy) and scripts/pack-server.ps1 with the .NET Framework
+// compiler (C# 5):
+//   csc /target:winexe /win32icon:<ico> /r:System.Windows.Forms.dll /r:System.Drawing.dll KageServer.cs
 //
-// Layout: <release>\tray\MediaNinjaTray.exe runs <release>\server\dist\main.js.
+// Layout: <release>\tray\KageServer.exe runs <release>\server\dist\main.js.
 // Args: --node <path to node.exe>  (else <release>\node\node.exe, else PATH, else Program Files\nodejs)
 // <release>\..\stop.flag appearing (backend-prod.ps1 stop/deploy) stops node and quits. The Kage
 // Server installer (scripts/server-installer) bundles node.exe and uses <release>\stop.flag.
@@ -30,7 +31,7 @@ static class Program {
   [STAThread]
   static void Main(string[] args) {
     bool created;
-    using (var mutex = new Mutex(true, @"Local\MediaNinjaServerTray", out created)) {
+    using (var mutex = new Mutex(true, @"Local\KageServerTray", out created)) {
       if (!created) return;
       SetProcessDPIAware();
       Application.EnableVisualStyles();
@@ -74,13 +75,12 @@ class TrayApp : ApplicationContext {
     serverDir = Path.Combine(releaseDir, "server");
     mainJs = Path.Combine(serverDir, @"dist\main.js");
     // Same data folder as the server (server/src/config/data-dir.ts).
-    string dataDir = Environment.GetEnvironmentVariable("MEDIA_NINJA_DATA");
-    if (string.IsNullOrEmpty(dataDir))
-      dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "media-ninja");
+    string dataDir = Env("DATA");
+    if (string.IsNullOrEmpty(dataDir)) dataDir = DefaultDataDir();
     string logDir = Path.Combine(dataDir, "logs");
     Directory.CreateDirectory(logDir);
     logPath = Path.Combine(logDir, "server.log");
-    // backend-prod.ps1: %LOCALAPPDATA%\MediaNinja\stop.flag next to the release folders (current,
+    // backend-prod.ps1: %LOCALAPPDATA%\Kage Server\stop.flag next to the release folders (current,
     // previous). The installer's layout (it bundles node.exe): in the install folder.
     bool installed = File.Exists(Path.Combine(releaseDir, @"node\node.exe"));
     stopFlag = installed ? Path.Combine(releaseDir, "stop.flag") : Path.Combine(Path.GetDirectoryName(releaseDir), "stop.flag");
@@ -398,8 +398,30 @@ class TrayApp : ApplicationContext {
     } catch { }
   }
 
+  // KAGE_<name>, else its name from before the rename to Kage (server/src/config/env.ts).
+  static string Env(string name) {
+    foreach (string prefix in new[] { "KAGE_", "MEDIA_NINJA_", "MN_" }) {
+      string value = Environment.GetEnvironmentVariable(prefix + name);
+      if (!string.IsNullOrEmpty(value)) return value;
+    }
+    return null;
+  }
+
+  // %APPDATA%\Kage Server. The first start after the rename moves %APPDATA%\media-ninja there, before
+  // the log is opened in it; if Windows won't move it (a file in it is open), the old folder is
+  // used this time. Same as server/src/config/data-dir.ts, which node repeats (a no-op by then).
+  static string DefaultDataDir() {
+    string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    string dir = Path.Combine(appData, "Kage Server");
+    string legacy = Path.Combine(appData, "media-ninja");
+    if (!Directory.Exists(dir) && Directory.Exists(legacy)) {
+      try { Directory.Move(legacy, dir); } catch { return legacy; }
+    }
+    return dir;
+  }
+
   static int ReadPort(string configFile) {
-    string env = Environment.GetEnvironmentVariable("MEDIA_NINJA_PORT");
+    string env = Env("PORT");
     int p;
     if (!string.IsNullOrEmpty(env) && int.TryParse(env, out p)) return p;
     try {

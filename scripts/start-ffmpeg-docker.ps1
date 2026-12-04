@@ -22,15 +22,15 @@ $($volumeLines -join "`n")
 "@
 $overridePath = Join-Path $root 'docker-compose.ffmpeg.override.yml'
 Set-Content -Path $overridePath -Value $override -Encoding utf8
-Write-Host "Mounting host drives into media-ninja-ffmpeg:"
+Write-Host "Mounting host drives into kage-ffmpeg:"
 $volumeLines | ForEach-Object { Write-Host $_ }
 
 docker compose -f docker-compose.ffmpeg.yml -f docker-compose.ffmpeg.override.yml up -d --build
-if ($LASTEXITCODE -ne 0) { throw 'docker compose failed to start media-ninja-ffmpeg' }
+if ($LASTEXITCODE -ne 0) { throw 'docker compose failed to start kage-ffmpeg' }
 
-$muxers = docker exec media-ninja-ffmpeg ffmpeg -hide_banner -muxers 2>&1 | Out-String
+$muxers = docker exec kage-ffmpeg ffmpeg -hide_banner -muxers 2>&1 | Out-String
 if ($muxers -notmatch 'chromaprint') {
   throw 'jellyfin-ffmpeg started but the chromaprint muxer is missing'
 }
-Write-Host 'media-ninja-ffmpeg is ready (chromaprint muxer present)'
+Write-Host 'kage-ffmpeg is ready (chromaprint muxer present)'
 Write-Host 'Restart the Nest server if it is already running so it picks up the container.'

@@ -1,4 +1,4 @@
-import { IMusicStation } from '@media-ninja/shared';
+import { IMusicStation } from '@kage/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

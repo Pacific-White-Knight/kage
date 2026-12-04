@@ -1,6 +1,6 @@
 # Builds the Kage Server installer: release\Kage-Server-Setup.exe (Inno Setup, per-user, no admin).
 # It holds its own node.exe, the built server and web UI, their production packages and the tray
-# app (scripts\tray\MediaNinjaTray.cs, as KageServer.exe), which starts at sign-in and shows the
+# app (scripts\tray\KageServer.cs), which starts at sign-in and shows the
 # address other devices connect to. ffmpeg isn't included: the tray says when it's missing.
 #
 #   powershell -File scripts\pack-server.ps1 [-Version 0.1.7] [-SkipBuild]
@@ -69,7 +69,7 @@ Write-Host '== Tray app'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $ico = Join-Path $repo 'desktop-electron\build\icon.ico'
 $output = & $csc /nologo /codepage:65001 /optimize /target:winexe "/out:$(Join-Path $stage 'tray\KageServer.exe')" "/win32icon:$ico" "/resource:$ico,tray.ico" `
-  /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $repo 'scripts\tray\MediaNinjaTray.cs') 2>&1
+  /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $repo 'scripts\tray\KageServer.cs') 2>&1
 if ($LASTEXITCODE -ne 0) { $output | ForEach-Object { Write-Host "  $_" }; throw 'Tray app failed to compile' }
 
 Write-Host "== Installer (Inno Setup: $iscc)"

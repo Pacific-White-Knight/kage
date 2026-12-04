@@ -53,8 +53,13 @@ const run = (cmd, args, cwd) => execFileSync(cmd, args, {
 const gradleFile = path.join(androidDir, 'app', 'build.gradle');
 const staleSigning = fs.existsSync(gradleFile) && !fs.readFileSync(gradleFile, 'utf8').includes('kage-android-release-signing');
 if (staleSigning) console.log('android/ has an older signing setup: regenerating it.');
+// android/ made for another package id (app.json's android.package changed, as in the rename to Kage):
+// building it would keep the old id, so regenerate it.
+const appPackage = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.android.package;
+const stalePackage = fs.existsSync(gradleFile) && !fs.readFileSync(gradleFile, 'utf8').includes(`applicationId '${appPackage}'`);
+if (stalePackage) console.log(`android/ was made for another package id (now ${appPackage}): regenerating it.`);
 
-if (clean || staleSigning || !fs.existsSync(androidDir)) {
+if (clean || staleSigning || stalePackage || !fs.existsSync(androidDir)) {
   run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], root);
 }
 

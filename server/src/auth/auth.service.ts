@@ -13,7 +13,7 @@ import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { UserRole } from '../common/enums';
 import { PlaybackState, Session, User } from '../entities';
-import { APP_SESSION_DAYS, IAuthUser, SESSION_DAYS } from './auth.types';
+import { APP_SESSION_DAYS, IAuthUser, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_DAYS } from './auth.types';
 
 const BCRYPT_ROUNDS = 10;
 const MEMBER_PASSWORD_MIN = 4;
@@ -148,7 +148,7 @@ export class AuthService {
   }
 
   tokenFromRequest(cookies: Record<string, string> | undefined, authorization: string | string[] | undefined): string | null {
-    const cookieToken = cookies?.mn_session;
+    const cookieToken = cookies?.[SESSION_COOKIE] || cookies?.[LEGACY_SESSION_COOKIE];
     if (cookieToken) return cookieToken;
     const header = Array.isArray(authorization) ? authorization[0] : authorization;
     if (header && header.toLowerCase().startsWith('bearer ')) return header.slice(7).trim();

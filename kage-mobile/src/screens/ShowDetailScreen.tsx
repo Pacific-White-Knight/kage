@@ -1,4 +1,4 @@
-import type { IEpisode, ISeriesCard } from '@media-ninja/shared';
+import type { IEpisode, ISeriesCard } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';

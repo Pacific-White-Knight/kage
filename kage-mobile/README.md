@@ -160,7 +160,7 @@ later HLS fallback.
 ## Build and install
 
 `kage-mobile/` is **not** one of the root npm workspaces (Expo needs React 19, `web/` is on React 18).
-It has its own lockfile, and gets `@media-ninja/shared` via `file:../shared`.
+It has its own lockfile, and gets `@kage/shared` via `file:../shared`.
 
 ```
 cd kage-mobile
@@ -174,5 +174,5 @@ Or use the VS Code tasks "Kage Mobile · Build" and "Kage Mobile · Install on p
 - Signing uses the Kage Android key, shared with KageAmp: `~/.kage-android/signing.properties`. See `../kageamp/README.md`,
   "Releases".
 - The Windows build notes (CMake 3.31.6 pin) are in `scripts/build-apk.js`.
-- Package id: `com.kage.medianinja` (KageAmp is `com.kage.medianinja.music`), so both apps install
+- Package id: `com.kage.mobile` (KageAmp is `com.kage.kageamp`), so both apps install
   side by side.

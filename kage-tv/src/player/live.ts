@@ -1,4 +1,4 @@
-import type { LiveTvStreamKind } from '@media-ninja/shared';
+import type { LiveTvStreamKind } from '@kage/shared';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import { useCallback, useEffect, useRef, useState } from 'react';

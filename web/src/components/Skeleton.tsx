@@ -124,7 +124,7 @@ export const TitleDetailSkeleton = ({ kind = 'movie' }: { kind?: 'movie' | 'tv' 
       <div className="relative flex flex-wrap items-start gap-12 px-10 pb-12 pt-14">
         <div className="flex w-[300px] shrink-0 flex-col gap-3.5" style={{ flex: '0 0 300px' }}>
           <Bone className="relative flex w-full items-center justify-center rounded-[10px]" style={{ aspectRatio: '2 / 3' }}>
-            <img src="/assets/medianinja-mark.png" alt="" className="h-auto w-[72px] opacity-[0.08] grayscale" />
+            <img src="/assets/kage-mark.png" alt="" className="h-auto w-[72px] opacity-[0.08] grayscale" />
           </Bone>
           <div className="min-h-1" />
         </div>
@@ -291,7 +291,7 @@ export const AlbumDetailSkeleton = () => (
   <main className="px-10 pb-24 pt-10" aria-busy="true" aria-label="Loading">
     <div className="flex flex-col gap-8 lg:flex-row">
       <Bone className="relative flex h-64 w-64 shrink-0 items-center justify-center rounded-md">
-        <img src="/assets/medianinja-mark.png" alt="" className="h-auto w-14 opacity-[0.08] grayscale" />
+        <img src="/assets/kage-mark.png" alt="" className="h-auto w-14 opacity-[0.08] grayscale" />
       </Bone>
       <div className="flex-1">
         <Bone className="mb-3 h-3 w-16" />

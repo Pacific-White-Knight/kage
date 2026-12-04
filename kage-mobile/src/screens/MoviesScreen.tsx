@@ -1,4 +1,4 @@
-import { IFacetCount, IMovieCard } from '@media-ninja/shared';
+import { IFacetCount, IMovieCard } from '@kage/shared';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';

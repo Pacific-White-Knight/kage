@@ -8,7 +8,7 @@ import android.content.Context
  * App-private storage; moving to Keystore-backed encryption is tracked in kageamp/PLAN.md.
  */
 internal object EnginePrefs {
-  private const val FILE = "media_ninja_audio_engine"
+  private const val FILE = "kage_audio_engine"
   private const val KEY_SERVER = "serverUrl"
   private const val KEY_TOKEN = "token"
   private const val KEY_QUALITY = "quality"

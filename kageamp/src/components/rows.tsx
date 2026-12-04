@@ -1,4 +1,4 @@
-import { IAlbumCard, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
+import { IAlbumCard, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@kage/shared';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 

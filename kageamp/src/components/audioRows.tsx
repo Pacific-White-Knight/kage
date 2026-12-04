@@ -1,4 +1,4 @@
-import { IAudioCollection, IAudioPart } from '@media-ninja/shared';
+import { IAudioCollection, IAudioPart } from '@kage/shared';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 

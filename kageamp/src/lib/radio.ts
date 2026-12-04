@@ -1,4 +1,4 @@
-import { ApiError, MusicRadioType } from '@media-ninja/shared';
+import { ApiError, MusicRadioType } from '@kage/shared';
 import { useCallback } from 'react';
 
 import { useLibrary } from '@/lib/data';

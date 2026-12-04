@@ -6,7 +6,7 @@ export type Action =
   | 'playPause' | 'play' | 'pause' | 'stop' | 'rewind' | 'forward' | 'next' | 'previous'
   | 'record' | 'tabPrev' | 'tabNext' | 'info';
 
-/** The desktop app's mpv (window.mediaNinja.player in desktop-electron's preload). */
+/** The desktop app's mpv (window.kage.player in desktop-electron's preload). */
 export interface INativePlayerBridge {
   load(opts: { path?: string; url: string; startSeconds?: number }): Promise<unknown>;
   play(): Promise<unknown>;

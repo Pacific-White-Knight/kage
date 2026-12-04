@@ -1,4 +1,4 @@
-import type { IMovieCard } from '@media-ninja/shared';
+import type { IMovieCard } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';

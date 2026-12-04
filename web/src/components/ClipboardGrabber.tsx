@@ -5,12 +5,12 @@ import { useAuth } from '../store/auth';
 
 export const ClipboardGrabber = () => {
   const admin = useAuth((s) => s.user?.role === 'admin');
-  const desktop = Boolean(window.mediaNinja);
+  const desktop = Boolean(window.kage);
   const [toast, setToast] = useState<{ text: string; href?: string; kind: 'ok' | 'warn' | 'err' } | null>(null);
 
   useEffect(() => {
-    if (!desktop || !admin || !window.mediaNinja?.onClipboardUrls) return;
-    return window.mediaNinja.onClipboardUrls((urls) => {
+    if (!desktop || !admin || !window.kage?.onClipboardUrls) return;
+    return window.kage.onClipboardUrls((urls) => {
       void postJson<{ created: boolean; partCount: number }>('/api/downloads', { urls, source: 'clipboard' })
         .then((result) => {
           const text = result.created

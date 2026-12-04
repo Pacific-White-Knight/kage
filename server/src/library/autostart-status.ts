@@ -3,7 +3,7 @@ import { promisify } from 'util';
 import { appConfigResolved } from '../config/app-config';
 
 const execFileAsync = promisify(execFile);
-const TASK_NAME = 'Media Ninja Server';
+const TASK_NAME = 'Kage Server';
 const NEVER_RAN = 267011;
 const STILL_RUNNING = 267009;
 
@@ -103,7 +103,7 @@ export const autostartStatus = async (): Promise<IAutostartStatus> => {
       lastRunAt,
       lastResult,
       level: 'warn',
-      detail: `Last start failed (code ${lastResult}). See %APPDATA%\\media-ninja\\logs\\server.log`,
+      detail: `Last start failed (code ${lastResult}). See %APPDATA%\\Kage Server\\logs\\server.log`,
     };
   }
   return {

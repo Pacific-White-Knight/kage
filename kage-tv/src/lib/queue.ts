@@ -1,4 +1,4 @@
-import type { IAlbumCard, IAudioCollection, IAudioPart, IMusicTrack, ITrack } from '@media-ninja/shared';
+import type { IAlbumCard, IAudioCollection, IAudioPart, IMusicTrack, ITrack } from '@kage/shared';
 import { api } from '../app/session';
 import { IQueueItem } from '../player/audio';
 

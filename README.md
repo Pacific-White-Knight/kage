@@ -10,9 +10,11 @@ Kage is a personal project, built and run on Windows. The server is plain Node a
 elsewhere, but Windows is the only platform it's tested on, and the production scripts are
 PowerShell.
 
-> The project started as **Media Ninja**. The old name is still in code identifiers
-> (`@media-ninja/shared`, `MEDIA_NINJA_*` environment variables, the `%APPDATA%\media-ninja` data
-> folder, the "Media Ninja Server" logon task) so existing installs keep their data.
+> The project started as **Media Ninja**. Installs from then move over by themselves: the server's
+> first start moves `%APPDATA%\media-ninja` to `%APPDATA%\Kage Server` (and `media-ninja.sqlite` to
+> `kage.sqlite`), the old `MEDIA_NINJA_*` and `MN_*` environment variables still work, and the first
+> `npm run server:deploy` replaces `%LOCALAPPDATA%\MediaNinja` and its "Media Ninja Server" logon task
+> (delete that folder afterwards).
 
 ## Contents
 
@@ -186,7 +188,7 @@ nothing else. No server address is built in: on first launch the app uses a serv
 same PC, else lists the Kage servers that answer on the local network (UDP 18471, see
 `server/src/config/discovery.ts`), or takes a typed address. It remembers the choice, and follows a
 server it found on the network to a new IP. Settings > Server > Change server (or the app's tray
-menu) picks another. `MEDIA_NINJA_URL` overrides all of this for development. Every file plays
+menu) picks another. `KAGE_URL` overrides all of this for development. Every file plays
 directly through mpv with hardware decoding; HDR goes out as HDR when Windows HDR is on.
 
 **Mobile apps** (Android): build an APK with `npm run build:apk` in `kage-mobile/` or `kageamp/`
@@ -245,15 +247,17 @@ TMDB key comes from the environment or the file.)
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TMDB_API_KEY`, `OMDB_API_KEY` | from `config.json` | Metadata keys |
-| `MEDIA_NINJA_PORT` | `18470` | Server port |
-| `MEDIA_NINJA_DATA` | `%APPDATA%\media-ninja` | Data folder |
+| `KAGE_PORT` | `18470` | Server port |
+| `KAGE_DATA` | `%APPDATA%\Kage Server` | Data folder |
 | `FFMPEG_PATH`, `FFPROBE_PATH` | from `PATH` | ffmpeg binaries |
-| `MN_YOUTUBE_DOWNLOADER_URL` | `http://localhost:3501` | youtube-downloader service for "Get album" |
-| `MEDIA_NINJA_SCAN_CONCURRENCY` | `8` | Files probed at once while scanning (max 32) |
-| `MEDIA_NINJA_FFMPEG_CONCURRENCY` | from CPU count | ffmpeg analysis jobs at once (max 32) |
-| `MEDIA_NINJA_GPU_UNITS` | `16` | GPU decode budget for detection, in 1080p streams (a 4K stream counts 4) |
-| `MEDIA_NINJA_URL` | (none) | Desktop app only: always open this server (development); otherwise it finds one or asks |
-| `MN_DISCOVERY` | on | `off`: the server doesn't answer the apps' network search (UDP 18471) |
+| `KAGE_YOUTUBE_DOWNLOADER_URL` | `http://localhost:3501` | youtube-downloader service for "Get album" |
+| `KAGE_SCAN_CONCURRENCY` | `8` | Files probed at once while scanning (max 32) |
+| `KAGE_FFMPEG_CONCURRENCY` | from CPU count | ffmpeg analysis jobs at once (max 32) |
+| `KAGE_GPU_UNITS` | `16` | GPU decode budget for detection, in 1080p streams (a 4K stream counts 4) |
+| `KAGE_URL` | (none) | Desktop app only: always open this server (development); otherwise it finds one or asks |
+| `KAGE_DISCOVERY` | on | `off`: the server doesn't answer the apps' network search (UDP 18471) |
+
+The names from before the rename (`MEDIA_NINJA_*`, `MN_*`) still work.
 
 ## Scheduled tasks
 
@@ -292,8 +296,8 @@ tailnet and the session work still to do: [server/REMOTE-ACCESS-PLAN.md](server/
 
 ### On the server PC (Windows)
 
-The production server runs from its own copy in `%LOCALAPPDATA%\MediaNinja\current`, separate from
-the repo. A small tray program started by the "Media Ninja Server" logon task keeps it running
+The production server runs from its own copy in `%LOCALAPPDATA%\Kage Server\current`, separate from
+the repo. A small tray program started by the "Kage Server" logon task keeps it running
 (hidden node, log file, restart after a crash). Production and development use the same data folder
 and port, so only one runs at a time.
 
@@ -317,7 +321,7 @@ installs the server for the current Windows user, no admin needed, in
 at sign-in, keeps the server running, opens Kage when clicked, and its menu lists this PC's current
 addresses for the phone apps (click one to copy it). The desktop app finds the server by itself.
 Windows asks once whether to let it through the firewall: allow **Private networks**. Data stays in
-`%APPDATA%\media-ninja`, also after uninstalling. Don't install it on the PC that runs
+`%APPDATA%\Kage Server`, also after uninstalling. Don't install it on the PC that runs
 `npm run server:deploy`: both use the same port and data folder.
 
 ### On another Windows PC (zip)
@@ -326,14 +330,14 @@ Windows asks once whether to let it through the firewall: allow **Private networ
 
 ```powershell
 npm run pack
-# copy release\media-ninja-<version>-win-x64.zip to the other PC, then:
-Expand-Archive .\media-ninja-<version>-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\MediaNinja"
-cd $env:LOCALAPPDATA\MediaNinja
+# copy release\kage-<version>-win-x64.zip to the other PC, then:
+Expand-Archive .\kage-<version>-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\Kage Server"
+cd "$env:LOCALAPPDATA\Kage Server"
 .\scripts\install-backend-autostart.ps1
 ```
 
 The target PC needs Node 20+ and a full ffmpeg ([Install ffmpeg](#install-ffmpeg)). That registers the logon task against
-the extracted copy. Data stays in that PC's `%APPDATA%\media-ninja`; the zip holds none.
+the extracted copy. Data stays in that PC's `%APPDATA%\Kage Server`; the zip holds none.
 
 ### Docker (Linux, unmaintained)
 
@@ -344,11 +348,11 @@ None of these are used or tested; treat them as a starting point.
 
 ## Data and backups
 
-Everything the server writes lives in `%APPDATA%\media-ninja` (or `MEDIA_NINJA_DATA`):
+Everything the server writes lives in `%APPDATA%\Kage Server` (or `KAGE_DATA`):
 
 | Path | Contents |
 | --- | --- |
-| `media-ninja.sqlite` | The library database: titles, files, accounts, watch history |
+| `kage.sqlite` | The library database: titles, files, accounts, watch history |
 | `config.json`, `downloads.json` | Settings, **including API keys and file-host passwords** |
 | `backups/` | Nightly database backups (last 7) |
 | `images/`, `image-cache/` | Posters, artwork, episode stills, resized images |
@@ -372,12 +376,12 @@ refuses on drives that have no Recycle Bin rather than deleting for good.
 | --- | --- | --- |
 | [`server/`](server/) | The backend: NestJS + TypeORM on SQLite (`better-sqlite3`) | Active |
 | [`web/`](web/) | The web UI: React 18, Vite, Tailwind, zustand. Also the UI inside the desktop app | Active |
-| [`shared/`](shared/) | `@media-ninja/shared`: API types and a token API client, TypeScript source with no build step | Active |
+| [`shared/`](shared/) | `@kage/shared`: API types and a token API client, TypeScript source with no build step | Active |
 | [`desktop-electron/`](desktop-electron/) | **Kage** for Windows: Electron + mpv | Active: **the** desktop app |
 | [`kage-mobile/`](kage-mobile/) | **Kage** for Android phones and tablets: Expo + a Kotlin ExoPlayer module | Active |
 | [`kageamp/`](kageamp/) | **KageAmp**: Expo + a Kotlin Media3 audio engine | Active |
 | [`kage-tv/`](kage-tv/) | LG webOS TV app | Plan only |
-| [`scripts/`](scripts/) | PowerShell production scripts and the tray program (`tray/MediaNinjaTray.cs`) | Active |
+| [`scripts/`](scripts/) | PowerShell production scripts and the tray program (`tray/KageServer.cs`) | Active |
 | [`desktop-electron-legacy/`](desktop-electron-legacy/) | First Electron app (played through `<video>`, no mpv) | Reference only |
 | [`desktop-qt-legacy/`](desktop-qt-legacy/) | Qt 6 + libmpv desktop app, dropped over QtWebEngine rendering bugs on NVIDIA | Reference only |
 
@@ -412,7 +416,7 @@ it.
 
 - `htmlEngine.ts`: in a browser, a `<video>` element with direct play or the server's HLS (hls.js).
 - `nativeEngine.ts`: in the desktop app, hands playback to mpv and makes the page see-through so
-  the React controls draw over the video (`window.mediaNinja.player` bridge).
+  the React controls draw over the video (`window.kage.player` bridge).
 
 ### Commands
 

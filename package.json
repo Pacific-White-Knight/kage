@@ -1,10 +1,10 @@
 {
-  "name": "media-ninja",
+  "name": "kage",
   "private": true,
   "version": "0.1.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Pacific-White-Knight/media-ninja.git"
+    "url": "git+https://github.com/Pacific-White-Knight/kage.git"
   },
   "workspaces": [
     "server",

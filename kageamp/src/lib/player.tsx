@@ -1,4 +1,4 @@
-import { IMusicAlbumDetail, IMusicTrack } from '@media-ninja/shared';
+import { IMusicAlbumDetail, IMusicTrack } from '@kage/shared';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 

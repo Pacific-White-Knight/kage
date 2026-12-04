@@ -31,7 +31,7 @@ class SlotGate {
   }
 }
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) MediaNinja/0.1';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Kage/0.1';
 
 @Injectable()
 export class DownloadPoolService implements OnModuleInit {

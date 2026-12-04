@@ -8,6 +8,7 @@ import { appConfigResolved } from '../config/app-config';
 import { HdrKind } from '../common/enums';
 import { DRIVE_HEADER_READ, driveRead } from '../common/drive-limit';
 import { Limit, WeightedLimit } from '../common/limit';
+import { envGet } from '../config/env';
 
 const execFileAsync = promisify(execFile);
 
@@ -47,7 +48,7 @@ export interface IProbeResult {
 }
 
 const analysisConcurrencyGet = () => {
-  const raw = Number(process.env.MEDIA_NINJA_FFMPEG_CONCURRENCY);
+  const raw = Number(envGet('FFMPEG_CONCURRENCY'));
   if (Number.isFinite(raw) && raw >= 1) return Math.min(32, Math.floor(raw));
   const cpus = typeof os.availableParallelism === 'function'
     ? os.availableParallelism()
@@ -62,7 +63,7 @@ const analysisConcurrencyGet = () => {
  * on an RTX 5090 (4K HEVC): 1 stream 17x realtime, 2 26x, 4 35x at ~84% decoder load.
  */
 const GPU_DECODE_UNITS = (() => {
-  const raw = Number(process.env.MEDIA_NINJA_GPU_UNITS);
+  const raw = Number(envGet('GPU_UNITS'));
   return Number.isFinite(raw) && raw >= 1 ? Math.min(64, raw) : 16;
 })();
 const GPU_DECODE_MAX = 16;

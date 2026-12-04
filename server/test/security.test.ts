@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { addressIsPrivate, originIsTrusted } from '../src/common/network.ts';
 import { imagePathResolve } from '../src/library/image-path.ts';
 
-const ROOT = path.resolve('C:/data/media-ninja/images');
+const ROOT = path.resolve('C:/data/kage/images');
 
 /** What Express hands the route after decoding each `:param` (it decodes `%2F`, `%5C`, `%2E`). */
 const params = (url: string) => {
@@ -30,7 +30,7 @@ describe('imagePathResolve', () => {
     const urls = [
       '/api/images/..%2F..%2F..%2FWindows/System32/drivers%2Fetc%2Fhosts',
       '/api/images/movies/..%2F..%2F..%2Fconfig.json/x',
-      '/api/images/movies/..%5C..%5C..%5Cmedia-ninja.sqlite/x',
+      '/api/images/movies/..%5C..%5C..%5Ckage.sqlite/x',
       '/api/images/movies/x/..%5C..%5C..%5Cconfig.json',
       '/api/images/movies/%2E%2E/config.json',
       '/api/images/movies/..%2F..%2F/config.json',

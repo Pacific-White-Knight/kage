@@ -1,4 +1,4 @@
-import type { ILiveTvChannel } from '@media-ninja/shared';
+import type { ILiveTvChannel } from '@kage/shared';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { create } from 'zustand';
 import { IRoute } from '../app/router';

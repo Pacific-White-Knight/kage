@@ -4,7 +4,7 @@ import { IDisplayState, IEngineHandlers, ILoadOptions, IPlayerEngine, ISubtitleT
  * Desktop app (desktop-electron; also desktop-qt-legacy): mpv plays the file in a native window
  * under this (transparent) page.
  * Everything plays directly; audio and subtitle tracks come from mpv. Available when the shell
- * provides window.mediaNinja.player.
+ * provides window.kage.player.
  */
 
 interface IMpvTrack {
@@ -44,10 +44,10 @@ const subtitleTrack = (track: IMpvTrack): ISubtitleTrack => {
   return { id: track.id, label, sub };
 };
 
-export const nativePlayerAvailable = () => Boolean(window.mediaNinja?.player);
+export const nativePlayerAvailable = () => Boolean(window.kage?.player);
 
 export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => {
-  const api = window.mediaNinja!.player!;
+  const api = window.kage!.player!;
   let paused = true;
   let muted = false;
   let volume = 1;
@@ -126,7 +126,7 @@ export const createNativeEngine = (handlers: IEngineHandlers): IPlayerEngine => 
         muted = Boolean(state.muted);
         if (typeof state.volume === 'number') volume = Math.min(1, Math.max(0, state.volume / 100));
       });
-      void window.mediaNinja?.display?.info().then((info) => handlers.onDisplay(info as IDisplayState));
+      void window.kage?.display?.info().then((info) => handlers.onDisplay(info as IDisplayState));
     },
     native: true,
     // mpv plays everything as-is; the server never transcodes for it.

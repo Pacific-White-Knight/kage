@@ -1,4 +1,4 @@
-import type { ILiveTvChannel, ILiveTvProgram } from '@media-ninja/shared';
+import type { ILiveTvChannel, ILiveTvProgram } from '@kage/shared';
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { go, IPlayerParams, useRouter } from '../app/router';
 import { api } from '../app/session';

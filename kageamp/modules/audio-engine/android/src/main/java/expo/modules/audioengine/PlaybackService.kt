@@ -849,7 +849,7 @@ class PlaybackService : MediaLibraryService() {
     private const val SIGN_IN_TITLE = "Sign in on your phone"
     private const val SIGN_IN_SUB = "Open KageAmp and connect to your server"
     private const val OFFLINE_TITLE = "Can't reach your server"
-    private const val OFFLINE_SUB = "Check that the PC running Media Ninja is on"
+    private const val OFFLINE_SUB = "Check that the PC running the Kage server is on"
 
     /** Set by the React module: a like changed from the car or notification. Main thread. */
     @Volatile

@@ -1,4 +1,4 @@
-import type { ApiClient, ILiveTvProgram } from '@media-ninja/shared';
+import type { ApiClient, ILiveTvProgram } from '@kage/shared';
 import { useCallback, useMemo, useReducer } from 'react';
 
 /** Each request covers this much guide from now: enough for a long film on now, next and later. */

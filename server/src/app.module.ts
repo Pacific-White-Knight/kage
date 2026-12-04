@@ -7,7 +7,7 @@ import { AppController } from './app.controller';
 import { AccessModule } from './access/access.module';
 import { AudioModule } from './audio/audio.module';
 import { AuthModule } from './auth/auth.module';
-import { dataDirEnsure } from './config/data-dir';
+import { databasePathGet, dataDirEnsure } from './config/data-dir';
 import {
   Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, LibraryRootUser, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
@@ -31,7 +31,7 @@ import { TaskModule } from './tasks/task.module';
         const dir = dataDirEnsure();
         return {
           type: 'better-sqlite3' as const,
-          database: path.join(dir, 'media-ninja.sqlite'),
+          database: databasePathGet(dir),
           entities: [
             User, Session, LibraryRoot, Movie, Series, Season, Episode,
             Artist, Album, Track, MediaFile, PlaybackState, TranscodeSession,

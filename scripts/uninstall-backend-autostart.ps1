@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$taskName = 'Media Ninja Server'
+$taskName = 'Kage Server'
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if (-not $task) {
   Write-Host "No scheduled task named '$taskName'."

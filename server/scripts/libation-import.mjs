@@ -97,7 +97,7 @@ const bookImport = (bookDir) => {
   try {
     run('ffmpeg', ['-v', 'error', '-y', '-i', source, '-map', '0:v:0', '-c', 'copy', '-frames:v', '1', path.join(stage, 'cover.jpg')]);
   } catch {
-    // No cover: Media Ninja looks one up on Open Library.
+    // No cover: Kage looks one up on Open Library.
   }
   for (const extra of files.filter((name) => /\.(pdf|jpe?g|png)$/i.test(name))) {
     fs.copyFileSync(path.join(bookDir, extra), path.join(stage, safeName(extra.replace(/\s*\[[0-9A-Z]{10}\]/, ''))));

@@ -1,4 +1,4 @@
-import type { IDeviceVideoCaps } from '@media-ninja/shared';
+import type { IDeviceVideoCaps } from '@kage/shared';
 import { KageNative } from '@modules/kage-player';
 import * as SecureStore from 'expo-secure-store';
 

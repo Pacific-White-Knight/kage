@@ -9,7 +9,7 @@ $dest = Join-Path $root 'vendor\mpv'
 
 $api = if ($Tag -eq 'latest') { 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest' }
        else { "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/tags/$Tag" }
-$headers = @{ 'User-Agent' = 'media-ninja-build' }
+$headers = @{ 'User-Agent' = 'kage-build' }
 # CI: GitHub's anonymous API limit is per IP, and runners share IPs.
 if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
 $release = Invoke-RestMethod -Uri $api -Headers $headers

@@ -110,11 +110,11 @@ export const UserMenu = () => {
               </button>
             ) : null}
             {admin ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
-            {window.mediaNinja?.bigPicture ? (
+            {window.kage?.bigPicture ? (
               <button
                 type="button"
                 className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
-                onClick={() => { setOpen(false); void window.mediaNinja?.bigPicture?.enter(); }}
+                onClick={() => { setOpen(false); void window.kage?.bigPicture?.enter(); }}
               >
                 <TvIcon />
                 Big Picture

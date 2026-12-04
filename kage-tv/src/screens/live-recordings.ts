@@ -1,4 +1,4 @@
-import type { ILiveTvRecording, ILiveTvRecordings, ILiveTvSeriesRule } from '@media-ninja/shared';
+import type { ILiveTvRecording, ILiveTvRecordings, ILiveTvSeriesRule } from '@kage/shared';
 import { useCallback, useEffect, useMemo } from 'react';
 import { api } from '../app/session';
 import { timeOfDay } from '../lib/format';

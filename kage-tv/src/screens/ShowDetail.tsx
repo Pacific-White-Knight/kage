@@ -1,4 +1,4 @@
-import type { IEpisode, ISeason, ISeriesCard } from '@media-ninja/shared';
+import type { IEpisode, ISeason, ISeriesCard } from '@kage/shared';
 import { useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

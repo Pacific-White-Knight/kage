@@ -1,5 +1,5 @@
 // The connect page (main.js connectShow): pick a Kage server found on the network or type one.
-const api = window.mediaNinja;
+const api = window.kage;
 const $ = (id) => document.getElementById(id);
 
 $('min').addEventListener('click', () => api.window.minimize());

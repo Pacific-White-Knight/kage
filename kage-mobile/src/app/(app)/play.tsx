@@ -1,4 +1,4 @@
-import type { IAudioTrack, IEpisode, IMovieCard, ISeriesCard } from '@media-ninja/shared';
+import type { IAudioTrack, IEpisode, IMovieCard, ISeriesCard } from '@kage/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';

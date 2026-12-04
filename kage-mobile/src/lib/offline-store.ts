@@ -1,4 +1,4 @@
-import type { ApiClient, IMediaFile, IMovieCard, IPlayback, ISeriesCard, IVideoPlayback } from '@media-ninja/shared';
+import type { ApiClient, IMediaFile, IMovieCard, IPlayback, ISeriesCard, IVideoPlayback } from '@kage/shared';
 import { Directory, File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
 

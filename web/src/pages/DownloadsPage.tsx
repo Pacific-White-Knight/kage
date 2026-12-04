@@ -214,7 +214,7 @@ export const DownloadsPage = () => {
   const prevStatus = useRef<Record<string, IDownloadPackage['status']>>({});
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
   const toastTimer = useRef<number>(0);
-  const desktop = Boolean(window.mediaNinja);
+  const desktop = Boolean(window.kage);
 
   const flash = (message: string, kind: ToastKind = 'ok') => {
     window.clearTimeout(toastTimer.current);

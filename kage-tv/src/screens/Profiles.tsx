@@ -1,4 +1,4 @@
-import { ApiError, IUser } from '@media-ninja/shared';
+import { ApiError, IUser } from '@kage/shared';
 import { useState } from 'react';
 import { go } from '../app/router';
 import { useSession } from '../app/session';

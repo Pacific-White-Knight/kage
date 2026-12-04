@@ -1,4 +1,4 @@
-import type { IHistoryItem, IMovieCard, ISearchItem, ISeriesCard } from '@media-ninja/shared';
+import type { IHistoryItem, IMovieCard, ISearchItem, ISeriesCard } from '@kage/shared';
 
 import type { IDlItem } from './downloads';
 import { IOfflineIndex, titleKey } from './offline-store';

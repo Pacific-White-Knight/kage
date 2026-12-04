@@ -3,7 +3,8 @@
 ;
 ; Per-user install (no admin) in %LOCALAPPDATA%\Programs\Kage Server:
 ;   node\node.exe, server\, web\, kage-tv\, tray\KageServer.exe (the tray app that runs the server)
-; Library data stays in %APPDATA%\media-ninja, so reinstalling or uninstalling never touches it.
+; Library data stays in %APPDATA%\Kage Server (the server moves it there from
+; %APPDATA%\media-ninja, its name before the rename to Kage), so reinstalling or uninstalling never touches it.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -46,7 +47,7 @@ Name: autostart; Description: "Start Kage Server when I sign in to Windows"
 Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\kage-tv"
-Type: filesandordirs; Name: "{app}elease-notes"
+Type: filesandordirs; Name: "{app}\release-notes"
 Type: filesandordirs; Name: "{app}\node"
 Type: filesandordirs; Name: "{app}\tray"
 

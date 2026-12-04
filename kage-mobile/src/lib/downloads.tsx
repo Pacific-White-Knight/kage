@@ -1,5 +1,5 @@
 import { INativeDownload, IStorageInfo, KageNative, NativeDownloadState } from '@modules/kage-player';
-import type { IMovieCard, ISeriesCard } from '@media-ninja/shared';
+import type { IMovieCard, ISeriesCard } from '@kage/shared';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';

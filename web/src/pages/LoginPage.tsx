@@ -20,7 +20,7 @@ export const LoginPage = () => {
 
   return (
     <AuthScreen>
-      <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="mb-6 block h-9 w-auto" />
+      <img src="/assets/logo-horizontal-d.png" alt="Kage" className="mb-6 block h-9 w-auto" />
       <form className="space-y-4" onSubmit={(event) => { void onSubmit(event); }}>
         <label className="block text-sm text-text-2">
           Username
