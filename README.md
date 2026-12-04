@@ -204,7 +204,9 @@ it (or when it's run by hand from the Actions tab) and keeps only the newest rel
 builds are numbered `<major>.<minor>.<run>`. Android builds use the minutes since 1970 as their
 version code, so each one installs over the last (local `npm run build:apk` builds stamp the
 current minute too). The Android builds need the release key as organization secrets (listed at
-the top of the workflow).
+the top of the workflow). They run on Kage's own runners, two Docker containers on the home PC
+([ci/android-runner/](ci/android-runner/README.md): how to start, register and update them); a
+manual run can use GitHub's runners instead.
 
 **Updates.** The server reads the newest release's `versions.json` every 6 hours
 (`server/src/updates/`); `KAGE_UPDATE_FEED` points it at another release folder and
@@ -382,6 +384,7 @@ refuses on drives that have no Recycle Bin rather than deleting for good.
 | [`kageamp/`](kageamp/) | **KageAmp**: Expo + a Kotlin Media3 audio engine | Active |
 | [`kage-tv/`](kage-tv/) | LG webOS TV app | Plan only |
 | [`scripts/`](scripts/) | PowerShell production scripts and the tray program (`tray/KageServer.cs`) | Active |
+| [`ci/android-runner/`](ci/android-runner/) | The self-hosted GitHub Actions runners (Docker) that build the Android apps | Active |
 | [`desktop-electron-legacy/`](desktop-electron-legacy/) | First Electron app (played through `<video>`, no mpv) | Reference only |
 | [`desktop-qt-legacy/`](desktop-qt-legacy/) | Qt 6 + libmpv desktop app, dropped over QtWebEngine rendering bugs on NVIDIA | Reference only |
 
