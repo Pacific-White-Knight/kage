@@ -203,11 +203,12 @@ switch ($Action) {
 
     Write-Host '== Preparing the new version'
     RemoveRelease $staging
-    New-Item -ItemType Directory -Force -Path (Join-Path $staging 'server'), (Join-Path $staging 'web'), (Join-Path $staging 'scripts') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $staging 'server'), (Join-Path $staging 'web'), (Join-Path $staging 'kage-tv'), (Join-Path $staging 'scripts') | Out-Null
     Copy-Item -Recurse (Join-Path $repo 'server\dist') (Join-Path $staging 'server\dist')
     Copy-Item -Recurse (Join-Path $repo 'server\assets') (Join-Path $staging 'server\assets')
     Copy-Item (Join-Path $repo 'server\package.json') (Join-Path $staging 'server\package.json')
     Copy-Item -Recurse (Join-Path $repo 'web\dist') (Join-Path $staging 'web\dist')
+    Copy-Item -Recurse (Join-Path $repo 'kage-tv\dist') (Join-Path $staging 'kage-tv\dist')
     Copy-Item (Join-Path $repo 'scripts\start-backend.ps1') (Join-Path $staging 'scripts\start-backend.ps1')
     BuildTray (Join-Path $staging 'tray')
     $commit = (git -C $repo rev-parse --short HEAD 2>$null)

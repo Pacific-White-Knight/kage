@@ -5,6 +5,14 @@ RUN npm install
 COPY web/ ./
 RUN npm run build
 
+# kage-tv (the 10-foot UI at /tv) uses the shared API client from ../shared.
+FROM node:22-bookworm-slim AS tv-build
+WORKDIR /build
+COPY shared/ ./shared/
+COPY kage-tv/ ./kage-tv/
+WORKDIR /build/kage-tv
+RUN npm pkg set "dependencies.@media-ninja/shared=file:../shared" && npm install && npm run build
+
 FROM node:22-bookworm-slim AS server-build
 WORKDIR /server
 RUN apt-get update \
@@ -34,6 +42,7 @@ COPY --from=server-build /server/node_modules /app/server/node_modules
 COPY --from=server-build /server/package.json /app/server/package.json
 COPY server/assets /app/server/assets
 COPY --from=web-build /web/dist /app/web/dist
+COPY --from=tv-build /build/kage-tv/dist /app/kage-tv/dist
 
 ENV NODE_ENV=production
 ENV MEDIA_NINJA_DATA=/data

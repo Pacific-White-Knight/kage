@@ -810,12 +810,12 @@ const PlayerScreen = ({ fileId, start }: { fileId: string; start: number }) => {
         paused={paused || postPlay}
         speed={speed}
         subtitleLift={subtitleLift}
-        onStatus={(status, _isPlaying, playWhenReady) => {
+        onStatus={(status, _isPlaying, systemPaused) => {
           setBuffering(status === 'buffering' || status === 'idle');
           if (status === 'ready') setStarted(true);
           if (status === 'ended') openPostPlay();
           // Paused by Android (headphones unplugged): the button follows.
-          if (status === 'ready' && !playWhenReady && !paused && !postPlayRef.current) setPaused(true);
+          if (systemPaused && !paused && !postPlayRef.current) setPaused(true);
         }}
         onProgress={(progress) => {
           if (switching) return;

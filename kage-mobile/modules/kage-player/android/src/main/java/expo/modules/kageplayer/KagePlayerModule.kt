@@ -161,6 +161,7 @@ class KagePlayerModule : Module() {
       Prop("subtitleLift") { view: KagePlayerView, lift: Double -> view.subtitleLiftSet(lift) }
 
       AsyncFunction("seekTo") { view: KagePlayerView, seconds: Double -> view.seekTo(seconds) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("seekToLive") { view: KagePlayerView -> view.liveSeek() }.runOnQueue(Queues.MAIN)
       AsyncFunction("selectAudio") { view: KagePlayerView, id: String -> view.audioSelect(id) }.runOnQueue(Queues.MAIN)
       AsyncFunction("selectText") { view: KagePlayerView, id: String? -> view.textSelect(id) }.runOnQueue(Queues.MAIN)
 

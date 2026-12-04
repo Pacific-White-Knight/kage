@@ -45,6 +45,8 @@ export interface IVideoProgress {
 
 export interface IVideoSurfaceHandle {
   seekTo(seconds: number): Promise<void>;
+  /** A live stream: to its live edge. */
+  seekToLive(): Promise<void>;
   selectAudio(id: string): Promise<void>;
   /** null: subtitles off. */
   selectText(id: string | null): Promise<void>;
@@ -58,12 +60,13 @@ export interface IVideoSurfaceProps {
   /** 0..0.6 of the height: keeps subtitles above the controls while they show. */
   subtitleLift?: number;
   style?: StyleProp<ViewStyle>;
-  /** `playWhenReady` false: paused (by the app, or by the system, e.g. headphones unplugged). */
-  onStatus?: (status: VideoStatus, isPlaying: boolean, playWhenReady: boolean) => void;
+  /** `systemPaused`: Android paused it (audio focus lost, headphones unplugged), not the app. */
+  onStatus?: (status: VideoStatus, isPlaying: boolean, systemPaused: boolean) => void;
   /** About twice a second while loaded, and right after a seek. */
   onProgress?: (progress: IVideoProgress) => void;
   onTracks?: (tracks: IVideoTrack[]) => void;
-  onError?: (message: string, code: string) => void;
+  /** `httpStatus`: the server's answer, when a request is what failed. */
+  onError?: (message: string, code: string, httpStatus?: number) => void;
   /** The source's first video frame is on screen (never, when the picture can't be decoded). */
   onFirstFrame?: () => void;
 }

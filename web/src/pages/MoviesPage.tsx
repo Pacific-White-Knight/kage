@@ -463,7 +463,6 @@ export const MoviesPage = () => {
                   subtitle={[movie.year, runtimeLabel(movie.runtime)].filter(Boolean).join(' · ')}
                   imageUrl={movie.posterUrl}
                   watched={movie.watched}
-                  quality={movie.quality}
                   progress={inProgress(movie) ? ratio : 0}
                   widthClass="w-full"
                   overlaySize="text-[17px]"

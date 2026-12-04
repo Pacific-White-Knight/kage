@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { PlaybackState, ScheduledTask, SchedulerSettings, TaskRun, TranscodeSession } from '../entities';
 import { TaskRunStatus, TaskRunTrigger } from '../entities/task-run.entity';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { LiveOrganizeService } from '../livetv/livetv-organize';
 import { isJobCancelled, LibraryJobService } from '../scan/library-job.service';
 import { DbBackupService } from './db-backup.service';
 import { EpisodeStillsService } from './episode-stills.service';
@@ -20,7 +21,7 @@ const RUN_HISTORY_SHOWN = 10;
 const RUN_SAVE_MS = 5_000;
 
 /** Tasks that are one call to one service (no batches across the night, unlike detection). */
-const SIMPLE_TASK_IDS = ['backup', 'metadata', 'stills'] as const;
+const SIMPLE_TASK_IDS = ['backup', 'metadata', 'stills', 'recordings'] as const;
 type SimpleTaskId = typeof SIMPLE_TASK_IDS[number];
 const isSimpleTask = (id: string): id is SimpleTaskId => (SIMPLE_TASK_IDS as readonly string[]).includes(id);
 
@@ -80,6 +81,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly stills: EpisodeStillsService,
     private readonly backup: DbBackupService,
     private readonly metadata: MetadataRefreshService,
+    private readonly organize: LiveOrganizeService,
   ) {}
 
   async onModuleInit() {
@@ -246,6 +248,11 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
       await this.startSimple('stills', 'scheduled');
       return;
     }
+    // Recordings into the libraries before detection, so tonight's detection covers them too.
+    if (await this.taskDue('recordings')) {
+      await this.startSimple('recordings', 'scheduled');
+      return;
+    }
     if (this.resumeKinds) {
       const kinds = this.resumeKinds;
       this.resumeKinds = null;
@@ -372,6 +379,7 @@ export class TaskSchedulerService implements OnModuleInit, OnModuleDestroy {
   private simpleTask(id: SimpleTaskId): { label: string; work: (hooks: IRunHooks) => Promise<{ stopped?: boolean; message: string }> } {
     if (id === 'backup') return { label: 'Backing up the database', work: () => this.backup.run() };
     if (id === 'metadata') return { label: 'Refreshing metadata', work: (hooks) => this.metadata.run(hooks) };
+    if (id === 'recordings') return { label: 'Organizing recordings', work: (hooks) => this.organize.run(hooks) };
     return { label: 'Making episode images', work: (hooks) => this.stills.run(hooks) };
   }
 

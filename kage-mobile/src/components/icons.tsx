@@ -26,6 +26,14 @@ export const TvIcon = ({ size = 22, color = '#F2F0EB' }: IIconProps) => (
   </Svg>
 );
 
+/** Live TV: a dot with broadcast waves. */
+export const LiveIcon = ({ size = 22, color = '#F2F0EB' }: IIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+    <Circle cx={12} cy={12} r={2} />
+    <Path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 19.1a10 10 0 0 0 0-14.2" />
+  </Svg>
+);
+
 export const SearchIcon = ({ size = 22, color = '#F2F0EB' }: IIconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round">
     <Circle cx={11} cy={11} r={7} />

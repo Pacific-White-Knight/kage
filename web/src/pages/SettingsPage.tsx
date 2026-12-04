@@ -5,6 +5,7 @@ import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ActivityLogSection } from '../components/ActivityLogSection';
 import { DownloaderSettings } from '../components/DownloaderSettings';
 import { SearchSourcesSettings } from '../components/SearchSourcesSettings';
+import { LiveTvSettings } from '../components/LiveTvSettings';
 import { Menu } from '../components/Menu';
 import { DesktopServerCard } from '../components/DesktopServerCard';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
@@ -17,19 +18,20 @@ import { appScrollTop } from '../lib/app-scroll';
 import { avatarColor, avatarOn } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { ILibraryRoot, IScanProgress, IScheduledTask, ITasksConfig, IUser, LibraryKind } from '../types';
-import { BusyLabel } from '../components/BusyLabel';
+import { FolderBrowser } from '../components/FolderBrowser';
 
-type SettingsTab = 'libraries' | 'downloader' | 'sources' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
+type SettingsTab = 'libraries' | 'downloader' | 'sources' | 'livetv' | 'unmatched' | 'damaged' | 'tasks' | 'activity' | 'metadata' | 'playback' | 'server' | 'accounts';
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'libraries', label: 'Libraries' },
-  { id: 'unmatched', label: 'Unmatched' },
-  { id: 'damaged', label: 'Damaged' },
+  // "Files": Unmatched and Damaged, as tabs of one page (#unmatched / #damaged pick the tab).
+  { id: 'unmatched', label: 'Files' },
   { id: 'tasks', label: 'Scheduled' },
   { id: 'activity', label: 'Activity log' },
   { id: 'metadata', label: 'Metadata sources' },
   { id: 'downloader', label: 'Downloader' },
   { id: 'sources', label: 'Search sites' },
+  { id: 'livetv', label: 'Live TV' },
   // Desktop app (Qt) only: its player's display / audio settings.
   ...(desktopPlaybackAvailable() ? [{ id: 'playback' as const, label: 'Playback' }] : []),
   { id: 'server', label: 'Server' },
@@ -68,6 +70,7 @@ const TASKS = [
   { id: 'recaps', name: 'Detect recaps and previews', desc: 'Enables Skip recap / Skip preview. Reads whole episodes, so it runs after intros and credits', freq: 'nightly' },
   { id: 'metadata', name: 'Refresh metadata', desc: 'Airing shows weekly (new episode names and images), the rest every 6 months', freq: 'weekly' },
   { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', freq: 'nightly' },
+  { id: 'recordings', name: 'Organize recordings', desc: 'Moves Live TV recordings identified as a movie or a show’s episode into your movie and TV libraries. The rest stay in Recordings', freq: 'nightly' },
   { id: 'cleanup', name: 'Clean up cache', desc: 'Off for now: turned on once intro and credits detection is settled, to trim its audio clip cache', freq: 'weekly' },
 ];
 
@@ -162,9 +165,13 @@ const CapChip = ({ ok, label }: { ok: boolean; label: string }) => (
 );
 
 const tabFromHash = (hash: string): SettingsTab => {
-  const id = hash.replace('#', '') as SettingsTab;
-  return TABS.some((tab) => tab.id === id) ? id : 'libraries';
+  const id = hash.replace('#', '');
+  if (id === 'files') return 'unmatched';
+  if (id === 'damaged') return 'damaged';
+  return TABS.some((tab) => tab.id === id) ? id as SettingsTab : 'libraries';
 };
+
+const FILE_TABS = [['unmatched', 'Unmatched'], ['damaged', 'Damaged']] as const;
 
 const scannedLabel = (iso?: string | null) => {
   if (!iso) return null;
@@ -308,24 +315,10 @@ export const SettingsPage = () => {
     appScrollTop();
   };
 
-  const folderPick = async (): Promise<string | null> => {
-    if (window.mediaNinja) return window.mediaNinja.pickFolder();
-    const result = await postJson<{ path: string | null }>('/api/library/pick-folder');
-    return result.path;
-  };
-
-  const browse = async () => {
-    if (picking) return;
-    setPicking(true);
+  // The in-app folder browser: the server lists its own folders, so it works from any device.
+  const browse = () => {
     setFolderMessage('');
-    try {
-      const picked = await folderPick();
-      if (picked) setPath(picked);
-    } catch (err) {
-      setFolderMessage(err instanceof Error ? err.message : 'Could not open a folder picker');
-    } finally {
-      setPicking(false);
-    }
+    setPicking(true);
   };
 
   const addRoot = async (event?: FormEvent) => {
@@ -492,23 +485,29 @@ export const SettingsPage = () => {
   const hours = useMemo(() => Array.from({ length: 24 }, (_, hour) => hour), []);
 
   return (
-    <div className="settings-page px-10 pb-24 pt-10">
-      <h1 className="mb-10 font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Settings</h1>
+    <div className={`settings-page px-10 ${tab === 'activity' ? '-mb-10' : 'pb-24'}`}>
+      {/* The title and the menu stay put; the section scrolls under them. */}
+      <div className="sticky top-0 z-20 -mx-10 bg-bg px-10 pb-10 pt-10">
+        <h1 className="m-0 h-11 font-display text-[44px] font-bold leading-none tracking-[-0.025em]">Settings</h1>
+      </div>
       <div className="flex flex-wrap items-start gap-14">
-        <nav className="sticky top-24 flex w-[200px] shrink-0 flex-col gap-0.5">
+        <nav className="sticky top-[124px] flex w-[200px] shrink-0 flex-col gap-0.5">
           {TABS.map((item) => {
-            const on = tab === item.id;
+            const on = tab === item.id || (item.id === 'unmatched' && tab === 'damaged');
             const badge = item.id === 'libraries' && libraryScanning
               ? '● running'
               : item.id === 'tasks' && taskRunning
                 ? '● running'
                 : item.id === 'activity' && running
                   ? '● live'
-                  : item.id === 'unmatched' && unmatchedTotal
-                    ? String(unmatchedTotal)
-                    : item.id === 'damaged' && damagedTotal
-                      ? String(damagedTotal)
-                      : '';
+                  : '';
+            // Files: unmatched in gold, damaged in red.
+            const fileCounts = item.id === 'unmatched' && (unmatchedTotal || damagedTotal) ? (
+              <span className="flex gap-1.5 font-mono text-[11px]">
+                {unmatchedTotal ? <span className="text-accent">{unmatchedTotal}</span> : null}
+                {damagedTotal ? <span className="text-danger">{damagedTotal}</span> : null}
+              </span>
+            ) : null;
             return (
               <button
                 key={item.id}
@@ -523,7 +522,7 @@ export const SettingsPage = () => {
                 onClick={() => go(item.id)}
               >
                 <span>{item.label}</span>
-                {badge ? <span className="font-mono text-[11px] text-accent">{badge}</span> : null}
+                {badge ? <span className="font-mono text-[11px] text-accent">{badge}</span> : fileCounts}
               </button>
             );
           })}
@@ -780,9 +779,17 @@ export const SettingsPage = () => {
                         onChange={(event) => setPath(event.target.value)}
                         placeholder={`Folder path, e.g. ${KIND_META[kind].ph}`}
                       />
-                      <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3" disabled={picking} onClick={() => { void browse(); }}>
-                        <BusyLabel busy={picking} label="Browse…" busyLabel="Picking…" />
+                      <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3" onClick={browse}>
+                        Browse…
                       </button>
+                      {picking ? (
+                        <FolderBrowser
+                          title={`${KIND_META[kind].label} library folder`}
+                          initialPath={path}
+                          onClose={() => setPicking(false)}
+                          onPick={(picked) => { setPath(picked); setPicking(false); }}
+                        />
+                      ) : null}
                     </div>
                     <button
                       type="submit"
@@ -851,6 +858,36 @@ export const SettingsPage = () => {
               </div>
               {jobMessage ? <p className="mt-3 text-sm text-danger">{jobMessage}</p> : null}
             </section>
+          ) : null}
+
+          {tab === 'unmatched' || tab === 'damaged' ? (
+            <div className="mb-6">
+              <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Files</h2>
+              <p className="text-[14px] text-text-2">Files the scanner couldn&apos;t match to a title, or couldn&apos;t read.</p>
+              <div className="mt-5 flex gap-6 border-b border-surface-2">
+                {FILE_TABS.map(([id, label]) => {
+                  const on = tab === id;
+                  const count = id === 'unmatched' ? unmatchedTotal : damagedTotal;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="-mb-px flex h-11 items-center gap-2 text-[15px] font-medium hover:text-text-1"
+                      style={{ color: on ? '#F2F0EB' : '#A8A6A0', boxShadow: `inset 0 -2px 0 ${on ? '#E8BC5A' : 'transparent'}` }}
+                      onClick={() => go(id)}
+                    >
+                      {label}
+                      <span
+                        className="flex h-5 min-w-[20px] items-center justify-center rounded-[10px] px-1.5 font-mono text-[11px]"
+                        style={{ background: id === 'damaged' && count ? '#FF6369' : '#26262D', color: id === 'damaged' && count ? '#1A0506' : '#D6D3CC' }}
+                      >
+                        {count || 0}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
 
           {tab === 'unmatched' ? (
@@ -1036,6 +1073,8 @@ export const SettingsPage = () => {
           {tab === 'downloader' ? <DownloaderSettings /> : null}
 
           {tab === 'sources' ? <SearchSourcesSettings /> : null}
+
+          {tab === 'livetv' ? <LiveTvSettings /> : null}
 
           {tab === 'playback' ? <PlaybackSettings /> : null}
 

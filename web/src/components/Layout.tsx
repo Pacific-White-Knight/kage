@@ -75,6 +75,8 @@ export const Layout = () => {
     || /^\/(movies|tv)\/[^/]+$/.test(location.pathname)
     || /^\/music\/albums\/[^/]+$/.test(location.pathname)
     || /^\/audio\/[^/]+$/.test(location.pathname);
+  // Pages that fill the window and scroll inside themselves (the Live TV guide).
+  const fill = location.pathname === '/live';
   const musicBarOn = useMusic((s) => Boolean(s.queue[s.index]) && !s.ended && !s.barClosed);
   const spokenBarOn = useSpoken((s) => Boolean(s.collection));
   const barOn = musicBarOn || spokenBarOn;
@@ -170,6 +172,7 @@ export const Layout = () => {
             <NavLink to="/" className={navClass} end>Home</NavLink>
             <NavLink to="/movies" className={navClass}>Movies</NavLink>
             <NavLink to="/tv" className={navClass}>TV</NavLink>
+            <NavLink to="/live" className={navClass}>Live</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
             <NavLink to="/audio" className={navClass}>Audio</NavLink>
           </nav>
@@ -189,7 +192,7 @@ export const Layout = () => {
           inside use --mn-header-h as their offset, which is 0 in this container. */}
       <div
         data-app-scroll="1"
-        className={`relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${barOn ? 'pb-32' : 'pb-16'} ${barHidden ? 'app-scroll-bare' : ''}`}
+        className={`relative min-h-0 flex-1 ${fill ? `flex flex-col overflow-hidden ${barOn ? 'pb-32' : ''}` : `overflow-y-auto overflow-x-hidden ${barOn ? 'pb-32' : 'pb-16'}`} ${barHidden ? 'app-scroll-bare' : ''}`}
         style={{ ['--mn-header-h' as string]: '0px' }}
       >
         <Outlet />
@@ -208,6 +211,7 @@ export const Layout = () => {
             <NavLink to="/" className={navClass} end>Home</NavLink>
             <NavLink to="/movies" className={navClass}>Movies</NavLink>
             <NavLink to="/tv" className={navClass}>TV</NavLink>
+            <NavLink to="/live" className={navClass}>Live</NavLink>
             <NavLink to="/music" className={navClass}>Music</NavLink>
             <NavLink to="/audio" className={navClass}>Audio</NavLink>
           </nav>
@@ -226,7 +230,7 @@ export const Layout = () => {
           inside use --mn-header-h as their offset, which is 0 in this container. */}
       <div
         data-app-scroll="1"
-        className={`relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${barOn ? 'pb-32' : 'pb-16'} ${barHidden ? 'app-scroll-bare' : ''}`}
+        className={`relative min-h-0 flex-1 ${fill ? `flex flex-col overflow-hidden ${barOn ? 'pb-32' : ''}` : `overflow-y-auto overflow-x-hidden ${barOn ? 'pb-32' : 'pb-16'}`} ${barHidden ? 'app-scroll-bare' : ''}`}
         style={{ ['--mn-header-h' as string]: '0px' }}
       >
         <Outlet />

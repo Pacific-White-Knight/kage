@@ -10,6 +10,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:18470',
         changeOrigin: true,
       },
+      // The desktop app's Big Picture mode loads <this server>/tv/: the backend serves kage-tv's
+      // build there (npm run build -w kage-tv; npm run dev -w kage-tv on :5174 for live editing).
+      '/tv': {
+        target: 'http://127.0.0.1:18470',
+        changeOrigin: true,
+      },
     },
   },
 });

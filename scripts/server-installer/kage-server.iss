@@ -2,7 +2,7 @@
 ; and passes AppVersion, SourceDir, OutputDir and IconFile.
 ;
 ; Per-user install (no admin) in %LOCALAPPDATA%\Programs\Kage Server:
-;   node\node.exe, server\, web\, tray\KageServer.exe (the tray app that runs the server)
+;   node\node.exe, server\, web\, kage-tv\, tray\KageServer.exe (the tray app that runs the server)
 ; Library data stays in %APPDATA%\media-ninja, so reinstalling or uninstalling never touches it.
 
 #ifndef AppVersion
@@ -45,6 +45,7 @@ Name: autostart; Description: "Start Kage Server when I sign in to Windows"
 ; An update replaces the program files outright, so nothing from the old version lingers.
 Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\web"
+Type: filesandordirs; Name: "{app}\kage-tv"
 Type: filesandordirs; Name: "{app}\node"
 Type: filesandordirs; Name: "{app}\tray"
 

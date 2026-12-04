@@ -313,8 +313,8 @@ const create = () => {
   win.webContents.on('did-fail-load', (_e, code, _desc, _failedUrl, isMain) => {
     if (!isMain || !serverTarget || code === -3) return;  // -3: replaced by another navigation
     if (loadRetries++ < 20) {
-      const target = serverTarget;
-      setTimeout(() => { if (serverTarget === target) win.loadURL(target).catch(() => {}); }, 300);
+      const target = pageUrl();
+      setTimeout(() => { if (pageUrl() === target) win.loadURL(target).catch(() => {}); }, 300);
       return;
     }
     void serverUnreachable(serverTarget);
@@ -327,11 +327,32 @@ const create = () => {
 let serverTarget = null;  // the server being shown; null on the connect page
 let loadRetries = 0;
 
+// Big Picture: the server's 10-foot UI (kage-tv, at /tv) fullscreen, for the couch: remote,
+// gamepad or keyboard. Same window, same mpv and sign-in; the normal UI comes back on exit.
+// Started with --big-picture (a shortcut, a second launch) or from the tray / the web UI.
+let bigPicture = process.argv.includes('--big-picture');
+const pageUrl = () => (serverTarget && bigPicture ? `${serverTarget}/tv/` : serverTarget);
+
 const serverLoad = (url) => {
   serverTarget = url;
   loadRetries = 0;
-  log('UI', url);
-  win.loadURL(url).catch(() => { /* did-fail-load retries */ });
+  log('UI', pageUrl());
+  win.loadURL(pageUrl()).catch(() => { /* did-fail-load retries */ });
+};
+
+const bigPictureSet = (on) => {
+  on = Boolean(on);
+  if (!win || win.isDestroyed()) return;
+  if (on === bigPicture) {
+    if (on) win.setFullScreen(true);
+    return;
+  }
+  bigPicture = on;
+  log('big picture', on ? 'on' : 'off');
+  void mpv?.send(['stop']);
+  win.setFullScreen(on);
+  if (serverTarget) serverLoad(serverTarget);
+  trayMenu();
 };
 
 /** The connect page; `failed`: the address that didn't answer. */
@@ -451,6 +472,8 @@ ipcMain.handle('window-minimize', () => win.minimize());
 ipcMain.handle('window-maximize', () => maximizeToggle());
 ipcMain.handle('window-close', () => win.close());
 ipcMain.handle('window-fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
+ipcMain.handle('big-picture-set', (_e, on) => bigPictureSet(on));
+ipcMain.handle('big-picture-is-on', () => bigPicture);
 ipcMain.handle('window-is-fullscreen', () => fullscreenOn);
 ipcMain.handle('pick-folder', async () => {
   const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
@@ -477,19 +500,30 @@ const clipboardWatch = () => {
   }, 1000);
 };
 
-app.on('second-instance', show);
+function trayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show', click: show },
+    { label: 'Big Picture', type: 'checkbox', checked: bigPicture, click: (item) => { show(); bigPictureSet(item.checked); } },
+    { label: 'Change server…', click: () => { show(); connectShow(); } },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+
+// A second launch (e.g. a "Kage Big Picture" shortcut with --big-picture) shows this one.
+app.on('second-instance', (_e, argv) => {
+  show();
+  if (argv.includes('--big-picture')) bigPictureSet(true);
+});
 app.whenReady().then(() => {
   try { fs.writeFileSync(logPath(), ''); } catch { /* ignore */ }
   playbackLoad();
   create();
+  if (bigPicture) win.once('ready-to-show', () => win.setFullScreen(true));
   clipboardWatch();
   tray = new Tray(iconPath);
   tray.setToolTip(APP_TITLE);
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Show', click: show },
-    { label: 'Change server…', click: () => { show(); connectShow(); } },
-    { label: 'Quit', click: () => app.quit() },
-  ]));
+  trayMenu();
   tray.on('click', show);
 });
 

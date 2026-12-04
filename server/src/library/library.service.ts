@@ -298,7 +298,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const ffmpeg = await this.ffmpeg.statusGet();
     const dataDir = dataDirEnsure();
     // A library hidden from this member isn't listed (its folder name alone would say too much).
-    const visibleRoots = (await this.roots.find({ order: { createdAt: 'ASC' } })).filter((root) => !scope.roots.has(root.id));
+    const visibleRoots = (await this.roots.find({ order: { createdAt: 'ASC' } }))
+      .filter((root) => !scope.roots.has(root.id) && root.kind !== LibraryKind.RECORDINGS);
     const libraries = visibleRoots.map((root) => ({
       path: root.path,
       kind: root.kind,
@@ -357,7 +358,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   async rootsList() {
     await this.emptyTitlesSweep();
-    const rows = await this.roots.find({ order: { createdAt: 'ASC' } });
+    const rows = (await this.roots.find({ order: { createdAt: 'ASC' } })).filter((root) => root.kind !== LibraryKind.RECORDINGS);
     const files = await this.files.find({
       select: ['id', 'libraryRootId', 'movieId', 'episodeId', 'trackId', 'audioPartId', 'damageError', 'updatedAt'],
     });
@@ -413,6 +414,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    */
   async rootAdd(folderPath: string, kind: LibraryKind, lookupCovers = false, share?: { access?: LibraryAccess; userIds?: string[] }) {
     if (!folderPath) throw new BadRequestException('Path is required');
+    if (!Object.values(LibraryKind).includes(kind) || kind === LibraryKind.RECORDINGS) throw new BadRequestException('Not a library type');
     if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
       throw new BadRequestException('That folder does not exist on the server');
     }
@@ -434,7 +436,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
    */
   async rootUpdate(id: string, body: { lookupCovers?: boolean; access?: LibraryAccess; userIds?: string[] }) {
     const root = await this.roots.findOne({ where: { id } });
-    if (!root) throw new NotFoundException('Library folder not found');
+    if (!root || root.kind === LibraryKind.RECORDINGS) throw new NotFoundException('Library folder not found');
     if (typeof body.lookupCovers === 'boolean') root.lookupCovers = root.kind === LibraryKind.AUDIO && body.lookupCovers;
     if (body.access === 'all' || body.access === 'restricted') root.access = body.access;
     await this.roots.save(root);
@@ -454,6 +456,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
   }
 
   async rootRemove(id: string) {
+    const root = await this.roots.findOne({ where: { id } });
+    if (root?.kind === LibraryKind.RECORDINGS) throw new NotFoundException('Library folder not found');
     const files = await this.files.find({ where: { libraryRootId: id } });
     await this.fileExtrasClear(files.map((file) => file.id));
     await this.files.delete({ libraryRootId: id });
@@ -1921,8 +1925,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       order: { path: 'ASC' },
     });
     return files
-      // Audio library files are indexed from their folders, not matched.
-      .filter((file) => file.libraryRoot?.kind !== LibraryKind.AUDIO)
+      // Audio library files are indexed from their folders, not matched; recordings aren't a library.
+      .filter((file) => file.libraryRoot?.kind !== LibraryKind.AUDIO && file.libraryRoot?.kind !== LibraryKind.RECORDINGS)
       .filter((file) => !kind || this.fileMatchKind(file) === kind)
       .map((file) => ({
         ...this.filePublic(file, true),
@@ -2528,7 +2532,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
 
   private async continueWatching(userId: string, scope: IAccessScope) {
     const rows = await this.states.find({
-      where: { userId, watched: false, itemKind: Not(In([ItemKind.TRACK, ItemKind.AUDIO])) },
+      where: { userId, watched: false, itemKind: Not(In([ItemKind.TRACK, ItemKind.AUDIO, ItemKind.RECORDING])) },
       order: { updatedAt: 'DESC' },
       take: 24,
     });

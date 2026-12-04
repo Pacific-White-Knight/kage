@@ -56,6 +56,22 @@ async function bootstrap() {
     app.useStaticAssets(brandAssets, { prefix: '/assets' });
   }
 
+  // kage-tv: the 10-foot UI (remote, gamepad), for the desktop app's Big Picture mode and
+  // browsers at /tv. Registered before the web UI's catch-all; checked per request, so a first
+  // build shows up without a restart.
+  const tvDist = path.resolve(__dirname, '../../kage-tv/dist');
+  const tvApp = app.getHttpAdapter().getInstance();
+  app.useStaticAssets(tvDist, { prefix: '/tv/' });
+  tvApp.get(/^\/tv(\/.*)?$/, (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    const index = path.join(tvDist, 'index.html');
+    if (fs.existsSync(index)) res.sendFile(index);
+    else res.status(404).type('text/plain').send('Kage TV is not built. Run npm run build -w kage-tv.');
+  });
+
   const webDist = path.resolve(__dirname, '../../web/dist');
   if (fs.existsSync(webDist)) {
     app.useStaticAssets(webDist);

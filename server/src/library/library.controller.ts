@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, Delete, Get, MessageEvent, Param, Post, Put, Query, Res, Sse, UploadedFile, UseGuards, UseInterceptors,
+  BadRequestException, Body, ConflictException, Controller, Delete, Get, MessageEvent, Param, Post, Put, Query, Res, Sse, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -18,6 +18,7 @@ import { IAuthUser } from '../auth/auth.types';
 import { AccessKind, AccessService } from '../access/access.service';
 import { LibraryAccess } from '../entities';
 import { LibraryService } from './library.service';
+import { folderCreate, folderList } from './server-folders';
 import { movieBrowseQueryParse } from './movie-browse';
 import { musicAlbumsQueryParse } from './music-browse';
 import { AlbumKind } from '../music/album-kind';
@@ -73,6 +74,28 @@ export class LibraryController {
   @UseGuards(AdminGuard)
   folderPick() {
     return this.library.folderPick();
+  }
+
+  /** The server's folders for the in-app folder browser (?path=…; none: drives / volumes). */
+  @Get('library/folders')
+  @UseGuards(AdminGuard)
+  async folders(@Query('path') dir?: string, @Query('nearest') nearest?: string) {
+    try {
+      return await folderList(dir, nearest === '1');
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : 'Could not list that folder');
+    }
+  }
+
+  @Post('library/folders')
+  @UseGuards(AdminGuard)
+  async folderMake(@Body() body: { parent?: string; name?: string }) {
+    if (!body?.parent) throw new BadRequestException('Pick where the new folder goes');
+    try {
+      return await folderCreate(body.parent, body.name ?? '');
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : 'Could not make the folder');
+    }
   }
 
   @Post('library/roots')

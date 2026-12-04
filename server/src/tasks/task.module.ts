@@ -5,6 +5,7 @@ import {
   Episode, MediaFile, MediaSegment, Movie, PlaybackState, ScheduledTask, SchedulerSettings,
   Season, SegmentAnalysis, Series, TaskRun, TranscodeSession,
 } from '../entities';
+import { LiveTvModule } from '../livetv/livetv.module';
 import { ScanModule } from '../scan/scan.module';
 import { DbBackupService } from './db-backup.service';
 import { EpisodeStillsService } from './episode-stills.service';
@@ -21,6 +22,7 @@ import { TaskSchedulerService } from './task-scheduler.service';
     ]),
     AuthModule,
     ScanModule,
+    LiveTvModule,
   ],
   controllers: [TaskController],
   providers: [TaskSchedulerService, SegmentDetectService, EpisodeStillsService, DbBackupService, MetadataRefreshService],

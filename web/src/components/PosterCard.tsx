@@ -13,7 +13,6 @@ interface IPosterCardProps {
   progress?: number;
   watched?: boolean;
   unwatchedCount?: number;
-  quality?: string | null;
   widthClass?: string;
   overlaySize?: string;
   onEdit?: () => void;
@@ -63,7 +62,6 @@ export const PosterCard = ({
   progress,
   watched,
   unwatchedCount,
-  quality,
   widthClass = 'w-[180px]',
   overlaySize = 'text-base',
   onEdit,
@@ -141,11 +139,6 @@ export const PosterCard = ({
             >
               {unwatchedCount}
             </div>
-          ) : null}
-          {quality ? (
-            <span className="absolute left-2 top-2 rounded-[3px] bg-[#0B0B0Dcc] px-[5px] py-0.5 font-mono text-[10px] text-text-1">
-              {quality}
-            </span>
           ) : null}
           {progress && progress > 0 && progress < 1 ? (
             <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">

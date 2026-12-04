@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 
-export type TabKey = 'home' | 'movies' | 'tv' | 'search' | 'downloads';
+export type TabKey = 'home' | 'movies' | 'tv' | 'live' | 'search' | 'downloads';
 
-export const TAB_PATHS: Record<TabKey, '/' | '/movies' | '/tv' | '/search' | '/downloads'> = {
-  home: '/', movies: '/movies', tv: '/tv', search: '/search', downloads: '/downloads',
+export const TAB_PATHS: Record<TabKey, '/' | '/movies' | '/tv' | '/live' | '/search' | '/downloads'> = {
+  home: '/', movies: '/movies', tv: '/tv', live: '/live', search: '/search', downloads: '/downloads',
 };
 
 /** The tab a pathname is the root of, or null (detail pages, the player). */

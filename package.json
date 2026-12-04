@@ -9,6 +9,7 @@
   "workspaces": [
     "server",
     "web",
+    "kage-tv",
     "desktop-electron-legacy",
     "shared"
   ],
@@ -23,11 +24,12 @@
     "dev:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; npm start --prefix desktop-electron\"",
     "dev:desktop:watch": "npm run dev --prefix desktop-electron",
     "pack:desktop": "npm run pack --prefix desktop-electron",
-    "build": "npm run build -w server && npm run build -w web",
+    "build": "npm run build -w server && npm run build -w web && npm run build -w kage-tv",
     "pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1",
     "pack:server": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack-server.ps1",
     "start": "npm run start:prod -w server",
-    "lint": "npm run lint -w server && npm run lint -w web"
+    "lint": "npm run lint -w server && npm run lint -w web",
+    "dev:tv": "npm run dev -w kage-tv"
   },
   "engines": {
     "node": ">=20"

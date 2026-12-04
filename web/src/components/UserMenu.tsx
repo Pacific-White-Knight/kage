@@ -26,6 +26,14 @@ const SwitchProfileIcon = () => (
   </svg>
 );
 
+/** A TV: Big Picture (the 10-foot UI). */
+const TvIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="12" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+  </svg>
+);
+
 const SignOutIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
@@ -91,6 +99,16 @@ export const UserMenu = () => {
             </button>
           ) : null}
           {admin ? <div className="mx-1 my-1.5 h-px bg-line" /> : null}
+          {window.mediaNinja?.bigPicture ? (
+            <button
+              type="button"
+              className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"
+              onClick={() => { setOpen(false); void window.mediaNinja?.bigPicture?.enter(); }}
+            >
+              <TvIcon />
+              Big Picture
+            </button>
+          ) : null}
           <button
             type="button"
             className="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 hover:bg-surface-3 hover:text-text-1"

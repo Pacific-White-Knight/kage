@@ -1023,7 +1023,8 @@ export class MatchService {
     };
     if (opts.rootIds?.length) where.libraryRootId = In(opts.rootIds);
     // Audio libraries are indexed from their folders (AudioIndexService), never matched.
-    const matchable = (file: MediaFile) => file.libraryRoot?.kind !== LibraryKind.AUDIO;
+    // Recordings are moved into a library by their own task (livetv-organize.ts), not matched in place.
+    const matchable = (file: MediaFile) => file.libraryRoot?.kind !== LibraryKind.AUDIO && file.libraryRoot?.kind !== LibraryKind.RECORDINGS;
     if (opts.fileIds?.length) {
       const chunks: MediaFile[] = [];
       for (let i = 0; i < opts.fileIds.length; i += 400) {

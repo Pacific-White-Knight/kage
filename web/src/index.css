@@ -331,3 +331,20 @@ input::placeholder {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Live TV guide (pages/LiveTvPage): a slim thumb on the dark background, both ways. */
+.live-guide-scroll::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.live-guide-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.live-guide-scroll::-webkit-scrollbar-thumb {
+  background: #26262D;
+  border-radius: 7px;
+  border: 4px solid #0B0B0D;
+}
+.live-guide-scroll::-webkit-scrollbar-corner {
+  background: #0B0B0D;
+}
