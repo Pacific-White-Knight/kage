@@ -52,6 +52,29 @@ kind="$(cd "$KAGE/server" && "$NODE" -e "
 ")"
 case "$kind" in installer\ *) pass "the server sees the app install ($kind)" ;; *) fail "the server sees the app install" "$kind" ;; esac
 
+# Self-update (platform/install.ts MAC_UPDATE_SCRIPT), on a copy of the app in a folder of its own:
+# the script finds the app from node's path, quits the menu-bar app (a stand-in process here),
+# swaps in the app from the disk image and leaves no copies behind. It doesn't open the app.
+UPD="$DATA/update"
+mkdir -p "$UPD/Applications"
+ditto "$APP" "$UPD/Applications/Kage Server.app"
+touch "$UPD/Applications/Kage Server.app/old-copy"
+from_node="$("$UPD/Applications/Kage Server.app/Contents/Resources/kage/node/node" -e "console.log(require('path').resolve(process.execPath, '../../../../..'))")"
+[ "$from_node" = "$UPD/Applications/Kage Server.app" ] && pass "the server finds its app from node's path" || fail "the server finds its app from node's path"
+(cd "$KAGE/server" && "$NODE" -e "process.stdout.write(require('./dist/platform/install').MAC_UPDATE_SCRIPT)") > "$UPD/update.sh"
+cp "$DMG" "$UPD/new.dmg"  # a file of its own: the disk image above is still open
+sleep 600 &
+STAND_IN=$!
+KAGE_UPDATE_NO_OPEN=1 /bin/sh "$UPD/update.sh" "$UPD/new.dmg" "$UPD/Applications/Kage Server.app" "$STAND_IN" > "$UPD/update.log" 2>&1
+code=$?
+if [ "$code" = 0 ] && ! kill -0 "$STAND_IN" 2>/dev/null && [ ! -e "$UPD/Applications/Kage Server.app/old-copy" ]   && codesign --verify --deep --strict "$UPD/Applications/Kage Server.app" 2>/dev/null   && [ ! -e "$UPD/Applications/Kage Server.app.new" ] && [ ! -e "$UPD/Applications/Kage Server.app.old" ]; then
+  pass "self-update swaps in the new app"
+else
+  fail "self-update swaps in the new app" "exit $code"
+  sed "s#$DATA#<tmp>#g; s#$HOME#~#g" "$UPD/update.log"
+fi
+kill "$STAND_IN" 2>/dev/null
+
 # Started like the menu-bar app starts it.
 (cd "$KAGE/server" && KAGE_DATA="$DATA" KAGE_PORT="$PORT" KAGE_FFMPEG_DOWNLOAD=0 NODE_ENV=production \
   exec "$NODE" dist/main.js > "$DATA/server.log" 2>&1) &

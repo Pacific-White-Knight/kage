@@ -37,14 +37,15 @@ export const installerFileIs = (name: string) => /^Kage-Server-(Setup-)?[\w.-]+\
  * Detached from the server, which it outlives: it checks the new app's signature (the same
  * developer as this one), quits the menu-bar app (which stops node), swaps the apps and opens the
  * new one. If anything fails before the swap, the old app is opened again.
- * Args: <dmg> <app> <menu-bar app's pid>.
+ * Args: <dmg> <app> <menu-bar app's pid>. KAGE_UPDATE_NO_OPEN=1 (scripts/mac/app-check.sh): doesn't open it.
  */
-const MAC_UPDATE_SCRIPT = String.raw`
+export const MAC_UPDATE_SCRIPT = String.raw`
 DMG="$1"; APP="$2"; PID="$3"
 NEW="$APP.new"; OLD="$APP.old"; MNT=""
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 detach() { if [ -n "$MNT" ]; then hdiutil detach -quiet "$MNT" || hdiutil detach -quiet -force "$MNT"; MNT=""; fi; }
-fail() { say "FAILED: $*"; detach; rm -rf "$NEW"; open "$APP"; exit 1; }
+reopen() { [ "$KAGE_UPDATE_NO_OPEN" = 1 ] || open "$APP"; }
+fail() { say "FAILED: $*"; detach; rm -rf "$NEW"; reopen; exit 1; }
 team() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 
 say "Updating $APP from $DMG"
@@ -72,7 +73,7 @@ mv "$APP" "$OLD" || fail "couldn't move the old app aside"
 if ! mv "$NEW" "$APP"; then mv "$OLD" "$APP"; fail "couldn't put the new app in place"; fi
 rm -rf "$OLD"
 say "Opening the new Kage Server"
-open "$APP"
+reopen
 say "Done"
 `;
 
