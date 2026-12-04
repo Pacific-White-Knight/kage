@@ -94,6 +94,7 @@ jobs:
         run: bash scripts/mac/pack-server-mac.sh "0.0.${{ github.run_number }}" --skip-build
 
       - name: Start the server from the disk image
+        timeout-minutes: 10
         run: bash scripts/mac/app-check.sh release/Kage-Server.dmg
 
       - uses: actions/upload-artifact@v7

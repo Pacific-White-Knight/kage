@@ -10,6 +10,8 @@ DMG="$1"
 failed=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1${2:+  ($2)}"; failed=$((failed + 1)); }
+# Runs a command for at most N seconds (macOS has no timeout(1)).
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
 MNT="$(mktemp -d)"
 DATA="$(mktemp -d)"
@@ -57,17 +59,21 @@ case "$kind" in installer\ *) pass "the server sees the app install ($kind)" ;; 
 # swaps in the app from the disk image and leaves no copies behind. It doesn't open the app.
 UPD="$DATA/update"
 mkdir -p "$UPD/Applications"
-ditto "$APP" "$UPD/Applications/Kage Server.app"
-touch "$UPD/Applications/Kage Server.app/old-copy"
-from_node="$("$UPD/Applications/Kage Server.app/Contents/Resources/kage/node/node" -e "console.log(require('path').resolve(process.execPath, '../../../../..'))")"
-[ "$from_node" = "$UPD/Applications/Kage Server.app" ] && pass "the server finds its app from node's path" || fail "the server finds its app from node's path"
+COPY="$UPD/Applications/Kage Server.app"
+# Nothing inside the copy is changed: a changed app no longer matches its signature, and macOS then
+# stops its programs and asks on the Mac's screen. Which app is in place afterwards: its folder's inode.
+ditto "$APP" "$COPY"
+before="$(stat -f %i "$COPY")"
+from_node="$(limit 30 "$COPY/Contents/Resources/kage/node/node" -e "console.log(require('path').resolve(process.execPath, '../../../../..'))")"
+[ "$from_node" = "$COPY" ] && pass "the server finds its app from node's path" || fail "the server finds its app from node's path"
 (cd "$KAGE/server" && "$NODE" -e "process.stdout.write(require('./dist/platform/install').MAC_UPDATE_SCRIPT)") > "$UPD/update.sh"
 cp "$DMG" "$UPD/new.dmg"  # a file of its own: the disk image above is still open
 sleep 600 &
 STAND_IN=$!
-KAGE_UPDATE_NO_OPEN=1 /bin/sh "$UPD/update.sh" "$UPD/new.dmg" "$UPD/Applications/Kage Server.app" "$STAND_IN" > "$UPD/update.log" 2>&1
+KAGE_UPDATE_NO_OPEN=1 limit 180 /bin/sh "$UPD/update.sh" "$UPD/new.dmg" "$COPY" "$STAND_IN" > "$UPD/update.log" 2>&1
 code=$?
-if [ "$code" = 0 ] && ! kill -0 "$STAND_IN" 2>/dev/null && [ ! -e "$UPD/Applications/Kage Server.app/old-copy" ]   && codesign --verify --deep --strict "$UPD/Applications/Kage Server.app" 2>/dev/null   && [ ! -e "$UPD/Applications/Kage Server.app.new" ] && [ ! -e "$UPD/Applications/Kage Server.app.old" ]; then
+if [ "$code" = 0 ] && ! kill -0 "$STAND_IN" 2>/dev/null && [ "$(stat -f %i "$COPY" 2>/dev/null)" != "$before" ] \
+  && codesign --verify --deep --strict "$COPY" 2>/dev/null && [ ! -e "$COPY.new" ] && [ ! -e "$COPY.old" ]; then
   pass "self-update swaps in the new app"
 else
   fail "self-update swaps in the new app" "exit $code"
