@@ -141,14 +141,14 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                       left: left + 2,
                       width: Math.max(4, width - 4),
                       background: selected && live ? '#E8BC5A24' : live ? '#1C1C21' : past ? '#0F0F12' : '#141417',
-                      boxShadow: mark.conflict ? 'inset 0 0 0 1px #FF6369' : selected && live ? 'inset 0 0 0 1px #E8BC5A80' : undefined,
+                      boxShadow: mark.conflict ? 'inset 0 0 0 1px #FF636980' : selected && live ? 'inset 0 0 0 1px #E8BC5A80' : undefined,
                     }}
                     onClick={(event) => (live ? onTune(channel.id) : onInfo(event, channel, program))}
                   >
                     <div className="sticky flex h-full w-max max-w-full flex-col justify-center gap-0.5 px-3" style={{ left: CHANNEL_W }}>
                       {cellW >= TEXT_MIN_W ? (
                         <div className={`flex min-w-0 items-center gap-1.5 text-sm ${program.muted ? 'font-normal' : 'font-medium'}`} style={{ color: past || program.muted ? '#85837D' : '#F2F0EB' }}>
-                          {mark.on ? <span className={`shrink-0 text-danger ${mark.recording ? 'animate-pulse' : ''}`} title={mark.recording ? 'Recording' : mark.rec?.status === 'done' ? 'Recorded' : 'Scheduled to record'}><RecordIcon size={7} /></span> : null}
+                          {mark.on ? <span className="shrink-0 text-[#FF6369]" title={mark.recording ? 'Recording' : mark.rec?.status === 'done' ? 'Recorded' : 'Scheduled to record'}><RecordIcon size={7} /></span> : null}
                           <span className="truncate">{name}</span>
                         </div>
                       ) : null}
@@ -194,7 +194,7 @@ export const programInfoAt = (event: MouseEvent<HTMLElement>, channel: ILiveTvCh
 };
 
 /** A program's details, from a click in the guide (programs not on now). */
-export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, onHide, mark, canSeries, onRecord, onSeries }: {
+export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, onHide, mark, canSeries, onRecord, onSeries, conflictMessage }: {
   info: IProgramInfo;
   now: number;
   nowTitle: string | null;
@@ -206,6 +206,7 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
   canSeries: boolean;
   onRecord: () => void;
   onSeries: () => void;
+  conflictMessage: string | null;
 }) => {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -236,6 +237,7 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
         {program.stop > now ? (
           <div className="mt-1">
             <RecordButtons mark={mark} live={program.start <= now} canSeries={canSeries} onRecord={onRecord} onSeries={onSeries} small />
+            {mark.conflict && conflictMessage ? <div className="mt-2 text-xs leading-[1.45] text-[#FF6369]">{conflictMessage}</div> : null}
           </div>
         ) : null}
         <div className="my-1 h-px bg-line" />

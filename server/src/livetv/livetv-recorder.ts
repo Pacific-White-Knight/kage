@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { InjectRepository } from '@nestjs/typeorm';
 import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { In, IsNull, LessThan, MoreThan, Repository } from 'typeorm';
 import { ItemKind, LibraryKind } from '../common/enums';
@@ -99,9 +100,16 @@ export class LiveRecorderService implements OnModuleInit, OnModuleDestroy {
 
   // ── Settings ─────────────────────────────────────────────────────────────
 
-  /** "Kage Recordings" at the top of the drive the server runs from. */
+  /**
+   * "Kage Recordings" on the drive the server runs from: at the top of it on Windows (C:\, D:\);
+   * on a Mac or Linux the top of the system disk ("/") isn't writable, so it's the top of the
+   * external disk the server is on (/Volumes/X, /mnt/x, /media/user/x), else the home folder.
+   */
   dirDefault() {
-    return path.join(path.parse(path.resolve(__dirname)).root, 'Kage Recordings');
+    const here = path.resolve(__dirname);
+    if (process.platform === 'win32') return path.join(path.parse(here).root, 'Kage Recordings');
+    const volume = /^(\/Volumes\/[^/]+|\/mnt\/[^/]+|\/media\/[^/]+\/[^/]+)(\/|$)/.exec(here)?.[1];
+    return path.join(volume ?? os.homedir(), 'Kage Recordings');
   }
 
   async settingsGet() {

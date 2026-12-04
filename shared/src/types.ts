@@ -1281,6 +1281,17 @@ export interface ILiveTvStorage {
 }
 
 /** GET/PUT /api/livetv/recording-settings (admin) */
+/** GET /api/library/folders: the server's folders, for the in-app folder browser (any device). */
+export interface IServerFolders {
+  /** null: the top level (drives, home, volumes). */
+  path: string | null;
+  /** null at a drive's root. */
+  parent: string | null;
+  folders: Array<{ name: string; path: string }>;
+  /** Drives / volumes and the home folder. */
+  places: Array<{ name: string; path: string }>;
+}
+
 export interface ILiveTvRecordingSettings {
   recordingsDir: string;
   recordingsDirDefault: string;

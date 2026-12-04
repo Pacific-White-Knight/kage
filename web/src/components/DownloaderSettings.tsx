@@ -1,3 +1,6 @@
+import { FolderBrowser } from './FolderBrowser';
+import { PathField } from './PathField';
+import { Stepper } from './Stepper';
 import { YouTubeCookiesCard } from './YouTubeCookiesCard';
 import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -5,11 +8,6 @@ import { deleteJson, getJson, postJson, putJson } from '../api';
 import { bytesLabel, relativeTimeLabel } from '../lib/format';
 import { IDownloadAccountTest, IDownloadArchivePassword, IDownloadHostAccount, IDownloadSettings } from '../types';
 
-const folderPick = async (): Promise<string | null> => {
-  if (window.mediaNinja) return window.mediaNinja.pickFolder();
-  const result = await postJson<{ path: string | null }>('/api/library/pick-folder');
-  return result.path;
-};
 
 type HostStatus = 'ok' | 'testing' | 'fail' | 'none' | 'unsaved';
 
@@ -35,55 +33,6 @@ const premiumLabel = (iso: string | null | undefined) => {
   if (!Number.isFinite(date.getTime())) return null;
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 };
-
-const PathField = ({
-  value,
-  onChange,
-  onBlur,
-  onBrowse,
-  reset,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onBlur: () => void;
-  onBrowse: () => void;
-  reset?: () => void;
-}) => (
-  <div className="flex h-11 items-center gap-2 rounded-lg border border-line bg-bg py-0 pl-3.5 pr-1">
-    <input
-      className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      onBlur={onBlur}
-    />
-    {reset ? (
-      <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md px-2.5 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={reset}>
-        Reset
-      </button>
-    ) : null}
-    <button type="button" className="flex h-[34px] items-center whitespace-nowrap rounded-md bg-surface-2 px-3 text-[13px] font-medium hover:bg-surface-3" onClick={onBrowse}>
-      Browse…
-    </button>
-  </div>
-);
-
-const Stepper = ({
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  onChange: (value: number) => void;
-}) => (
-  <div className="flex items-center rounded-lg border border-line bg-bg">
-    <button type="button" className="flex h-[38px] w-[38px] items-center justify-center text-lg text-text-2 hover:text-text-1" onClick={() => onChange(Math.max(min, value - 1))}>−</button>
-    <span className="w-11 text-center font-mono text-[15px]">{value}</span>
-    <button type="button" className="flex h-[38px] w-[38px] items-center justify-center text-lg text-text-2 hover:text-text-1" onClick={() => onChange(Math.min(max, value + 1))}>+</button>
-  </div>
-);
 
 export const DownloaderSettings = () => {
   const [cfg, setCfg] = useState<IDownloadSettings | null>(null);
@@ -124,14 +73,9 @@ export const DownloaderSettings = () => {
     }
   };
 
-  const pick = async (field: 'downloadDir' | 'moviesDir' | 'tvDir' | 'musicDir') => {
-    try {
-      const picked = await folderPick();
-      if (picked) await saveFolders({ [field]: picked });
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Could not open a folder picker');
-    }
-  };
+  // The folder browser lists the server's folders (works from any device).
+  const [browsing, setBrowsing] = useState<'downloadDir' | 'moviesDir' | 'tvDir' | 'musicDir' | null>(null);
+  const pick = (field: 'downloadDir' | 'moviesDir' | 'tvDir' | 'musicDir') => setBrowsing(field);
 
   const saveAccount = async (account: IDownloadHostAccount, event?: FormEvent) => {
     event?.preventDefault();
@@ -197,6 +141,18 @@ export const DownloaderSettings = () => {
 
   return (
     <section>
+      {browsing ? (
+        <FolderBrowser
+          title={browsing === 'downloadDir' ? 'Download folder' : browsing === 'moviesDir' ? 'Movies folder' : browsing === 'tvDir' ? 'TV folder' : 'Music folder'}
+          initialPath={cfg[browsing]}
+          onClose={() => setBrowsing(null)}
+          onPick={(picked) => {
+            const field = browsing;
+            setBrowsing(null);
+            void saveFolders({ [field]: picked });
+          }}
+        />
+      ) : null}
       <div className="mb-1 flex flex-wrap items-end gap-4">
         <div className="mr-auto">
           <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Downloader</h2>
@@ -298,7 +254,7 @@ export const DownloaderSettings = () => {
             value={cfg.downloadDir}
             onChange={(value) => setCfg({ ...cfg, downloadDir: value })}
             onBlur={() => { void saveFolders({ downloadDir: cfg.downloadDir }); }}
-            onBrowse={() => { void pick('downloadDir'); }}
+            onBrowse={() => pick('downloadDir')}
             reset={() => { void saveFolders({ downloadDir: cfg.defaultDownloadDir }); }}
           />
         </div>
@@ -314,7 +270,7 @@ export const DownloaderSettings = () => {
                 value={cfg[dest.field]}
                 onChange={(value) => setCfg({ ...cfg, [dest.field]: value })}
                 onBlur={() => { void saveFolders({ [dest.field]: cfg[dest.field] }); }}
-                onBrowse={() => { void pick(dest.field); }}
+                onBrowse={() => pick(dest.field)}
               />
             </div>
           </div>

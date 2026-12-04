@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
 import { ILiveTvPreset, ILiveTvRecordingSettings, ILiveTvSource } from '../types';
+import { FolderBrowser } from './FolderBrowser';
+import { PathField } from './PathField';
+import { Stepper } from './Stepper';
 import { Toggle } from './Toggle';
 
 type SourceRow = ILiveTvSource & { hiddenCount: number };
@@ -44,6 +47,7 @@ const RecordingSettings = () => {
   const [saved, setSaved] = useState<ILiveTvRecordingSettings | null>(null);
   const [dir, setDir] = useState('');
   const [limit, setLimit] = useState(2);
+  const [browsing, setBrowsing] = useState(false);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const apply = (next: ILiveTvRecordingSettings) => {
     setSaved(next);
@@ -53,60 +57,64 @@ const RecordingSettings = () => {
   useEffect(() => {
     void getJson<ILiveTvRecordingSettings>('/api/livetv/recording-settings').then(apply).catch(() => undefined);
   }, []);
-  const save = async (body: { recordingsDir?: string; recordingLimit?: number }) => {
+  const save = async (body: { recordingsDir?: string; recordingLimit?: number }, saidText: string) => {
     setNote(null);
     try {
       apply(await putJson<ILiveTvRecordingSettings>('/api/livetv/recording-settings', body));
-      setNote({ text: 'Saved. New recordings go there; finished ones stay where they are.', bad: false });
+      setNote({ text: saidText, bad: false });
     } catch (err) {
       setNote({ text: err instanceof Error ? err.message : 'Could not save', bad: true });
     }
   };
   if (!saved) return <p className="m-0 px-5 py-4 text-sm text-text-3">Loading…</p>;
+  const isDefault = saved.recordingsDir === saved.recordingsDirDefault;
+  const folderSaved = 'Saved. New recordings go there; finished ones stay where they are.';
   return (
-    <form
-      className="flex flex-col gap-3 rounded-xl border border-line bg-surface-1 px-5 py-4"
-      onSubmit={(event) => { event.preventDefault(); void save({ recordingsDir: dir.trim() }); }}
-    >
-      <div className="flex flex-wrap items-center gap-2.5">
-        <input
-          className={`${INPUT} flex-1 basis-[320px] font-mono text-[13px]`}
-          aria-label="Recordings folder on the server"
-          placeholder="Recordings folder on the server"
-          spellCheck={false}
+    <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+      <div className="flex flex-col gap-2.5 px-5 py-[18px]">
+        <div>
+          <div className="text-[15px] font-medium">Recordings folder</div>
+          <div className="mt-[3px] text-[13px] text-text-3">
+            New recordings are saved here, on the server. Settings → Scheduled → Organize recordings can move recognised shows and movies into your libraries (off unless you turn it on).
+          </div>
+        </div>
+        <PathField
+          label="Recordings folder"
           value={dir}
-          onChange={(event) => setDir(event.target.value)}
+          onChange={setDir}
+          onBlur={() => { if (dir.trim() !== saved.recordingsDir) void save({ recordingsDir: dir.trim() }, folderSaved); }}
+          onBrowse={() => setBrowsing(true)}
+          reset={isDefault ? undefined : () => { void save({ recordingsDir: '' }, `Back to the default, ${saved.recordingsDirDefault}.`); }}
         />
-        <button type="submit" className="flex h-10 items-center whitespace-nowrap rounded-lg bg-surface-3 px-4 text-sm font-medium hover:bg-line">
-          Save folder
-        </button>
-        {saved.recordingsDir !== saved.recordingsDirDefault ? (
-          <button type="button" className="h-10 rounded-lg px-3 text-sm text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={() => { void save({ recordingsDir: '' }); }}>
-            Use the default
-          </button>
-        ) : null}
+        {note ? <p className={`m-0 text-[13px] ${note.bad ? 'text-danger' : 'text-text-3'}`}>{note.text}</p> : null}
       </div>
-      <p className="m-0 text-xs text-text-3">
-        A folder on the server. The default is {saved.recordingsDirDefault}, on the drive the server is installed on. Settings → Tasks → Organize recordings can move recognised shows and movies into your libraries (off unless you turn it on).
-      </p>
-      <div className="flex items-center gap-3">
-        <span className="text-sm text-text-2">Record at once</span>
-        <select
-          className={SELECT}
-          aria-label="Recordings at once"
+      <div className="flex items-center gap-4 border-t border-line px-5 py-[18px]">
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-medium">Recordings at once</div>
+          <div className="mt-[3px] text-[13px] text-text-3">Each recording is one more stream from the provider; paid IPTV accounts often allow only one or two</div>
+        </div>
+        <Stepper
           value={limit}
-          onChange={(event) => {
-            const next = Number(event.target.value);
+          min={1}
+          max={8}
+          onChange={(next) => {
             setLimit(next);
-            void save({ recordingLimit: next });
+            void save({ recordingLimit: next }, `Saved: ${next} at once.`);
           }}
-        >
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <span className="text-xs text-text-3">Each recording is one more stream from the provider; paid IPTV accounts often allow only one or two.</span>
+        />
       </div>
-      {note ? <p className={`m-0 text-[13px] ${note.bad ? 'text-danger' : 'text-text-2'}`}>{note.text}</p> : null}
-    </form>
+      {browsing ? (
+        <FolderBrowser
+          title="Recordings folder"
+          initialPath={saved.recordingsDir}
+          onClose={() => setBrowsing(false)}
+          onPick={(picked) => {
+            setBrowsing(false);
+            void save({ recordingsDir: picked }, folderSaved);
+          }}
+        />
+      ) : null}
+    </div>
   );
 };
 

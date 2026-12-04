@@ -31,7 +31,34 @@ export const ActivityLogSection = () => {
   const [live, setLive] = useState(true);
   const [copied, setCopied] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [boxHeight, setBoxHeight] = useState<number | null>(null);
   const stick = useRef(true);
+
+  // The table reaches down to the app's bottom padding (more of it while the music bar shows), so
+  // the page itself doesn't scroll: only the log does. Settings takes 40px off that padding
+  // (-mb-10 on the Activity log), leaving a small gap.
+  useLayoutEffect(() => {
+    const node = box.current;
+    let page: HTMLElement | null = node?.parentElement ?? null;
+    while (page && !/(auto|scroll)/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+    if (!node || !page) return undefined;
+    const area = page;
+    const fit = () => {
+      const pad = parseFloat(getComputedStyle(area).paddingBottom) || 0;
+      const top = node.getBoundingClientRect().top + area.scrollTop;
+      const bottom = area.getBoundingClientRect().bottom;
+      setBoxHeight(Math.max(240, Math.floor(bottom - top - Math.max(0, pad - 40))));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(area);
+    window.addEventListener('resize', fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -190,14 +217,14 @@ export const ActivityLogSection = () => {
         </button>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
-        <div className="grid grid-cols-[88px_56px_132px_minmax(0,1fr)] items-center gap-3 border-b border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-text-3">
+      <div ref={box} className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface-1" style={{ height: boxHeight ?? undefined }}>
+        <div className="grid shrink-0 grid-cols-[88px_56px_132px_minmax(0,1fr)] items-center gap-3 border-b border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-text-3">
           <span>Time</span>
           <span>Level</span>
           <span>Source</span>
           <span>Message</span>
         </div>
-        <div ref={scroller} className="activity-log max-h-[min(70vh,720px)] overflow-auto" onScroll={onScroll}>
+        <div ref={scroller} className="activity-log min-h-0 flex-1 overflow-auto" onScroll={onScroll}>
           {visible.length ? (
             <div style={{ position: 'relative', height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((row) => {

@@ -266,7 +266,6 @@ export const DamagedSection = ({
     <section>
       <div className="mb-5 flex flex-wrap items-end gap-4">
         <div className="mr-auto">
-          <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Damaged files</h2>
           <p className="text-[14px] text-text-2">
             {files.length
               ? `${files.length} file${files.length === 1 ? '' : 's'} could not be read. Open one in Windows to check it, or run ffprobe on a row.`

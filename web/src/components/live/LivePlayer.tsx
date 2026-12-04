@@ -261,9 +261,7 @@ export const LivePlayer = ({ setVideo, stream, started, fullscreen, big, channel
               <button type="button" title={paused || !started ? 'Play (Space)' : 'Pause (Space)'} className="flex h-10 w-10 items-center justify-center rounded-full bg-text-1 text-bg" onClick={togglePlay}>
                 {paused || !started ? <PlayIcon size={18} /> : <PauseIcon size={18} />}
               </button>
-              {started ? <span className="ml-1.5 flex items-center">{skip(-10, 44)}{skip(30, 44)}</span> : null}
               {started ? <span className="ml-3"><LiveBadge big paused={paused} behind={behind} onClick={stream.goLive} /></span> : null}
-              {recording ? <span className="ml-2"><RecBadge /></span> : null}
               {program ? <span className="ml-2.5 font-mono text-sm">{minutesLeft(program, now)}</span> : null}
               <div className="ml-auto flex items-center gap-1">
                 <RoundButton title="Previous channel (↑)" size={44} onClick={() => onStep(-1)}><ChevronIcon up size={22} /></RoundButton>
@@ -288,10 +286,11 @@ export const LivePlayer = ({ setVideo, stream, started, fullscreen, big, channel
               <div className="mx-1"><ProgramBar program={program} now={now} behind={behind} /></div>
             ) : null}
             <div className="flex items-center gap-1">
+              {started ? skip(-10, 36) : null}
               <button type="button" title={paused || !started ? 'Play (Space)' : 'Pause (Space)'} className="flex h-9 w-9 items-center justify-center rounded-full bg-text-1 text-bg hover:bg-white" onClick={togglePlay}>
                 {paused || !started ? <PlayIcon /> : <PauseIcon />}
               </button>
-              {started ? <>{skip(-10, 36)}{skip(30, 36)}</> : null}
+              {started ? skip(30, 36) : null}
               {program ? <span className="ml-2 min-w-0 truncate whitespace-nowrap font-mono text-xs text-[#D6D3CC]">{timeLabel(program.start)} – {timeLabel(program.stop)}</span> : null}
               {paused || behind ? (
                 <button type="button" className="ml-2 flex h-7 items-center whitespace-nowrap rounded-[14px] bg-white/[0.12] px-2.5 text-xs font-medium hover:bg-white/20" onClick={stream.goLive}>Go live</button>

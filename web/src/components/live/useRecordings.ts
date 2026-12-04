@@ -145,6 +145,8 @@ export const useRecordings = () => {
     /** Scheduled or recording now (the Recordings tab's count). */
     activeCount: active.length,
     hasConflicts: active.some((rec) => rec.conflict),
+    /** "3 recordings overlap at 9:00 PM. You can record 2 at once…" (the earliest clash). */
+    conflictMessage: data ? conflictText(data) : null,
   };
 };
 

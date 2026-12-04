@@ -79,19 +79,20 @@ export const LiveBadge = ({ paused, onClick, big, behind = 0 }: { paused: boolea
  * The channel's logo (cropped by the server) on a tile: dark, or light for a dark logo. Without a
  * logo, the channel's initials.
  */
-export const ChannelLogo = ({ channel, size }: { channel: ILiveTvChannel; size: 'row' | 'hero' }) => {
+export const ChannelLogo = ({ channel, size }: { channel: ILiveTvChannel; size: 'row' | 'hero' | 'tile' | 'chip' }) => {
   const [broken, setBroken] = useState(false);
   const hero = size === 'hero';
+  const box = hero ? 'h-12 w-20 rounded-md px-1.5 py-1' : size === 'tile' ? 'h-8 w-16 rounded-[5px] px-[3px] py-0.5' : size === 'chip' ? 'h-7 w-14 rounded-[5px] px-[3px] py-0.5' : 'h-11 w-[88px] rounded-md px-1 py-[3px]';
   const shown = Boolean(channel.logo) && !broken;
   return (
     <div
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-md outline outline-1 -outline-offset-1 outline-white/[0.06] ${hero ? 'h-12 w-20 px-1.5 py-1' : 'h-11 w-[88px] px-1 py-[3px]'}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden outline outline-1 -outline-offset-1 outline-white/[0.06] ${box}`}
       style={{ background: shown && channel.logoDark ? '#D6D3CC' : '#1C1C21' }}
     >
       {shown ? (
         <img src={channel.logo ?? undefined} alt={channel.name} loading="lazy" className="h-full w-full object-contain" onError={() => setBroken(true)} />
       ) : (
-        <span className={`font-display font-bold tracking-[0.02em] text-text-2 ${hero ? 'text-sm' : 'text-xs'}`}>
+        <span className={`font-display font-bold tracking-[0.02em] text-text-2 ${hero ? 'text-sm' : size === 'tile' || size === 'chip' ? 'text-[10px]' : 'text-xs'}`}>
           {channel.name.split(/\s+/).map((word) => word[0]).join('').slice(0, 4).toUpperCase()}
         </span>
       )}

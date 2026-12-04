@@ -9,7 +9,7 @@ import {
 } from '../components/live/live-format';
 import { GuideGrid, IProgramInfo, ProgramPopover, programInfoAt, sourceShort } from '../components/live/LiveGuide';
 import { ILiveNow, LivePlayer } from '../components/live/LivePlayer';
-import { ConflictToast, RecordButtons, RecordingsView } from '../components/live/LiveRecord';
+import { ConflictToast, RecordButtons, RecordingsButton, RecordingsView } from '../components/live/LiveRecord';
 import { useLiveStream } from '../components/live/useLiveStream';
 import { BLOCK_MS, BLOCKS, useProgramCache } from '../components/live/useProgramCache';
 import { looksLikeEpisode, useRecordings } from '../components/live/useRecordings';
@@ -308,8 +308,8 @@ export const LiveTvPage = () => {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Hero: the player and what's on. Closed, it stays mounted (hidden) so the channel keeps playing. */}
-      <section className={heroOpen || fullscreen ? 'flex shrink-0 items-stretch gap-9 border-b border-surface-2 px-10 py-6' : 'hidden'}>
+      {/* Hero: the player and what's on (not in Recordings). Closed, it stays mounted (hidden) so the channel keeps playing. */}
+      <section className={(heroOpen && view === 'guide') || fullscreen ? 'flex shrink-0 items-stretch gap-9 border-b border-surface-2 px-10 py-6' : 'hidden'}>
         <LivePlayer
           setVideo={setVideo}
           stream={stream}
@@ -346,7 +346,7 @@ export const LiveTvPage = () => {
                 <button type="button" title="Previous channel (↑)" className={`${iconButton} text-[#D6D3CC]`} onClick={() => step(-1)}><ChevronIcon up /></button>
                 <button type="button" title="Next channel (↓)" className={`${iconButton} text-[#D6D3CC]`} onClick={() => step(1)}><ChevronIcon up={false} /></button>
                 <div className="mx-1.5 h-5 w-px bg-line" />
-                <button type="button" className="flex h-9 items-center rounded-lg px-3 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={() => setHeroOpen(false)}>Hide player</button>
+                <RecordingsButton count={recordings.activeCount} conflict={recordings.hasConflicts} onClick={() => pickView('recordings')} />
               </div>
             </div>
 
@@ -375,6 +375,7 @@ export const LiveTvPage = () => {
                   canSeries={heroAiring ? looksLikeEpisode(heroAiring) : false}
                   onRecord={recordHero}
                   onSeries={() => { void recordings.seriesToggle(current.id, heroRec); }}
+                  small
                 />
               </div>
             ) : null}
@@ -401,7 +402,7 @@ export const LiveTvPage = () => {
         </div>
       </section>
 
-      {!heroOpen ? (
+      {!heroOpen && view === 'guide' ? (
         <div className="flex h-14 shrink-0 items-center gap-3 border-b border-surface-2 px-10">
           {started ? <LiveBadge paused={paused} /> : null}
           <span className="whitespace-nowrap text-sm text-text-2">{current.name}</span>
@@ -419,36 +420,25 @@ export const LiveTvPage = () => {
           >
             {paused || !started ? <PlayIcon size={14} /> : <PauseIcon size={14} />}
           </button>
+          <RecordingsButton small count={recordings.activeCount} conflict={recordings.hasConflicts} onClick={() => pickView('recordings')} />
           <button type="button" className="flex h-8 shrink-0 items-center rounded-lg px-3 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={() => setHeroOpen(true)}>Show player</button>
         </div>
       ) : null}
 
-      {/* Guide / Recordings, and the guide's filters */}
+      {/* The guide's filters; in Recordings, the way back */}
       <div className="flex shrink-0 flex-wrap items-center gap-2.5 py-3.5 pl-10" style={{ paddingRight: view === 'guide' ? gutter : 40 }}>
-        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-surface-1 p-[3px]">
-          {(['guide', 'recordings'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className="flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-medium"
-              style={{ background: view === value ? '#F2F0EB' : 'transparent', color: view === value ? '#0B0B0D' : '#D6D3CC' }}
-              onClick={() => pickView(value)}
-            >
-              {value === 'guide' ? 'Guide' : 'Recordings'}
-              {value === 'recordings' && recordings.activeCount ? (
-                <span
-                  className="rounded-full px-1.5 font-mono text-[11px] leading-[17px]"
-                  style={{ background: recordings.hasConflicts ? '#FF6369' : view === value ? '#0B0B0D1f' : '#26262D', color: recordings.hasConflicts ? '#1A0506' : view === value ? '#0B0B0D' : '#D6D3CC' }}
-                >
-                  {recordings.activeCount}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-        {view === 'guide' ? (
+        {view === 'recordings' ? (
+          <button
+            type="button"
+            title="Back to the guide"
+            className="-ml-2 flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg pl-2 pr-3 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1"
+            onClick={() => pickView('guide')}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+            Back to guide
+          </button>
+        ) : (
         <>
-        <div className="mx-0.5 h-5 w-px bg-line" />
         <FilterChip on={activeGenre === 'all'} onClick={() => setGenreFilter('all')}>All</FilterChip>
         {genres.map((genre) => <FilterChip key={genre} on={activeGenre === genre} onClick={() => setGenreFilter(genre)}>{genre}</FilterChip>)}
         <button
@@ -486,11 +476,11 @@ export const LiveTvPage = () => {
           </div>
         </div>
         </>
-        ) : null}
+        )}
       </div>
 
       {view === 'recordings' ? (
-        <div className="min-h-0 flex-1 overflow-auto border-t border-surface-2 pt-6">
+        <div className="min-h-0 flex-1 overflow-auto border-t border-surface-2">
           <RecordingsView
             recordings={recordings}
             channels={channelById}
@@ -500,6 +490,7 @@ export const LiveTvPage = () => {
             onWatch={(id) => {
               tune(id);
               setHeroOpen(true);
+              pickView('guide');
             }}
           />
         </div>
@@ -563,6 +554,7 @@ export const LiveTvPage = () => {
           canSeries={looksLikeEpisode(info.program)}
           onRecord={() => { void recordings.toggle(info.channel.id, info.program); }}
           onSeries={() => { void recordings.seriesToggle(info.channel.id, info.program); }}
+          conflictMessage={recordings.conflictMessage}
         />
       ) : null}
 
