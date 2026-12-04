@@ -152,7 +152,7 @@ if [ "$IDENTITY" != "-" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFI
     # KAGE_NOTARIZE_OPTIONAL=1 (the branch check): carry on with a signed, not notarized build.
     if [ "${KAGE_NOTARIZE_OPTIONAL:-}" = 1 ]; then
       echo "::warning title=Not notarized::Apple didn't take the notarization request; the build is signed but not notarized"
-      echo "== $DMG ($(du -h "$DMG" | cut -f1)), not notarized"
+      echo "== release/Kage-Server.dmg ($(du -h "$DMG" | cut -f1 | tr -d " ")), not notarized"
       exit 0
     fi
     exit 1
@@ -172,4 +172,4 @@ else
   echo "== Not notarized (no Apple ID given)"
 fi
 
-echo "== $DMG ($(du -h "$DMG" | cut -f1))"
+echo "== release/Kage-Server.dmg ($(du -h "$DMG" | cut -f1 | tr -d " "))"
