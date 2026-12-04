@@ -95,7 +95,9 @@ if [ -n "${MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64:-}" ]; then
   security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
   security set-keychain-settings -lut 3600 "$KEYCHAIN"
   security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-  printf '%s' "$MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64" | base64 --decode > "$WORK/cert.p12"
+  # Node's decoder, not base64(1): it skips the line breaks and spaces a pasted secret can have.
+  node -e 'process.stdout.write(Buffer.from(process.env.MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64, "base64"))' > "$WORK/cert.p12"
+  [ "$(head -c 1 "$WORK/cert.p12" | od -An -tx1 | tr -d ' ')" = 30 ] || { echo "MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 isn't a base64 .p12 file"; exit 1; }
   security import "$WORK/cert.p12" -k "$KEYCHAIN" -P "${MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD:-}" \
     -T /usr/bin/codesign -T /usr/bin/security >/dev/null
   rm -f "$WORK/cert.p12"
