@@ -110,8 +110,11 @@ export const versionTextParse = (raw: string) => {
   return m ? { version: m[1], commit: m[2] ?? null } : null;
 };
 
-/** `serverDir`: the server's folder (holding dist/ and package.json). */
-export const installDetect = (serverDir: string): IInstall => {
+/**
+ * `serverDir`: the server's folder (holding dist/ and package.json). `installerFiles`: whether a
+ * folder holds the installer's own files (platform/install, passed in so tests load this alone).
+ */
+export const installDetect = (serverDir: string, installerFiles: (root: string) => boolean): IInstall => {
   const root = path.dirname(serverDir);
   let parsed: { version: string; commit: string | null } | null = null;
   try {
@@ -119,9 +122,7 @@ export const installDetect = (serverDir: string): IInstall => {
   } catch {
     /* not from a release */
   }
-  const bundled = process.platform === 'win32'
-    && fs.existsSync(path.join(root, 'node', 'node.exe'))
-    && fs.existsSync(path.join(root, 'tray', 'KageServer.exe'));
+  const bundled = installerFiles(root);
   if (bundled && parsed) return { kind: 'installer', version: parsed.version, commit: parsed.commit, root };
   const docker = fs.existsSync('/.dockerenv') || process.env.KAGE_DOCKER === '1';
   return { kind: docker ? 'docker' : 'source', version: parsed?.version ?? null, commit: parsed?.commit ?? null, root };

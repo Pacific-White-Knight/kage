@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
+import { platformKind } from './os';
 
 const execFileAsync = promisify(execFile);
 
@@ -206,7 +207,8 @@ const pickLinux = async (): Promise<string | null> => {
 const osHome = () => process.env.HOME || '/';
 
 export const folderPickNative = async (): Promise<string | null> => {
-  if (process.platform === 'win32') return pickWindows();
-  if (process.platform === 'darwin') return pickMac();
+  const kind = platformKind();
+  if (kind === 'windows') return pickWindows();
+  if (kind === 'mac') return pickMac();
   return pickLinux();
 };

@@ -13,6 +13,8 @@ interface IDeleteResult {
 interface IDamagedPayload {
   files: IMediaFile[];
   coverRetryCount: number;
+  /** Where the server moves deleted files: "Recycle Bin" (Windows) or "Trash". */
+  trash?: string;
 }
 
 interface IDiagnoseResult {
@@ -53,13 +55,15 @@ const TrashIcon = () => (
 
 const GRID = 'grid grid-cols-[18px_72px_minmax(0,1.4fr)_88px_minmax(0,1fr)_auto] items-center gap-3';
 
-/** Confirms moving damaged files to the Recycle Bin and out of the library; lists any that failed. */
+/** Confirms moving damaged files to the Recycle Bin / Trash and out of the library; lists any that failed. */
 const DeleteDialog = ({
   files,
+  trash,
   onClose,
   onDeleted,
 }: {
   files: IMediaFile[];
+  trash: string;
   onClose: () => void;
   onDeleted: (ids: string[]) => void;
 }) => {
@@ -103,7 +107,7 @@ const DeleteDialog = ({
               {failed.length === 1 ? '1 file' : `${failed.length} files`} couldn&apos;t be deleted
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-text-2">
-              The rest were moved to the Recycle Bin. These stay on disk and in the library:
+              The rest were moved to the {trash}. These stay on disk and in the library:
             </p>
             <div className="mt-3 min-h-0 overflow-y-auto rounded-lg border border-line bg-bg">
               {failed.map((row, index) => (
@@ -121,8 +125,8 @@ const DeleteDialog = ({
           <>
             <h2 className="m-0 font-display text-[22px] font-bold">Delete {count}?</h2>
             <p className="mt-2 text-sm leading-relaxed text-text-2">
-              {files.length === 1 ? 'It is' : 'They are'} moved to the Recycle Bin ({bytesLabel(total)}) and removed from the library.
-              Files on a drive without a Recycle Bin, like a network share or USB drive, are left alone.
+              {files.length === 1 ? 'It is' : 'They are'} moved to the {trash} ({bytesLabel(total)}) and removed from the library.
+              Files on a drive without a {trash}, like a network share{trash === 'Recycle Bin' ? ' or USB drive' : ''}, are left alone.
             </p>
             <div className="mt-3 min-h-0 overflow-y-auto rounded-lg border border-line bg-bg">
               {files.map((file, index) => (
@@ -162,6 +166,7 @@ export const DamagedSection = ({
 }) => {
   const [files, setFiles] = useState<IMediaFile[]>([]);
   const [covers, setCovers] = useState(0);
+  const [trash, setTrash] = useState('Recycle Bin');
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -182,6 +187,7 @@ export const DamagedSection = ({
     void getJson<IDamagedPayload>('/api/damaged').then((data) => {
       setFiles(data.files);
       setCovers(data.coverRetryCount);
+      if (data.trash) setTrash(data.trash);
       const ids = new Set(data.files.map((file) => file.id));
       setSelected((prev) => prev.filter((id) => ids.has(id)));
     });
@@ -226,7 +232,7 @@ export const DamagedSection = ({
     setFiles((prev) => prev.filter((file) => !ids.includes(file.id)));
     setSelected((prev) => prev.filter((id) => !ids.includes(id)));
     setOpenId((current) => (current && ids.includes(current) ? null : current));
-    flash(ids.length === 1 ? 'Moved 1 file to the Recycle Bin' : `Moved ${ids.length} files to the Recycle Bin`);
+    flash(ids.length === 1 ? `Moved 1 file to the ${trash}` : `Moved ${ids.length} files to the ${trash}`);
     onChanged();
   };
 
@@ -429,7 +435,7 @@ export const DamagedSection = ({
       ) : null}
 
       {deleting?.length ? (
-        <DeleteDialog files={deleting} onClose={() => setDeleting(null)} onDeleted={deleted} />
+        <DeleteDialog files={deleting} trash={trash} onClose={() => setDeleting(null)} onDeleted={deleted} />
       ) : null}
 
       {toast ? (

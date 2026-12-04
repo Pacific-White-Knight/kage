@@ -1,6 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -14,6 +13,7 @@ import { DownloadPackage } from '../entities/download-package.entity';
 import { LiveTvRecording } from '../entities/live-tv.entity';
 import { PlaybackState } from '../entities/playback-state.entity';
 import { SchedulerSettings } from '../entities/scheduler-settings.entity';
+import { installerFileName, installerFilesPresent, installerLaunch } from '../platform/install';
 import { LibraryJobService } from '../scan/library-job.service';
 import { mediaActivityLast } from './media-activity';
 import { IReleaseNote, notesFeedParse } from './release-notes';
@@ -100,7 +100,7 @@ const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 @Injectable()
 export class UpdatesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('Updates');
-  private readonly install: IInstall = installDetect(path.resolve(__dirname, '../..'));
+  private readonly install: IInstall = installDetect(path.resolve(__dirname, '../..'), installerFilesPresent);
   private readonly packageVersion = (() => {
     try {
       return String((JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as { version?: unknown }).version || '');
@@ -414,7 +414,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     this.set({ state: 'downloading', version: entry.version, auto: Boolean(opts.auto), done: 0, total: entry.size ?? 0, bytesPerSecond: 0, since: Date.now() });
     void (async () => {
       try {
-        const exe = path.join(this.dir(), `Kage-Server-Setup-${entry.version.replace(/[^\w.-]+/g, '_')}.exe`);
+        const exe = path.join(this.dir(), installerFileName(entry.version));
         if (!fs.existsSync(exe)) {
           this.logger.log(`Downloading Kage Server ${entry.version}`);
           const started = Date.now();
@@ -483,12 +483,7 @@ export class UpdatesService implements OnModuleInit, OnModuleDestroy {
     const pending: IPending = { from: this.serverVersion() || null, to: version, at: Date.now(), log };
     fs.writeFileSync(path.join(this.dir(), 'pending.json'), JSON.stringify(pending));
     this.logger.log(`Installing Kage Server ${version}: the server restarts in a moment`);
-    // Through `start`, so the installer isn't this process's child: it stops the tray app and
-    // node (taskkill /T takes their child processes too) before replacing the files.
-    const args = `start "" "${exe}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=${log}"`;
-    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${args}"`], {
-      detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true,
-    });
+    const child = installerLaunch(exe, log);
     child.on('error', (err) => {
       fs.rmSync(path.join(this.dir(), 'pending.json'), { force: true });
       if (run === this.installRun) this.fail(version, `Couldn't start the installer: ${err.message}`, 'install');

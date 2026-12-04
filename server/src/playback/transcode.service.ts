@@ -9,6 +9,7 @@ import { dataDirEnsure } from '../config/data-dir';
 import { HdrKind, TranscodeKind } from '../common/enums';
 import { MediaFile, TranscodeSession } from '../entities';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { hardwareEncoders, IVideoEncoder, SOFTWARE_ENCODER } from '../platform/os';
 
 export interface IVideoQuality {
   id: string;
@@ -58,11 +59,6 @@ const VIDEO_QUALITY: IVideoQuality[] = [
 ];
 /** Mobile only: the original's size, always converted (see convertOption). */
 const CONVERT_QUALITY: IVideoQuality = { id: 'convert', label: 'Convert on server', height: null, bitrateKbps: null };
-
-interface IVideoEncoder {
-  name: string;
-  args: string[];
-}
 
 const execFileAsync = promisify(execFile);
 const IDLE_MS = 5 * 60 * 1000;
@@ -408,10 +404,8 @@ export class TranscodeService implements OnModuleDestroy {
       args.push('-c:v', encoder.name, ...encoder.args, '-pix_fmt', 'yuv420p');
       if (videoBitrateKbps) {
         args.push('-b:v', `${videoBitrateKbps}k`, '-maxrate', `${videoBitrateKbps}k`, '-bufsize', `${videoBitrateKbps * 2}k`);
-      } else if (encoder.name === 'libx264') {
-        args.push('-crf', '23');
-      } else if (encoder.name === 'h264_nvenc') {
-        args.push('-cq', '23', '-b:v', '0');
+      } else {
+        args.push(...encoder.quality);
       }
       if (filters.length) args.push('-vf', filters.join(','));
       args.push('-force_key_frames', 'expr:gte(t,n_forced*4)');
@@ -454,18 +448,14 @@ export class TranscodeService implements OnModuleDestroy {
     if (this.encoder) return this.encoder;
     await this.ffmpeg.resolve();
     const ffmpeg = this.ffmpeg.ffmpegGet();
-    const hardware: IVideoEncoder[] = [
-      { name: 'h264_nvenc', args: ['-preset', 'p5', '-rc', 'vbr'] },
-      { name: 'h264_amf', args: ['-quality', 'balanced'] },
-    ];
-    for (const candidate of hardware) {
+    for (const candidate of hardwareEncoders()) {
       if (await this.encoderWorks(ffmpeg, candidate.name)) {
         this.logger.log(`HLS encoder ${candidate.name}`);
         this.encoder = candidate;
         return candidate;
       }
     }
-    this.encoder = { name: 'libx264', args: ['-preset', 'veryfast'] };
+    this.encoder = SOFTWARE_ENCODER;
     this.logger.log('HLS encoder libx264');
     return this.encoder;
   }

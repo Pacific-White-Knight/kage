@@ -1,7 +1,6 @@
-import { execFile } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
+import { folderPlaces, sharesList, uncHostOf } from '../platform/places';
 
 /**
  * The server's own folders, for the in-app folder browser (Settings: library, download and
@@ -43,63 +42,7 @@ const withTimeout = <T>(work: Promise<T>, message: string) => {
   ]).finally(() => clearTimeout(timer));
 };
 
-/** "\\nas" or "\\nas\" on Windows: a computer, whose shares Node can't list as a folder. */
-const uncHost = (dir: string) => (process.platform === 'win32' ? /^[\\/]{2}([^\\/]+)[\\/]?$/.exec(dir.trim())?.[1] ?? null : null);
-
-/** A computer's shared folders, from `net view` (Disk shares only). */
-const sharesList = (host: string) => new Promise<IFolderEntry[]>((resolve, reject) => {
-  const unc = `\\\\${host}`;
-  execFile('net', ['view', unc], { windowsHide: true, timeout: READ_TIMEOUT_MS }, (err, stdout) => {
-    const lines = String(stdout || '').split(/\r?\n/);
-    const start = lines.findIndex((line) => /^-{5,}/.test(line));
-    const shares = start < 0 ? [] : lines.slice(start + 1)
-      .map((line) => /^(.+?)\s{2,}Disk\b/i.exec(line)?.[1]?.trim())
-      .filter((name): name is string => Boolean(name))
-      .map((name) => ({ name, path: `${unc}\\${name}` }));
-    if (shares.length) resolve(shares);
-    else reject(new Error(err ? `Couldn't list the shares on ${unc}. Type the share too, like ${unc}\\media` : `${unc} has no shared folders the server can see`));
-  });
-});
-
-const exists = (dir: string, ms = 1500) => Promise.race([
-  fs.promises.access(dir).then(() => true, () => false),
-  // A disconnected network drive can take seconds to answer: shown as missing instead.
-  new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
-]);
-
 const isDir = (dir: string) => fs.promises.stat(dir).then((s) => s.isDirectory(), () => false);
-
-const subfolders = async (dir: string) => {
-  try {
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    return entries;
-  } catch {
-    return [];
-  }
-};
-
-export const folderPlaces = async (): Promise<IFolderEntry[]> => {
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZAB'.split('');
-    const found = await Promise.all(letters.map(async (letter) => ((await exists(`${letter}:\\`)) ? letter : null)));
-    const drives = found.filter((letter): letter is string => Boolean(letter)).sort()
-      .map((letter) => ({ name: `${letter}:`, path: `${letter}:\\` }));
-    return [...drives, { name: 'Home', path: home }];
-  }
-  const places: IFolderEntry[] = [{ name: 'Home', path: home }, { name: 'Computer', path: '/' }];
-  // macOS: other disks are under /Volumes; Linux: /mnt and /media/<user>.
-  const mounts = process.platform === 'darwin' ? ['/Volumes'] : ['/mnt', '/media', path.join('/media', path.basename(home))];
-  for (const base of mounts) {
-    for (const entry of await subfolders(base)) {
-      const full = path.join(base, entry.name);
-      if (entry.name.startsWith('.') || places.some((p) => p.path === full)) continue;
-      if (process.platform === 'darwin' && (await fs.promises.realpath(full).catch(() => full)) === '/') continue; // the boot disk, already "Computer"
-      if (await isDir(full)) places.push({ name: entry.name, path: full });
-    }
-  }
-  return places;
-};
 
 /**
  * The folders in `dir` (or the top level when none is given). `nearest`: a folder that isn't there
@@ -108,7 +51,7 @@ export const folderPlaces = async (): Promise<IFolderEntry[]> => {
 export const folderList = async (dir?: string | null, nearest = false): Promise<IFolderListing> => {
   const places = await folderPlaces();
   if (!dir || !dir.trim()) return { path: null, parent: null, folders: places, places };
-  const host = uncHost(dir);
+  const host = uncHostOf(dir);
   if (host) return { path: null, parent: null, folders: await sharesList(host), places };
   let target = path.resolve(dir.trim());
   if (nearest) {

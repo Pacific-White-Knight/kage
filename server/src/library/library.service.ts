@@ -13,7 +13,8 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 import { appConfigResolved, appConfigWrite, secretMask, tmdbKeySourceGet } from '../config/app-config';
 import { dataDirEnsure } from '../config/data-dir';
 import { AUDIO_EXTENSIONS, ItemKind, LibraryKind } from '../common/enums';
-import { recycleBinSend } from '../common/recycle-bin';
+import { openCommand, trashName } from '../platform/os';
+import { trashSend } from '../platform/trash';
 import {
   Album, Artist, Episode, LibraryAccess, LibraryRoot, LibraryRootUser, MediaFile, MediaSegment, Movie, PlaybackState, Season, SegmentAnalysis, Series, TmdbCollection, Track,
 } from '../entities';
@@ -27,7 +28,7 @@ import { isGenericFile, mediaPathParse, searchTitleFromQuery, showContextFromAnc
 import { MatchKind, MatchService } from '../scan/match.service';
 import { TitleSweepService } from '../scan/title-sweep.service';
 import { AudioIndexService } from '../audio/audio-index.service';
-import { autostartStatus, productionMode } from './autostart-status';
+import { autostartStatus, productionMode } from '../platform/autostart';
 import { airingFieldsJson, airingFieldsParse, airingLabel, airingPick, localDateIso } from './airing';
 import { IMovieIndexRow, MIN_PROGRESS_SECONDS, MovieBrowseQuery, moviesBrowseRun, qualityFromSize } from './movie-browse';
 import {
@@ -40,7 +41,7 @@ import {
 } from './global-search';
 import { MOVIE_LIST_FIELDS_VERSION } from '../entities/movie.entity';
 import { SERIES_LIST_FIELDS_VERSION } from '../entities/series.entity';
-import { folderPickNative } from './folder-picker';
+import { folderPickNative } from '../platform/folder-picker';
 import { imagePathResolve } from './image-path';
 import { IMusicAlbumRow, IMusicAlbumsQuery, musicAlbumsSql, sqliteDate } from './music-browse';
 import { MusicService } from '../music/music.service';
@@ -1960,13 +1961,15 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         libraryKind: file.libraryRoot?.kind || null,
       })),
       coverRetryCount,
+      /** Where deleted files go on the server: "Recycle Bin" (Windows) or "Trash". */
+      trash: trashName(),
     };
   }
 
   /**
-   * Damaged files only: moves each to the Recycle Bin and drops it from the library (with its
+   * Damaged files only: moves each to the Recycle Bin / Trash and drops it from the library (with its
    * segments, and any title left without files). A file already gone from disk is just dropped;
-   * one Windows won't recycle stays in both places and is reported back.
+   * one the OS won't move stays in both places and is reported back.
    */
   async damagedDelete(ids: string[]) {
     const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string'))];
@@ -1976,11 +1979,11 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       rows.push(...await this.files.find({ where: { id: In(wanted.slice(i, i + 400)), damageError: Not(IsNull()) } }));
     }
     const onDisk = rows.filter((file) => fs.existsSync(file.path));
-    const recycled = await recycleBinSend(onDisk.map((file) => file.path));
+    const recycled = await trashSend(onDisk.map((file) => file.path));
     const failedById = new Map<string, string>();
     onDisk.forEach((file, index) => {
       const result = recycled[index];
-      if (!result?.ok) failedById.set(file.id, result?.error || 'Could not move to the Recycle Bin');
+      if (!result?.ok) failedById.set(file.id, result?.error || `Could not move to the ${trashName()}`);
     });
     const removed = rows.filter((file) => !failedById.has(file.id)).map((file) => file.id);
     await this.fileExtrasClear(removed);
@@ -2058,22 +2061,24 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       items,
       missing,
       totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+      /** Where the files go on the server: "Recycle Bin" (Windows) or "Trash". */
+      trash: trashName(),
     };
   }
 
   /**
-   * Moves the movie's files (movieDeletePlan) to the Recycle Bin and removes the movie from the
-   * library. Whatever the Recycle Bin refuses stays, in the library too, and is reported.
+   * Moves the movie's files (movieDeletePlan) to the Recycle Bin / Trash and removes the movie from
+   * the library. Whatever it refuses stays, in the library too, and is reported.
    */
   async movieDelete(id: string) {
     const plan = await this.movieDeletePlan(id);
-    const recycled = await recycleBinSend(plan.items.map((item) => item.path));
+    const recycled = await trashSend(plan.items.map((item) => item.path));
     const failed: Array<{ path: string; error: string }> = [];
     const removed = new Set(plan.missing);
     plan.items.forEach((item, index) => {
       const result = recycled[index];
       if (result?.ok) item.fileIds.forEach((fileId) => removed.add(fileId));
-      else failed.push({ path: item.path, error: result?.error || 'Could not move to the Recycle Bin' });
+      else failed.push({ path: item.path, error: result?.error || `Could not move to the ${trashName()}` });
     });
     const ids = [...removed];
     await this.fileExtrasClear(ids);
@@ -2117,7 +2122,8 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     const file = await this.files.findOne({ where: { id } });
     if (!file) throw new NotFoundException('File not found');
     if (!fs.existsSync(file.path)) throw new NotFoundException('File is missing on disk');
-    spawn('cmd.exe', ['/c', 'start', '', file.path], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    const [command, args] = openCommand(file.path);
+    spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     return { ok: true };
   }
 

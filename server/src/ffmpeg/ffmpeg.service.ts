@@ -9,6 +9,7 @@ import { HdrKind } from '../common/enums';
 import { DRIVE_HEADER_READ, driveRead } from '../common/drive-limit';
 import { Limit, WeightedLimit } from '../common/limit';
 import { envGet } from '../config/env';
+import { commandLookup, gpuDecode, toolDirs } from '../platform/os';
 
 const execFileAsync = promisify(execFile);
 
@@ -77,7 +78,10 @@ interface IVideoInfo {
   height: number;
 }
 
-/** The format D3D11VA hands back for this video's frames, or null when it can't decode it. */
+/**
+ * The format the GPU decoder (D3D11VA on Windows, VideoToolbox on a Mac) copies this video's frames
+ * back in, or null when it can't decode it.
+ */
 const gpuDownloadFormat = (info: IVideoInfo | null): string | null => {
   if (!info) return null;
   const eight = /^(yuv420p|yuvj420p|nv12)$/.test(info.pixFmt);
@@ -458,19 +462,20 @@ export class FfmpegService {
     // copied back and checked (every full frame was 4x slower on 4K). Same dark runs to within
     // 0.25 s, well inside DARK_MERGE_GAP / DARK_MIN. Anything else (or a GPU failure): every frame.
     const info = await this.videoInfo(filePath);
-    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const gpu = gpuDecode();
+    const download = gpu.framesFormat ? gpuDownloadFormat(info) : null;
     const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
     const detect = `blackdetect=d=${minSeconds}:pix_th=${pixTh}:pic_th=${picTh}`;
-    const argsFor = (gpu: boolean) => [
+    const argsFor = (onGpu: boolean) => [
       '-hide_banner', '-nostats',
       '-threads', '1',
-      '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
-      ...(gpu ? ['-hwaccel_output_format', 'd3d11'] : []),
+      '-hwaccel', gpu.hwaccel,
+      ...(onGpu && gpu.framesFormat ? ['-hwaccel_output_format', gpu.framesFormat] : []),
       '-ss', String(ss),
       '-t', String(duration),
       '-i', filePath,
       '-an', '-dn', '-sn',
-      '-vf', gpu ? `fps=${BLACK_GPU_FPS},hwdownload,format=${download},${detect}` : detect,
+      '-vf', onGpu ? `fps=${BLACK_GPU_FPS},hwdownload,format=${download},${detect}` : detect,
       '-f', 'null',
       '-',
     ];
@@ -501,7 +506,7 @@ export class FfmpegService {
    * when `durationSeconds` is null), for recap / preview matching (tasks/frame-match). Frame i is
    * at startSeconds + i / fps.
    *
-   * On Windows, codecs the GPU decodes keep their frames on the GPU until `fps` has dropped all
+   * On Windows and a Mac, codecs the GPU decodes keep their frames on the GPU until `fps` has dropped all
    * but the few kept, and only those are copied back: copying every full frame (24/s, 4K) and
    * shrinking it on the CPU took 4x longer than the decode itself. The output is byte-identical to
    * the CPU path, which is also the fallback if the GPU path fails. A 2h 4K episode takes ~8 min.
@@ -515,22 +520,23 @@ export class FfmpegService {
   ): Promise<Buffer> {
     await this.resolve();
     const info = await this.videoInfo(filePath);
-    const download = process.platform === 'win32' ? gpuDownloadFormat(info) : null;
+    const gpu = gpuDecode();
+    const download = gpu.framesFormat ? gpuDownloadFormat(info) : null;
     const units = Math.max(1, ((info?.width || 1920) * (info?.height || 1080)) / (1920 * 1080));
     const thumbs = 'scale=9:8:flags=area,format=gray';
-    const argsFor = (gpu: boolean) => {
+    const argsFor = (onGpu: boolean) => {
       const args = [
         '-hide_banner', '-nostats', '-loglevel', 'error',
         '-threads', '1',
-        '-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto',
+        '-hwaccel', gpu.hwaccel,
       ];
-      if (gpu) args.push('-hwaccel_output_format', 'd3d11');
+      if (onGpu && gpu.framesFormat) args.push('-hwaccel_output_format', gpu.framesFormat);
       if (startSeconds > 0) args.push('-ss', String(startSeconds));
       if (durationSeconds) args.push('-t', String(Math.max(1, durationSeconds)));
       args.push(
         '-i', filePath,
         '-an', '-dn', '-sn',
-        '-vf', gpu ? `fps=${fps},hwdownload,format=${download},${thumbs}` : `fps=${fps},${thumbs}`,
+        '-vf', onGpu ? `fps=${fps},hwdownload,format=${download},${thumbs}` : `fps=${fps},${thumbs}`,
         '-f', 'rawvideo',
         'pipe:1',
       );
@@ -737,13 +743,13 @@ export class FfmpegService {
 
   private async binaryFind(command: string): Promise<string | null> {
     try {
-      const lookup = process.platform === 'win32' ? 'where' : 'which';
-      const { stdout } = await execFileAsync(lookup, [command], { windowsHide: true });
+      const { stdout } = await execFileAsync(commandLookup(), [command], { windowsHide: true });
       const first = stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
       return first || command;
     } catch {
       if (command.includes('\\') || command.includes('/')) return command;
-      return null;
+      // Not on the PATH: a Mac app started at login doesn't see Homebrew's folders.
+      return toolDirs().map((dir) => path.join(dir, command)).find((full) => fs.existsSync(full)) ?? null;
     }
   }
 }

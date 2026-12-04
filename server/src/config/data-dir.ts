@@ -1,17 +1,19 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { envGet } from './env';
-import { databaseFileMigrate, dataDirMigrate, legacyTaskDisable } from './rename-migration';
+import { appDataRoot } from '../platform/os';
+import { scheduledTaskDisable } from '../platform/scheduled-task';
+import { databaseFileMigrate, dataDirMigrate, LEGACY_TASK_NAME } from './rename-migration';
 
 let defaultDir: string | null = null;
 
-/** %APPDATA%\Kage Server (moved from %APPDATA%\media-ninja on the first start, see rename-migration). */
+/**
+ * Kage Server in the OS's app data folder (platform/os appDataRoot): %APPDATA%\Kage Server on
+ * Windows (moved from %APPDATA%\media-ninja on the first start, see rename-migration),
+ * ~/Library/Application Support/Kage Server on a Mac, ~/.local/share/Kage Server on Linux.
+ */
 const defaultDirGet = (): string => {
-  if (!defaultDir) {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    defaultDir = dataDirMigrate(appData, legacyTaskDisable);
-  }
+  if (!defaultDir) defaultDir = dataDirMigrate(appDataRoot(), () => scheduledTaskDisable(LEGACY_TASK_NAME));
   return defaultDir;
 };
 

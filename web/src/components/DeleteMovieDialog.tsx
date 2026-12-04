@@ -17,6 +17,8 @@ interface IDeletePlan {
   }>;
   missing: string[];
   totalBytes: number;
+  /** Where the server moves deleted files: "Recycle Bin" (Windows) or "Trash". */
+  trash?: string;
 }
 
 export interface IDeleteResult {
@@ -26,7 +28,7 @@ export interface IDeleteResult {
 }
 
 /**
- * "Delete from disk": lists exactly what the server will move to its Recycle Bin (the movie's own
+ * "Delete from disk": lists exactly what the server will move to its Recycle Bin / Trash (the movie's own
  * folder, or its files and their subtitles / .nfo / artwork), then deletes it and the movie.
  */
 export const DeleteMovieDialog = ({ id, title, onClose, onDone }: {
@@ -66,6 +68,7 @@ export const DeleteMovieDialog = ({ id, title, onClose, onDone }: {
   const nothing = plan !== null && !plan.items.length;
   // Files in a folder about to go that aren't the movie's video, subtitles, .nfo or artwork.
   const others = plan ? plan.items.reduce((sum, item) => sum + (item.otherCount || 0), 0) : 0;
+  const trash = plan?.trash || 'Recycle Bin';
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-6 py-8">
       <div className="absolute inset-0" onClick={() => { if (!busy) onClose(); }} />
@@ -74,14 +77,14 @@ export const DeleteMovieDialog = ({ id, title, onClose, onDone }: {
         <p className="mt-2 text-sm leading-relaxed text-text-2">
           {nothing
             ? 'Its files are already gone from disk. It will be removed from the library, with its watch history.'
-            : 'This moves the following to the Recycle Bin on the server and removes the movie from the library for everyone, with its watch history.'}
+            : `This moves the following to the ${trash} on the server and removes the movie from the library for everyone, with its watch history.`}
         </p>
         {plan === null && !error ? <p className="mt-4 text-sm text-text-3">Listing files…</p> : null}
         {others ? (
           <div className="mt-4 rounded-lg border border-[#E8BC5A66] bg-[#E8BC5A14] px-3.5 py-2.5 text-[13px] leading-relaxed text-text-1">
             {others === 1 ? '1 file' : `${others} files`} in the folder{plan && plan.items.filter((item) => item.otherCount).length > 1 ? 's' : ''} below {others === 1 ? "isn't" : "aren't"} the
             movie&apos;s video, subtitles or artwork (marked <span className="font-mono text-[11px] text-accent">OTHER</span>). {others === 1 ? 'It goes' : 'They go'} to the
-            Recycle Bin too: check the list before deleting.
+            {trash} too: check the list before deleting.
           </div>
         ) : null}
         {plan && plan.items.length ? (

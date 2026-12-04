@@ -1,8 +1,7 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { appConfigResolved } from '../config/app-config';
+import { platformKind } from './os';
+import { scheduledTaskQuery } from './scheduled-task';
 
-const execFileAsync = promisify(execFile);
 const TASK_NAME = 'Kage Server';
 const NEVER_RAN = 267011;
 const STILL_RUNNING = 267009;
@@ -21,33 +20,19 @@ export interface IAutostartStatus {
   detail: string;
 }
 
-interface ITaskRow {
-  missing?: boolean;
-  name?: string;
-  state?: string;
-  enabled?: boolean;
-  lastRun?: string | null;
-  lastResult?: number | null;
-}
-
-const SCRIPT = [
-  "$ErrorActionPreference = 'Continue'",
-  `$task = Get-ScheduledTask -TaskName '${TASK_NAME}' -ErrorAction SilentlyContinue`,
-  "if (-not $task) { Write-Output '{\"missing\":true}'; exit 0 }",
-  `$info = Get-ScheduledTaskInfo -TaskName '${TASK_NAME}'`,
-  '$last = $info.LastRunTime',
-  '$next = $info.NextRunTime',
-  "$lastIso = if ($last -and $last.Year -ge 1980) { $last.ToUniversalTime().ToString('o') } else { $null }",
-  "$nextIso = if ($next -and $next.Year -ge 1980) { $next.ToUniversalTime().ToString('o') } else { $null }",
-  '@{ name = [string]$task.TaskName; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; lastRun = $lastIso; lastResult = [int]$info.LastTaskResult; nextRun = $nextIso } | ConvertTo-Json -Compress',
-].join('\n');
+/** Starting at login, where it isn't a Windows task yet (the Mac app and Linux service come later). */
+const NOT_APPLICABLE: Record<'mac' | 'linux', string> = {
+  mac: "Starting at login comes with the Kage Server app for Mac, which isn't built yet.",
+  linux: "Start it with systemd, or with Docker's restart policy.",
+};
 
 export const productionMode = (): boolean => process.env.NODE_ENV === 'production';
 
 export const autostartStatus = async (): Promise<IAutostartStatus> => {
   const production = productionMode();
   const name = TASK_NAME;
-  if (process.platform !== 'win32') {
+  const kind = platformKind();
+  if (kind !== 'windows') {
     return {
       applicable: false,
       name,
@@ -57,10 +42,10 @@ export const autostartStatus = async (): Promise<IAutostartStatus> => {
       lastRunAt: null,
       lastResult: null,
       level: 'skip',
-      detail: 'Logon autostart is a Windows scheduled task.',
+      detail: NOT_APPLICABLE[kind],
     };
   }
-  const row = await taskQuery();
+  const row = await scheduledTaskQuery(TASK_NAME);
   if (!row || row.missing) {
     return {
       applicable: true,
@@ -119,19 +104,4 @@ export const autostartStatus = async (): Promise<IAutostartStatus> => {
       ? `Scheduled task "${name}" is ${state || 'Ready'}. Starts 45s after logon.`
       : `Installed. Idle while this development server holds port ${appConfigResolved().port}.`,
   };
-};
-
-const taskQuery = async (): Promise<ITaskRow | null> => {
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT],
-      { windowsHide: true, timeout: 12_000 },
-    );
-    const text = stdout.trim().replace(/^\uFEFF/, '');
-    if (!text) return null;
-    return JSON.parse(text) as ITaskRow;
-  } catch {
-    return null;
-  }
 };
