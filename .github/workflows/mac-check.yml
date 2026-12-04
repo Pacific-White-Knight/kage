@@ -89,6 +89,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # A refused notarization (Apple's agreements, an outage) still checks the rest; releases need it.
+          KAGE_NOTARIZE_OPTIONAL: '1'
         run: bash scripts/mac/pack-server-mac.sh "0.0.${{ github.run_number }}" --skip-build
 
       - name: Start the server from the disk image

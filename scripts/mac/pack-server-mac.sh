@@ -146,8 +146,17 @@ hdiutil create -quiet -volname "Kage Server" -srcfolder "$WORK/dmg" -fs HFS+ -fo
 
 if [ "$IDENTITY" != "-" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
   echo "== Notarizing (Apple checks it; a few minutes)"
-  result="$(xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-    --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json)"
+  if ! result="$(xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+    --team-id "$APPLE_TEAM_ID" --wait --timeout 30m --output-format json 2>"$WORK/notary.err")"; then
+    cat "$WORK/notary.err"
+    # KAGE_NOTARIZE_OPTIONAL=1 (the branch check): carry on with a signed, not notarized build.
+    if [ "${KAGE_NOTARIZE_OPTIONAL:-}" = 1 ]; then
+      echo "::warning title=Not notarized::Apple didn't take the notarization request; the build is signed but not notarized"
+      echo "== $DMG ($(du -h "$DMG" | cut -f1)), not notarized"
+      exit 0
+    fi
+    exit 1
+  fi
   status="$(printf '%s' "$result" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).status")"
   id="$(printf '%s' "$result" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).id")"
   echo "Notarization: $status"
