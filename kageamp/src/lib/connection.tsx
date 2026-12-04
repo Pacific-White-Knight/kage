@@ -1,4 +1,4 @@
-import { createApiClient } from '@media-ninja/shared';
+import { createApiClient } from '@kage/shared';
 import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 

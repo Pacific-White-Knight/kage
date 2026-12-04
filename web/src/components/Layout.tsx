@@ -64,7 +64,7 @@ const navClass = ({ isActive }: { isActive: boolean }) => [
 export const Layout = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const desktop = Boolean(window.mediaNinja);
+  const desktop = Boolean(window.kage);
   const playing = location.pathname.startsWith('/play/');
   // The video player lives here, not in the /play route, so it keeps playing in the dock while
   // the user looks around (store/video-dock).
@@ -166,8 +166,8 @@ export const Layout = () => {
               ›
             </button>
           </div>
-          <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
-            <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="mt-0.5 block h-8 w-auto" />
+          <Link to="/" className="flex shrink-0 items-center" aria-label="Kage home">
+            <img src="/assets/logo-horizontal-d.png" alt="Kage" className="mt-0.5 block h-8 w-auto" />
           </Link>
           <nav className="flex shrink-0 items-center gap-1">
             <NavLink to="/" className={navClass} end>Home</NavLink>
@@ -205,8 +205,8 @@ export const Layout = () => {
     <div className="mn-app-chrome flex h-[100dvh] flex-col overflow-hidden bg-bg">
       <header className="relative z-40 shrink-0 border-b border-surface-2 bg-bg">
         <div className="flex h-16 items-center gap-8 px-10">
-          <Link to="/" className="flex shrink-0 items-center" aria-label="MediaNinja home">
-            <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="block h-9 w-auto" />
+          <Link to="/" className="flex shrink-0 items-center" aria-label="Kage home">
+            <img src="/assets/logo-horizontal-d.png" alt="Kage" className="block h-9 w-auto" />
           </Link>
           <nav className="flex shrink-0 items-center gap-1">
             <NavLink to="/" className={navClass} end>Home</NavLink>

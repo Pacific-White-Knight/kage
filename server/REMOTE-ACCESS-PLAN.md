@@ -59,7 +59,7 @@ Also:
   **Checked 2026-11-18: not done.** The Ethernet network is categorized **Public**, and every
   installed `node.exe` (nvm v16–v24, HTTP Toolkit) has an inbound allow rule on Public, all ports.
 - Reserve the server PC's IP in the router (DHCP reservation) so the TV's saved address stays valid.
-- `npm audit` for server dependencies; keep backups of `%APPDATA%\media-ninja`.
+- `npm audit` for server dependencies; keep backups of `%APPDATA%\Kage Server`.
   **Ran 2026-11-18** (`--omit=dev`): multer DoS (high, fixed in `@nestjs/platform-express` ≥ 11.2.9;
   `npm install` hit an npm internal error, retry), music-metadata infinite loops on crafted files
   (high, needs 8 → 12 major), tar via bcrypt's installer (install time only; bcrypt 6 drops it),

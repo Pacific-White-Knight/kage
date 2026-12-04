@@ -535,7 +535,7 @@ export const SettingsPage = () => {
               <div className="mb-5 flex flex-wrap items-end gap-4">
                 <div className="mr-auto">
                   <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Libraries</h2>
-                  <p className="text-[14px] text-text-2">Folders MediaNinja watches for movies, shows, music and audio.</p>
+                  <p className="text-[14px] text-text-2">Folders Kage watches for movies, shows, music and audio.</p>
                 </div>
                 <button
                   type="button"

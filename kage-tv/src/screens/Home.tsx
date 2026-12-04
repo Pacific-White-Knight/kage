@@ -1,4 +1,4 @@
-import type { IHistoryItem, IMovieCard, ISeriesCard } from '@media-ninja/shared';
+import type { IHistoryItem, IMovieCard, ISeriesCard } from '@kage/shared';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { fade, glow, img } from '../lib/art';

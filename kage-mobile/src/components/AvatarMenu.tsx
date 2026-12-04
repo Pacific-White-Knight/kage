@@ -1,4 +1,4 @@
-import { IUser } from '@media-ninja/shared';
+import { IUser } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
  * (the desktop app's connect page, desktop-electron/src/connect). Hidden in the browser.
  */
 export const DesktopServerCard = () => {
-  const api = window.mediaNinja?.server;
+  const api = window.kage?.server;
   const [current, setCurrent] = useState<{ url: string | null; fixed: boolean } | null>(null);
 
   useEffect(() => {
@@ -20,7 +20,7 @@ export const DesktopServerCard = () => {
         <div className="text-[15px] font-medium">This desktop app is connected to</div>
         <div className="mt-1 truncate font-mono text-[13px] text-text-2">{current?.url || window.location.origin}</div>
         {current?.fixed ? (
-          <div className="mt-1 text-[13px] text-text-3">Set by MEDIA_NINJA_URL, which wins over the server picked here.</div>
+          <div className="mt-1 text-[13px] text-text-3">Set by KAGE_URL, which wins over the server picked here.</div>
         ) : null}
       </div>
       <button

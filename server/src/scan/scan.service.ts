@@ -11,6 +11,7 @@ import { AudioIndexService } from '../audio/audio-index.service';
 import { IScanProgress, isJobCancelled, LibraryJobService } from './library-job.service';
 import { MatchKind, MatchService } from './match.service';
 import { TitleSweepService } from './title-sweep.service';
+import { envGet } from '../config/env';
 
 // More files than this gone from one folder at once looks like a moved / remapped drive, not
 // deletions: nothing is removed and the scan says so.
@@ -18,7 +19,7 @@ const GONE_GUARD_MIN = 50;
 const GONE_GUARD_SHARE = 0.25;
 
 const SCAN_CONCURRENCY = (() => {
-  const raw = Number(process.env.MEDIA_NINJA_SCAN_CONCURRENCY);
+  const raw = Number(envGet('SCAN_CONCURRENCY'));
   if (Number.isFinite(raw) && raw >= 1) return Math.min(32, Math.floor(raw));
   return 8;
 })();

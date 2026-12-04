@@ -1,4 +1,4 @@
-import type { IEpisode, IHistoryItem, IMediaFile, IPlayback, ISeason, ISeriesCard } from '@media-ninja/shared';
+import type { IEpisode, IHistoryItem, IMediaFile, IPlayback, ISeason, ISeriesCard } from '@kage/shared';
 
 /** The design's `hm`: 2h 06m. */
 export const hoursMinutes = (minutes: number) => `${Math.floor(minutes / 60)}h ${String(Math.round(minutes % 60)).padStart(2, '0')}m`;

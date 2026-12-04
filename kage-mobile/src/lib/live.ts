@@ -1,4 +1,4 @@
-import type { ILiveTvChannel, ILiveTvProgram } from '@media-ninja/shared';
+import type { ILiveTvChannel, ILiveTvProgram } from '@kage/shared';
 
 /** "8:47 PM" */
 export const clockText = (ms: number) => {

@@ -1,4 +1,4 @@
-import { IAudioCollection, IAudioCollectionDetail, IAudioLibrary, IAudioPart, IAudioProgress } from '@media-ninja/shared';
+import { IAudioCollection, IAudioCollectionDetail, IAudioLibrary, IAudioPart, IAudioProgress } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 

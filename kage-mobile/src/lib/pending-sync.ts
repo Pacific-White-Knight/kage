@@ -1,4 +1,4 @@
-import { ApiClient, ApiError } from '@media-ninja/shared';
+import { ApiClient, ApiError } from '@kage/shared';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { offlinePatchPlayback } from './offline-store';

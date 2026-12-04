@@ -20,7 +20,7 @@ export const SetupPage = () => {
 
   return (
     <AuthScreen>
-      <img src="/assets/logo-horizontal-d.png" alt="MediaNinja" className="mb-6 block h-9 w-auto" />
+      <img src="/assets/logo-horizontal-d.png" alt="Kage" className="mb-6 block h-9 w-auto" />
       <h1 className="font-display text-[32px] font-bold leading-none tracking-[-0.025em]">Create the first account</h1>
       <p className="mt-3 text-sm text-text-2">This person is the admin for this house server.</p>
       <form className="mt-6 space-y-4" onSubmit={(event) => { void onSubmit(event); }}>

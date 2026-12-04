@@ -1,4 +1,4 @@
-import type { IPersonCredit, IPersonLibraryTitle, IPersonRole } from '@media-ninja/shared';
+import type { IPersonCredit, IPersonLibraryTitle, IPersonRole } from '@kage/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';

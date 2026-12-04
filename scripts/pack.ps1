@@ -3,8 +3,8 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
-$stage = Join-Path $root 'release\media-ninja'
-$zip = Join-Path $root "release\media-ninja-$version-win-x64.zip"
+$stage = Join-Path $root 'release\kage'
+$zip = Join-Path $root "release\kage-$version-win-x64.zip"
 
 Write-Host "Building server + web..."
 npm run build
@@ -45,4 +45,4 @@ Write-Host ''
 Write-Host "Folder  $stage"
 Write-Host "Zip     $zip"
 Write-Host 'Extract on the target PC, then run scripts\install-backend-autostart.ps1 from that folder.'
-Write-Host 'Needs Node 20+ and a full ffmpeg on PATH. Library data stays in %APPDATA%\media-ninja.'
+Write-Host 'Needs Node 20+ and a full ffmpeg on PATH. Library data stays in %APPDATA%\Kage Server.'

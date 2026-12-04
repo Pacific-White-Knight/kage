@@ -8,7 +8,7 @@ import { nameKey } from './audio-names';
  */
 const SEARCH = 'https://openlibrary.org/search.json';
 const COVERS = 'https://covers.openlibrary.org/b/id';
-const USER_AGENT = 'MediaNinja/0.1 (https://github.com/media-ninja)';
+const USER_AGENT = 'Kage/0.1 (https://github.com/Pacific-White-Knight/kage)';
 const GAP_MS = 1000;
 
 const logger = new Logger('OpenLibrary');

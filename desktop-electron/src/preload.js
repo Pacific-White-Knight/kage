@@ -1,4 +1,4 @@
-// window.mediaNinja for the web UI: Electron's shape (desktop-electron-legacy/src/preload) plus the native player
+// window.kage for the web UI: Electron's shape (desktop-electron-legacy/src/preload) plus the native player
 // API that desktop-qt-legacy's bridge-shim.js provides, so the web's native engine drives mpv.
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -12,7 +12,7 @@ ipcRenderer.on('fullscreen', (_e, on) => { for (const cb of fullscreenListeners)
 
 const call = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 
-contextBridge.exposeInMainWorld('mediaNinja', {
+const bridge = {
   isDesktop: true,
   shell: 'electron',
   pickFolder: () => call('pick-folder'),
@@ -72,4 +72,8 @@ contextBridge.exposeInMainWorld('mediaNinja', {
       set: (changes) => call('playback-set', changes || {}),
     },
   },
-});
+};
+
+contextBridge.exposeInMainWorld('kage', bridge);
+// Its name before the rename to Kage: the pages of a server not updated since still look for it.
+contextBridge.exposeInMainWorld('mediaNinja', bridge);

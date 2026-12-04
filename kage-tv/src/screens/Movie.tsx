@@ -1,4 +1,4 @@
-import type { IMovieCard } from '@media-ninja/shared';
+import type { IMovieCard } from '@kage/shared';
 import { ReactNode, useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

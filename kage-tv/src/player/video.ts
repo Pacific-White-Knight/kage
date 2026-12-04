@@ -1,4 +1,4 @@
-import type { IAudioTrack, IVideoPlayback } from '@media-ninja/shared';
+import type { IAudioTrack, IVideoPlayback } from '@kage/shared';
 import Hls from 'hls.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../app/session';

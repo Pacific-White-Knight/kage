@@ -7,7 +7,7 @@ import { AuthThrottlerGuard, requestAddress } from './auth-throttle';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './current-user.decorator';
-import { IAuthUser, SESSION_COOKIE, SESSION_DAYS } from './auth.types';
+import { IAuthUser, LEGACY_SESSION_COOKIE, SESSION_COOKIE, SESSION_DAYS } from './auth.types';
 
 interface IAuthBody {
   username: string;
@@ -71,6 +71,7 @@ export class AuthController {
     const token = this.authService.tokenFromRequest(req.cookies, req.headers.authorization);
     await this.authService.logout(token);
     res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.clearCookie(LEGACY_SESSION_COOKIE, { path: '/' });
     return { ok: true };
   }
 
@@ -83,8 +84,9 @@ export class AuthController {
   @Get('me')
   @UseGuards(AuthGuard)
   me(@CurrentUser() user: IAuthUser, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const cookieToken = req.cookies?.[SESSION_COOKIE];
+    const cookieToken = req.cookies?.[SESSION_COOKIE] || req.cookies?.[LEGACY_SESSION_COOKIE];
     if (cookieToken) this.cookieSet(res, cookieToken);
+    if (req.cookies?.[LEGACY_SESSION_COOKIE]) res.clearCookie(LEGACY_SESSION_COOKIE, { path: '/' });
     return { user };
   }
 

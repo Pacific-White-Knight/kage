@@ -5,7 +5,7 @@ shells** (decided 2026-12-03):
 
 | Device | Shell | Video |
 |---|---|---|
-| Windows PC, Mac mini | desktop-electron, **Big Picture** mode (loads `<server>/tv/` fullscreen) | mpv under the page (`window.mediaNinja.player`) |
+| Windows PC, Mac mini | desktop-electron, **Big Picture** mode (loads `<server>/tv/` fullscreen) | mpv under the page (`window.kage.player`) |
 | Any browser | `<server>/tv/` | `<video>`: direct play or the server's HLS (`browser` profile) |
 | LG TV | packaged webOS app (`.ipk`), later | `<video>` (the TV's decoders) |
 | Samsung TV | packaged Tizen app (`.wgt`), later | `<video>` or AVPlay |
@@ -33,7 +33,7 @@ address + app token (`client: 'app'`) and the server's **stream tickets** (serve
 
 - `kage-tv/`: Vite + React 18 + TypeScript, plain CSS (`src/styles.css`, the design's tokens), no
   Tailwind. A 1920×1080 stage scaled to the window.
-- Uses `@media-ninja/shared` for types and the API client.
+- Uses `@kage/shared` for types and the API client.
 - `web/`'s components are mouse and desktop oriented; the TV has its own (10-foot UI).
 
 ```

@@ -13,7 +13,7 @@ Add-Type -AssemblyName System.Windows.Forms
 [void][System.Windows.Forms.Application]::EnableVisualStyles()
 
 $owner = New-Object System.Windows.Forms.Form
-$owner.Text = 'Media Ninja'
+$owner.Text = 'Kage'
 $owner.TopMost = $true
 $owner.ShowInTaskbar = $false
 $owner.FormBorderStyle = 'FixedToolWindow'
@@ -29,12 +29,12 @@ using System.Runtime.InteropServices;
 
 [ComImport]
 [Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
-public class MediaNinjaFileOpenDialog {}
+public class KageFileOpenDialog {}
 
 [ComImport]
 [Guid("42F85136-DB7E-439C-85F1-E4075D135FC8")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IMediaNinjaFileOpenDialog {
+public interface IKageFileOpenDialog {
   [PreserveSig] int Show(IntPtr parent);
   void SetFileTypes();
   void SetFileTypeIndex();
@@ -52,7 +52,7 @@ public interface IMediaNinjaFileOpenDialog {
   void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
   void SetOkButtonLabel();
   void SetFileNameLabel();
-  void GetResult(out IMediaNinjaShellItem ppsi);
+  void GetResult(out IKageShellItem ppsi);
   void AddPlace();
   void SetDefaultExtension();
   void Close();
@@ -66,7 +66,7 @@ public interface IMediaNinjaFileOpenDialog {
 [ComImport]
 [Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IMediaNinjaShellItem {
+public interface IKageShellItem {
   void BindToHandler();
   void GetParent();
   void GetDisplayName(uint sigdnName, out IntPtr ppszName);
@@ -74,7 +74,7 @@ public interface IMediaNinjaShellItem {
   void Compare();
 }
 
-public static class MediaNinjaFolderPicker {
+public static class KageFolderPicker {
   [DllImport("ole32.dll")]
   private static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
 
@@ -87,12 +87,12 @@ public static class MediaNinjaFolderPicker {
   public static string Pick(string title, IntPtr owner) {
     CoInitializeEx(IntPtr.Zero, 2);
     if (owner != IntPtr.Zero) SetForegroundWindow(owner);
-    IMediaNinjaFileOpenDialog dialog = (IMediaNinjaFileOpenDialog)new MediaNinjaFileOpenDialog();
+    IKageFileOpenDialog dialog = (IKageFileOpenDialog)new KageFileOpenDialog();
     dialog.SetOptions(0x20 | 0x40 | 0x8);
     if (!string.IsNullOrEmpty(title)) dialog.SetTitle(title);
     int hr = dialog.Show(owner);
     if (hr != 0) return "";
-    IMediaNinjaShellItem item;
+    IKageShellItem item;
     dialog.GetResult(out item);
     IntPtr psz;
     item.GetDisplayName(0x80058000, out psz);
@@ -107,7 +107,7 @@ $path = ''
 try {
   try {
     Add-Type -TypeDefinition $code -Language CSharp
-    $path = [MediaNinjaFolderPicker]::Pick('Select a library folder', $owner.Handle)
+    $path = [KageFolderPicker]::Pick('Select a library folder', $owner.Handle)
   } catch {
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
     $dialog.Description = 'Select a library folder'

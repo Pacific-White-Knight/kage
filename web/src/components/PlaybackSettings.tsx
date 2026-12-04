@@ -40,7 +40,7 @@ const GRAPHICS_MODES = [
   { value: 'vulkan', title: 'Vulkan', detail: 'Another way to draw the window. Try it if OpenGL still flickers now and then.' },
 ];
 
-export const desktopPlaybackAvailable = () => Boolean(window.mediaNinja?.display?.settings);
+export const desktopPlaybackAvailable = () => Boolean(window.kage?.display?.settings);
 
 export const PlaybackSettings = () => {
   const [settings, setSettings] = useState<IDesktopPlaybackSettings | null>(null);
@@ -48,22 +48,22 @@ export const PlaybackSettings = () => {
   const [graphics, setGraphics] = useState<IDesktopGraphics | null>(null);
 
   useEffect(() => {
-    const api = window.mediaNinja?.display;
+    const api = window.kage?.display;
     if (!api?.settings) return;
     void api.settings.get().then(setSettings);
     void api.info().then((info) => setDisplay(info as IDisplayInfo));
-    void window.mediaNinja?.graphics?.get().then(setGraphics);
+    void window.kage?.graphics?.get().then(setGraphics);
   }, []);
 
   const graphicsChoose = (mode: string) => {
-    const api = window.mediaNinja?.graphics;
+    const api = window.kage?.graphics;
     if (!api || !graphics) return;
     setGraphics({ ...graphics, mode });
     void api.setMode(mode).then(setGraphics);
   };
 
   const unlimitedFpsToggle = () => {
-    const api = window.mediaNinja?.graphics;
+    const api = window.kage?.graphics;
     if (!api?.setUnlimitedFps || !graphics) return;
     const on = !graphics.unlimitedFps;
     setGraphics({ ...graphics, unlimitedFps: on });
@@ -75,7 +75,7 @@ export const PlaybackSettings = () => {
     : false;
 
   const change = (changes: Partial<IDesktopPlaybackSettings>) => {
-    const api = window.mediaNinja?.display?.settings;
+    const api = window.kage?.display?.settings;
     if (!api || !settings) return;
     setSettings({ ...settings, ...changes });
     void api.set(changes).then(setSettings);
@@ -234,7 +234,7 @@ export const PlaybackSettings = () => {
               <button
                 type="button"
                 className="flex h-10 items-center whitespace-nowrap rounded-lg bg-accent px-[18px] text-sm font-semibold text-accent-on hover:bg-accent-hover"
-                onClick={() => { void window.mediaNinja?.graphics?.restart(); }}
+                onClick={() => { void window.kage?.graphics?.restart(); }}
               >
                 Restart now
               </button>

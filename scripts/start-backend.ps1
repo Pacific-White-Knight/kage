@@ -6,7 +6,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $server = Join-Path $root 'server'
 $main = Join-Path $server 'dist\main.js'
-$logDir = Join-Path $env:APPDATA 'media-ninja\logs'
+# The data folder (server/src/config/data-dir.ts): %APPDATA%\Kage Server, moved there from
+# %APPDATA%\media-ninja (its name before the rename to Kage) here, before the log is opened in it.
+$dataDir = $env:KAGE_DATA
+if (-not $dataDir) { $dataDir = $env:MEDIA_NINJA_DATA }
+if (-not $dataDir) {
+  $dataDir = Join-Path $env:APPDATA 'Kage Server'
+  $legacy = Join-Path $env:APPDATA 'media-ninja'
+  if (-not (Test-Path -LiteralPath $dataDir) -and (Test-Path -LiteralPath $legacy)) {
+    try { Move-Item -LiteralPath $legacy -Destination $dataDir } catch { $dataDir = $legacy }
+  }
+}
+$logDir = Join-Path $dataDir 'logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'server.log'
 
@@ -28,7 +39,7 @@ function Test-PortOpen([int]$port) {
 }
 
 $port = 18470
-$configFile = Join-Path $env:APPDATA 'media-ninja\config.json'
+$configFile = Join-Path $dataDir 'config.json'
 if (Test-Path -LiteralPath $configFile) {
   try {
     $parsed = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
@@ -74,7 +85,7 @@ $env:NODE_ENV = 'production'
 Set-Location $server
 # Restarted after a crash, unless it was stopped on purpose (backend-prod.ps1 stop / deploy writes
 # the stop flag) or keeps crashing (5 times within 10 minutes).
-$stopFlag = Join-Path $env:LOCALAPPDATA 'MediaNinja\stop.flag'
+$stopFlag = Join-Path $env:LOCALAPPDATA 'Kage Server\stop.flag'
 $crashes = @()
 while ($true) {
   Write-Log "starting $NodeExe $main"

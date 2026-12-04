@@ -12,7 +12,9 @@ import { dataDirEnsure } from '../config/data-dir';
 export const BACKUPS_KEPT = 7;
 /** Pages copied per step: ~25 MB at SQLite's 4 KB pages, so the server keeps answering between steps. */
 const PAGES_PER_STEP = 6400;
-const BACKUP_NAME = /^media-ninja-\d{4}-\d{2}-\d{2}-\d{6}\.sqlite\.gz$/;
+/** kage-<stamp>.sqlite.gz; before the rename to Kage they were media-ninja-<stamp>.sqlite.gz. */
+const BACKUP_NAME = /^(?:kage|media-ninja)-(\d{4}-\d{2}-\d{2}-\d{6})\.sqlite\.gz$/;
+const stampOfName = (name: string) => BACKUP_NAME.exec(name)?.[1] ?? '';
 
 export interface IBackupResult {
   file: string;
@@ -34,7 +36,7 @@ const sizeLabel = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3
  * Copies the live database with SQLite's online backup, which reads a consistent snapshot
  * (WAL included) while the server keeps writing. A plain file copy would miss what's still in
  * the -wal file and can catch the database mid-write. The snapshot is then gzipped (on libuv's
- * thread pool, so requests keep flowing); restore = gunzip it over media-ninja.sqlite.
+ * thread pool, so requests keep flowing); restore = gunzip it over kage.sqlite.
  */
 @Injectable()
 export class DbBackupService {
@@ -46,7 +48,7 @@ export class DbBackupService {
     const db = (this.dataSource.driver as unknown as { databaseConnection: Database.Database }).databaseConnection;
     const dir = backupsDirGet();
     fs.mkdirSync(dir, { recursive: true });
-    const base = path.join(dir, `media-ninja-${stampOf(new Date())}`);
+    const base = path.join(dir, `kage-${stampOf(new Date())}`);
     const file = `${base}.sqlite.gz`;
     // Both steps write temporary names: a crash midway never leaves a half backup that counts as one.
     const snapshot = `${base}.sqlite.partial`;
@@ -89,7 +91,9 @@ export class DbBackupService {
 
   /** Keeps the newest BACKUPS_KEPT; only files this task named are touched. */
   private prune(dir: string): { kept: number; removed: number } {
-    const names = fs.readdirSync(dir).filter((entry) => BACKUP_NAME.test(entry)).sort().reverse();
+    // Newest first by the time in the name (old and new prefixes sort apart alphabetically).
+    const names = fs.readdirSync(dir).filter((entry) => BACKUP_NAME.test(entry))
+      .sort((a, b) => stampOfName(b).localeCompare(stampOfName(a)));
     let removed = 0;
     for (const old of names.slice(BACKUPS_KEPT)) {
       try {

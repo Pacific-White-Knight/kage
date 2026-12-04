@@ -1,4 +1,4 @@
-import type { IHistoryItem, IMediaFile, IPlayback } from '@media-ninja/shared';
+import type { IHistoryItem, IMediaFile, IPlayback } from '@kage/shared';
 import { go } from '../app/router';
 
 /** Where to start: the resume point, unless it's near the start or the title was finished. */

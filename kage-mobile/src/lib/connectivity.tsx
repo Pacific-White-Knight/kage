@@ -1,5 +1,5 @@
 import { KageNative } from '@modules/kage-player';
-import { ApiError, createApiClient } from '@media-ninja/shared';
+import { ApiError, createApiClient } from '@kage/shared';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';

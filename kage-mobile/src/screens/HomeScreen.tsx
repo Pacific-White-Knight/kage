@@ -1,4 +1,4 @@
-import type { IHistoryItem, IVideoHome } from '@media-ninja/shared';
+import type { IHistoryItem, IVideoHome } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';

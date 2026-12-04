@@ -1,4 +1,4 @@
-import type { IMovieCard, ISearchItem, ISeriesCard } from '@media-ninja/shared';
+import type { IMovieCard, ISearchItem, ISeriesCard } from '@kage/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';

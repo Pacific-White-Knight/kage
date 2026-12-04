@@ -1,4 +1,4 @@
-import type { IAlbumDetail, IAudioCollectionDetail, IMusicPlaylistDetail } from '@media-ninja/shared';
+import type { IAlbumDetail, IAudioCollectionDetail, IMusicPlaylistDetail } from '@kage/shared';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { hueOf } from '../lib/art';

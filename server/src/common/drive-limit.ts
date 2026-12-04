@@ -1,4 +1,5 @@
 import os from 'os';
+import { envGet } from '../config/env';
 import { WeightedLimit } from './limit';
 
 /**
@@ -12,14 +13,14 @@ import { WeightedLimit } from './limit';
  * (4 is slower), while ~4 Mbit/s 1080p files still gain at 6.
  */
 const envNumber = (name: string, fallback: number, min: number, max: number) => {
-  const raw = Number(process.env[name]);
+  const raw = Number(envGet(name));
   return Number.isFinite(raw) && raw >= min ? Math.min(max, raw) : fallback;
 };
 
 /** Mbit/s of source bitrate one drive streams at once. */
-const DRIVE_BUDGET_MBPS = envNumber('MEDIA_NINJA_DRIVE_MBPS', 80, 1, 10_000);
+const DRIVE_BUDGET_MBPS = envNumber('DRIVE_MBPS', 80, 1, 10_000);
 /** Reads one drive serves at once, however light. */
-const READS_PER_DRIVE = Math.floor(envNumber('MEDIA_NINJA_DRIVE_READS', 6, 1, 16));
+const READS_PER_DRIVE = Math.floor(envNumber('DRIVE_READS', 6, 1, 16));
 /** Reads of a file whose bitrate is unknown: two at once, the old fixed limit. */
 const UNKNOWN_WEIGHT = DRIVE_BUDGET_MBPS / 2;
 /** Container headers only (ffprobe): a seek and a few hundred KB. */

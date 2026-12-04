@@ -1,6 +1,6 @@
 import { INativePlayerBridge, IPlatform } from './types';
 
-/** desktop-electron's preload (window.mediaNinja): only what the TV UI uses. */
+/** desktop-electron's preload (window.kage): only what the TV UI uses. */
 interface IDesktopBridge {
   isDesktop?: boolean;
   shell?: string;
@@ -11,15 +11,19 @@ interface IDesktopBridge {
 
 declare global {
   interface Window {
+    kage?: IDesktopBridge;
+    /** window.kage's name in desktop apps installed before the rename to Kage. */
     mediaNinja?: IDesktopBridge;
   }
 }
 
-export const isElectron = () => Boolean(window.mediaNinja?.isDesktop);
+const bridgeGet = () => window.kage ?? window.mediaNinja;
+
+export const isElectron = () => Boolean(bridgeGet()?.isDesktop);
 
 /** The desktop app's Big Picture mode: mpv plays video under the page. */
 export const electronPlatform = (): IPlatform => {
-  const bridge = window.mediaNinja!;
+  const bridge = bridgeGet()!;
   const bigPicture = bridge.bigPicture;
   return {
     id: 'electron',

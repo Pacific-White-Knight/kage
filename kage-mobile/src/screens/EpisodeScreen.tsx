@@ -1,4 +1,4 @@
-import type { IEpisodeDetail, IEpisodeStripItem } from '@media-ninja/shared';
+import type { IEpisodeDetail, IEpisodeStripItem } from '@kage/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef } from 'react';

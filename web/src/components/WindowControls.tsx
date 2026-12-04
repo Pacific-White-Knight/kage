@@ -58,7 +58,7 @@ const Btn = ({
  * `floating`: pinned to the window's top-right corner.
  */
 export const WindowControls = ({ floating = false, overVideo = false }: { floating?: boolean; overVideo?: boolean }) => {
-  const api = window.mediaNinja?.window;
+  const api = window.kage?.window;
   const maximized = useMaximized();
   const fullscreen = useFullscreen();
   if (!api || fullscreen) return null;

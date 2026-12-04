@@ -1,4 +1,4 @@
-import { ISeriesCard } from '@media-ninja/shared';
+import { ISeriesCard } from '@kage/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';

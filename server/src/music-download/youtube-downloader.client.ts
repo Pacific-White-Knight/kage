@@ -1,11 +1,12 @@
 import { youtubeCookiesText } from './youtube-cookies';
 import { IYouTubeResult } from './youtube-match';
+import { envGet } from '../config/env';
 
 /**
  * The youtube-downloader service (Docker, project-emulation-ninja-code/youtube-dl: yt-dlp + Deno
  * behind FastAPI). POST /youtube/search, POST /youtube/download { url, audioOnly } → base64 file.
  */
-export const YOUTUBE_DOWNLOADER_URL = (process.env.MN_YOUTUBE_DOWNLOADER_URL || 'http://localhost:3501').replace(/\/+$/, '');
+export const YOUTUBE_DOWNLOADER_URL = (envGet('YOUTUBE_DOWNLOADER_URL') || 'http://localhost:3501').replace(/\/+$/, '');
 const SEARCH_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 

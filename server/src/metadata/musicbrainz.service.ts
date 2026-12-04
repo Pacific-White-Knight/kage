@@ -5,7 +5,7 @@ import { dataDirEnsure } from '../config/data-dir';
 
 const MB = 'https://musicbrainz.org/ws/2';
 const COVER = 'https://coverartarchive.org';
-const USER_AGENT = 'MediaNinja/0.1 (https://github.com/media-ninja)';
+const USER_AGENT = 'Kage/0.1 (https://github.com/Pacific-White-Knight/kage)';
 
 export interface IMbReleaseHit {
   id: string;

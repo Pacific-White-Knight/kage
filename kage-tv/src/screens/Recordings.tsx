@@ -1,4 +1,4 @@
-import type { ILiveTvChannel, ILiveTvRecording, ILiveTvSeriesRule } from '@media-ninja/shared';
+import type { ILiveTvChannel, ILiveTvRecording, ILiveTvSeriesRule } from '@kage/shared';
 import { useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

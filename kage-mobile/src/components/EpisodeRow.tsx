@@ -1,4 +1,4 @@
-import type { IEpisode } from '@media-ninja/shared';
+import type { IEpisode } from '@kage/shared';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { toneArt } from '@/lib/art';

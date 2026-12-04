@@ -1,4 +1,4 @@
-import type { ISearchItem, ISearchQuickResult } from '@media-ninja/shared';
+import type { ISearchItem, ISearchQuickResult } from '@kage/shared';
 import { useEffect, useRef, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

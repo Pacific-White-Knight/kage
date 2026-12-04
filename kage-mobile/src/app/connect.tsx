@@ -69,7 +69,7 @@ export default function ConnectScreen() {
                 returnKeyType="next"
               />
               <Text style={styles.hint}>
-                The PC running Media Ninja, on the same Wi-Fi (or its Tailscale address). For example
+                The PC running the Kage server, on the same Wi-Fi (or its Tailscale address). For example
                 192.168.1.20:18470.
               </Text>
 

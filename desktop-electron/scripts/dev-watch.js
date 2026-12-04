@@ -1,12 +1,12 @@
 // Dev: runs the app and starts it again whenever it exits to pick up a change in src/
-// (main.js watches src/ when MN_WATCH is set and exits with RESTART_CODE). Any other exit,
+// (main.js watches src/ when KAGE_WATCH is set and exits with RESTART_CODE). Any other exit,
 // e.g. Quit from the tray, ends this script too.
 const { spawn } = require('child_process');
 const path = require('path');
 const electron = require('electron');
 
 const RESTART_CODE = 75;
-const env = { ...process.env, MN_WATCH: '1' };
+const env = { ...process.env, KAGE_WATCH: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const run = () => {

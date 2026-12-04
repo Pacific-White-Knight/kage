@@ -19,10 +19,13 @@ const root = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirna
 const iconPath = path.join(__dirname, '..', 'build', 'icon.ico');
 const mpvExe = app.isPackaged ? path.join(process.resourcesPath, 'mpv', 'mpv.exe') : path.join(root, 'vendor', 'mpv', 'mpv.exe');
 
-// The server the UI comes from: MEDIA_NINJA_URL (dev / testing), else the one chosen on the
+// KAGE_<name>, else its name from before the rename to Kage (MEDIA_NINJA_<name> / MN_<name>).
+const env = (name) => process.env[`KAGE_${name}`] || process.env[`MEDIA_NINJA_${name}`] || process.env[`MN_${name}`] || '';
+
+// The server the UI comes from: KAGE_URL (dev / testing), else the one chosen on the
 // connect page (<userData>/server.json), else a server.url file next to the exe (optional, for a
 // pre-set install), else a server on this PC, else the connect page asks. See servers.js.
-const envServerUrl = () => serverUrlNormalize(process.env.MEDIA_NINJA_URL);
+const envServerUrl = () => serverUrlNormalize(env('URL'));
 const fileServerUrl = () => {
   try { return serverUrlNormalize(fs.readFileSync(path.join(root, 'server.url'), 'utf8')); } catch { return null; }
 };
@@ -34,10 +37,10 @@ const log = (...parts) => {
   try { fs.appendFileSync(logPath(), line); } catch { /* ignore */ }
 };
 
-// Dev / testing: MN_DEVTOOLS=1 opens the DevTools protocol on 9225 (loopback); MN_USER_DATA puts
+// Dev / testing: KAGE_DEVTOOLS=1 opens the DevTools protocol on 9225 (loopback); KAGE_USER_DATA puts
 // the profile (login, logs) somewhere else.
-if (process.env.MN_DEVTOOLS) app.commandLine.appendSwitch('remote-debugging-port', '9225');
-if (process.env.MN_USER_DATA) app.setPath('userData', process.env.MN_USER_DATA);
+if (env('DEVTOOLS')) app.commandLine.appendSwitch('remote-debugging-port', '9225');
+if (env('USER_DATA')) app.setPath('userData', env('USER_DATA'));
 // Snapping needs WS_THICKFRAME on the window (win32.js snapStyleApply); with it on a transparent
 // window, Chromium's occlusion check decided the window was covered and stopped drawing the page
 // (all black, document.visibilityState "hidden"). Minimised windows still count as hidden.
@@ -424,7 +427,7 @@ ipcMain.handle('server-change', () => { connectShow(); });
 // Local path when the file is on this machine, else the stream with this session's cookies.
 ipcMain.handle('player-load', async (_e, opts) => {
   const start = Number(opts.startSeconds) || 0;
-  if (opts.path && fs.existsSync(opts.path) && !process.env.MN_FORCE_STREAM) {
+  if (opts.path && fs.existsSync(opts.path) && !env('FORCE_STREAM')) {
     log('play file', opts.path, 'from', start);
     return mpv.load(opts.path, start);
   }
@@ -545,11 +548,11 @@ app.whenReady().then(() => {
   tray.on('click', show);
 });
 
-// Dev (scripts/dev-watch.js sets MN_WATCH): a save in src/ closes the app and exits with
+// Dev (scripts/dev-watch.js sets KAGE_WATCH): a save in src/ closes the app and exits with
 // RESTART_CODE, which the runner takes as "start me again" with the new code.
 const RESTART_CODE = 75;
 let restarting = false;
-if (process.env.MN_WATCH && !app.isPackaged) {
+if (env('WATCH') && !app.isPackaged) {
   let timer = null;
   fs.watch(__dirname, (_event, file) => {
     if (!file || !file.endsWith('.js') || restarting) return;

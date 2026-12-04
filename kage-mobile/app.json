@@ -9,11 +9,11 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B0B0D",
     "ios": {
-      "bundleIdentifier": "com.kage.medianinja",
+      "bundleIdentifier": "com.kage.mobile",
       "supportsTablet": true
     },
     "android": {
-      "package": "com.kage.medianinja",
+      "package": "com.kage.mobile",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#0B0B0D",

@@ -1,13 +1,24 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { envGet } from './env';
+import { databaseFileMigrate, dataDirMigrate, legacyTaskDisable } from './rename-migration';
 
-export const dataDirGet = (): string => {
-  const fromEnv = process.env.MEDIA_NINJA_DATA;
-  if (fromEnv) return fromEnv;
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  return path.join(appData, 'media-ninja');
+let defaultDir: string | null = null;
+
+/** %APPDATA%\Kage Server (moved from %APPDATA%\media-ninja on the first start, see rename-migration). */
+const defaultDirGet = (): string => {
+  if (!defaultDir) {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    defaultDir = dataDirMigrate(appData, legacyTaskDisable);
+  }
+  return defaultDir;
 };
+
+export const dataDirGet = (): string => envGet('DATA') || defaultDirGet();
+
+/** The library database in the data folder: kage.sqlite (renamed from media-ninja.sqlite once). */
+export const databasePathGet = (dir: string): string => databaseFileMigrate(dir);
 
 export const fingerprintsDirGet = (): string => path.join(dataDirGet(), 'fingerprints');
 

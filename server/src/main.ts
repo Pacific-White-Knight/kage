@@ -91,7 +91,7 @@ async function bootstrap() {
   }
 
   await app.listen(config.port, '0.0.0.0');
-  Logger.log(`\x1b[38;5;208mMedia Ninja listening on http://0.0.0.0:${config.port}\x1b[0m`, 'Bootstrap');
+  Logger.log(`\x1b[38;5;208mKage listening on http://0.0.0.0:${config.port}\x1b[0m`, 'Bootstrap');
   discoveryStart(config.port, serverVersion());
 }
 

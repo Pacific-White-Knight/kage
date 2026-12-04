@@ -58,7 +58,7 @@ Switching an installed debug-signed build to a release-signed one needs one unin
 "Unknown sources" developer setting, and installs and updates through the Play Store:
 
 1. Create a Google Play developer account (one-time USD 25) and an app with the package
-   `com.kage.medianinja.music`.
+   `com.kage.kageamp`.
 2. Turn on Play App Signing and upload `dist/kageamp-<version>.aab` to **Testing → Internal
    testing**; our key becomes the upload key (Play re-signs installs with its own app key).
 3. Fill in what Play asks before the first internal release: privacy policy URL, Data safety

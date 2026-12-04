@@ -11,7 +11,7 @@ import { artistKey } from './similar.service';
 const DEEZER = 'https://api.deezer.com';
 const WIKIDATA_SPARQL = 'https://query.wikidata.org/sparql';
 /** Wikidata asks automated clients for a descriptive User-Agent. */
-const USER_AGENT = 'MediaNinja/1.0 (self-hosted media server)';
+const USER_AGENT = 'Kage/1.0 (self-hosted media server)';
 const TIMEOUT_MS = 8000;
 const CACHE_MS = 24 * 3600_000;
 /** Albums fetched in full (year, tracks) per movie, and offered in "Choose a different album". */

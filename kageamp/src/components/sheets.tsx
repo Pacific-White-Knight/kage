@@ -1,4 +1,4 @@
-import { IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
+import { IMusicPlaylist, IMusicTrack } from '@kage/shared';
 import Constants from 'expo-constants';
 import { usePathname } from 'expo-router';
 import { ReactNode, useCallback, useEffect, useState } from 'react';

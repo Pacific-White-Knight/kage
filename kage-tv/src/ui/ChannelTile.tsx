@@ -1,4 +1,4 @@
-import type { ILiveTvChannel } from '@media-ninja/shared';
+import type { ILiveTvChannel } from '@kage/shared';
 import { useState } from 'react';
 import { api } from '../app/session';
 

@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $startScript = Join-Path $root 'scripts\start-backend.ps1'
-$taskName = 'Media Ninja Server'
+$taskName = 'Kage Server'
 
 $found = Get-Command node -ErrorAction SilentlyContinue
 if (-not $found) {
@@ -28,7 +28,7 @@ Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Se
 Write-Host "Registered scheduled task '$taskName'"
 Write-Host "Starts 45 seconds after you log in, as $env:USERNAME (so mapped drives like Z: are available)."
 Write-Host "Uses $node"
-Write-Host "Logs: $env:APPDATA\media-ninja\logs\server.log"
+Write-Host "Logs: $env:APPDATA\Kage Server\logs\server.log"
 
 $main = Join-Path $root 'server\dist\main.js'
 if (-not (Test-Path -LiteralPath $main)) {

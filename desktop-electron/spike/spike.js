@@ -52,7 +52,7 @@ const page = `<!doctype html><html><head><style>
   button{font:16px system-ui;padding:12px 20px;border-radius:8px;border:0;background:#E8BC5A;color:#111}
   .controls{position:absolute;left:0;right:0;bottom:0;height:90px;background:linear-gradient(transparent,rgba(0,0,0,.8));display:flex;align-items:center;padding:0 24px}
 </style></head><body>
-  <div class="bar">Media Ninja spike <button id="top">Top button</button></div>
+  <div class="bar">Kage spike <button id="top">Top button</button></div>
   <div class="mid"><button id="mid">Over the video</button></div>
   <div class="controls"><button id="ctl">Controls</button></div>
 </body></html>`;

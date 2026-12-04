@@ -1,4 +1,4 @@
-import type { IHistoryItem } from '@media-ninja/shared';
+import type { IHistoryItem } from '@kage/shared';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { toneArt } from '@/lib/art';

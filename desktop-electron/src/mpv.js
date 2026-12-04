@@ -30,7 +30,7 @@ class Mpv extends EventEmitter {
     this.wid = wid;
     this.logFile = logFile;
     this.log = log || (() => {});
-    this.pipe = `\\\\.\\pipe\\media-ninja-mpv-${process.pid}`;
+    this.pipe = `\\\\.\\pipe\\kage-mpv-${process.pid}`;
     this.state = {};
     this.pending = new Map();
     this.nextId = 1;

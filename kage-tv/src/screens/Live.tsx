@@ -1,4 +1,4 @@
-import type { ILiveTvChannel, ILiveTvProgram } from '@media-ninja/shared';
+import type { ILiveTvChannel, ILiveTvProgram } from '@kage/shared';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';

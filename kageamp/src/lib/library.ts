@@ -1,4 +1,4 @@
-import { IMusicTrack } from '@media-ninja/shared';
+import { IMusicTrack } from '@kage/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 

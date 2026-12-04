@@ -1,5 +1,5 @@
 {
-  "name": "@media-ninja/shared",
+  "name": "@kage/shared",
   "version": "0.1.0",
   "private": true,
   "description": "API types and a token-based client shared by web/, kageamp/ and kage-mobile/ (TypeScript source, no build step).",

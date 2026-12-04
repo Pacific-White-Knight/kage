@@ -1,4 +1,4 @@
-import type { IMovieCard, IMovieCollectionItem, ISeriesCard, ITmdbTitleCard } from '@media-ninja/shared';
+import type { IMovieCard, IMovieCollectionItem, ISeriesCard, ITmdbTitleCard } from '@kage/shared';
 import { router } from 'expo-router';
 
 import type { IPosterCard } from '@/components/PosterCard';

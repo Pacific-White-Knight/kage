@@ -1,4 +1,4 @@
-import type { IAudioCollection } from '@media-ninja/shared';
+import type { IAudioCollection } from '@kage/shared';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { partItem, totalLength } from '../lib/queue';

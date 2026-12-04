@@ -1,4 +1,4 @@
-export * from '@media-ninja/shared';
+export * from '@kage/shared';
 
 /**
  * Desktop app's playback settings (desktop-electron playback.json; desktop-qt-legacy
@@ -31,8 +31,10 @@ export interface IDesktopGraphics {
 
 declare global {
   interface Window {
+    /** window.kage's name in desktop apps installed before the rename to Kage (see desktop-bridge.ts). */
+    mediaNinja?: Window['kage'];
     /** Desktop shells: Electron (desktop-electron/src/preload.js; legacy desktop-electron-legacy/src/preload) or Qt (desktop-qt-legacy/resources/js/bridge-shim.js). */
-    mediaNinja?: {
+    kage?: {
       isDesktop: true;
       shell?: 'electron' | 'qt';
       pickFolder: () => Promise<string | null>;

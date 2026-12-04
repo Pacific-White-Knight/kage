@@ -1,4 +1,4 @@
-import { IAlbumCard, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@media-ninja/shared';
+import { IAlbumCard, IMusicArtist, IMusicPlaylist, IMusicTrack } from '@kage/shared';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 /** What a ⋮ action sheet is about. */
