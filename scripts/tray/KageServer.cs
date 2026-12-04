@@ -63,7 +63,7 @@ class TrayApp : ApplicationContext {
   State state = State.Stopped;
   DateTime restartAt;
   int ticks;
-  bool checking, everHealthy, ffmpegMissing, ffmpegWarned;
+  bool checking, everHealthy, ffmpegMissing, ffmpegGetting, ffmpegWarned;
   ToolStripMenuItem ffmpegItem;
   ContextMenuStrip menu;
   readonly List<ToolStripItem> addressItems = new List<ToolStripItem>();
@@ -111,7 +111,7 @@ class TrayApp : ApplicationContext {
     var open = new ToolStripMenuItem("Open Kage", null, delegate { OpenUrl(); });
     open.Font = new Font(open.Font, FontStyle.Bold);
     menu.Items.Add(open);
-    ffmpegItem = new ToolStripMenuItem("ffmpeg not found: how to install it", null, delegate { Shell(FFMPEG_HELP); }) { Visible = false };
+    ffmpegItem = new ToolStripMenuItem("ffmpeg missing: see Settings", null, delegate { Shell("http://localhost:" + port + "/settings#server"); }) { Visible = false };
     menu.Items.Add(ffmpegItem);
     menu.Items.Add(new ToolStripSeparator());
     // "Connect from other devices": this PC's addresses right now, filled in when the menu opens.
@@ -259,23 +259,25 @@ class TrayApp : ApplicationContext {
       using (var res = (HttpWebResponse)req.GetResponse()) {
         if (res.StatusCode != HttpStatusCode.OK) return false;
         using (var reader = new StreamReader(res.GetResponseStream())) {
-          ffmpegMissing = Regex.IsMatch(reader.ReadToEnd(), "\"ffmpeg\"\\s*:\\s*false");
+          string body = reader.ReadToEnd();
+          ffmpegMissing = Regex.IsMatch(body, "\"ffmpeg\"\\s*:\\s*false");
+          ffmpegGetting = Regex.IsMatch(body, "\"ffmpegInstall\"\\s*:\\s*\"downloading\"");
         }
         return true;
       }
     } catch { return false; }
   }
 
-  // The server needs a full ffmpeg, which isn't bundled: say so once, and keep a menu entry until
-  // it's there.
-  const string FFMPEG_HELP = "https://github.com/Pacific-White-Knight/kage#install-ffmpeg";
-
+  // The server downloads its own ffmpeg the first time (a minute or so): the menu says so meanwhile.
+  // If that fails, say so once, and keep a menu entry to Settings, which says why and can retry.
   void FfmpegShow() {
     ffmpegItem.Visible = ffmpegMissing;
-    if (!ffmpegMissing || ffmpegWarned) return;
+    ffmpegItem.Text = ffmpegGetting ? "Getting ffmpeg..." : "ffmpeg missing: see Settings";
+    ffmpegItem.Enabled = !ffmpegGetting;
+    if (!ffmpegMissing || ffmpegGetting || ffmpegWarned) return;
     ffmpegWarned = true;
     tray.ShowBalloonTip(10000, "Kage Server needs ffmpeg",
-      "Scanning and playback need a full ffmpeg on PATH. Choose \"ffmpeg not found\" in this icon's menu for how to install it.", ToolTipIcon.Warning);
+      "Kage couldn't download ffmpeg, which scanning and playback need. Choose \"ffmpeg missing\" in this icon's menu to see why and try again.", ToolTipIcon.Warning);
   }
 
   // ---- addresses for other devices -----------------------------------------------------------

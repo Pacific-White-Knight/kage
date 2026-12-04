@@ -37,7 +37,7 @@ WizardStyle=modern
 CloseApplications=no
 
 [Messages]
-FinishedLabel=Kage Server is installed. It runs from the system tray: click its icon to open Kage, or right-click it for the address your other devices connect to.%n%nThe first time it starts, Windows asks whether to let it through the firewall: allow Private networks so your other devices can reach it.%n%nKage also needs a full ffmpeg on PATH for scanning and playback. The tray icon tells you if it's missing.
+FinishedLabel=Kage Server is installed. It runs from the system tray: click its icon to open Kage, or right-click it for the address your other devices connect to.%n%nThe first time it starts, Windows asks whether to let it through the firewall: allow Private networks so your other devices can reach it.%n%nThe first time it starts, Kage downloads ffmpeg (about 70 MB) for scanning and playback.
 
 [Tasks]
 Name: autostart; Description: "Start Kage Server when I sign in to Windows"

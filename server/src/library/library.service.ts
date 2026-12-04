@@ -326,14 +326,22 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
       ffmpegPath: ffmpeg.ffmpegPath,
       ffprobePath: ffmpeg.ffprobePath,
       ffmpegVersion: ffmpeg.version,
+      ffmpegSource: ffmpeg.source,
+      ffmpegFull: ffmpeg.full,
+      ffmpegInstall: ffmpeg.install,
       chromaprint: ffmpeg.chromaprint,
       blackframe: ffmpeg.blackframe,
+      tonemap: ffmpeg.tonemap,
       dataDir,
       dataDirWritable,
       autostart: await autostartStatus(),
       libraries,
       addresses: this.lanAddresses(),
     };
+  }
+
+  ffmpegInstall() {
+    return this.ffmpeg.installStart();
   }
 
   tmdbKeyTest(candidate?: string) {
@@ -347,6 +355,7 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
     if (body.ffmpegPath !== undefined) patch.ffmpegPath = body.ffmpegPath;
     if (body.ffprobePath !== undefined) patch.ffprobePath = body.ffprobePath;
     const next = appConfigWrite(patch);
+    if (patch.ffmpegPath !== undefined || patch.ffprobePath !== undefined) this.ffmpeg.reset();
     const resolved = appConfigResolved();
     return {
       tmdbConfigured: Boolean(resolved.tmdbApiKey),

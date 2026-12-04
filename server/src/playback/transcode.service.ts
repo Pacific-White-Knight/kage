@@ -74,6 +74,8 @@ export class TranscodeService implements OnModuleDestroy {
   private readonly children = new Map<string, ChildProcess>();
   private encoder: IVideoEncoder | null = null;
   private tonemapAlgo: string | null = null;
+  /** The ffmpeg generation encoder and tonemapAlgo were found with (FfmpegService.generationGet). */
+  private cachedFor = -1;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -425,7 +427,17 @@ export class TranscodeService implements OnModuleDestroy {
     return { args, startSeconds: start };
   }
 
+  /** Forgets what the last ffmpeg could do once another one is in use (Kage's own just installed). */
+  private cacheCheck() {
+    const generation = this.ffmpeg.generationGet();
+    if (generation === this.cachedFor) return;
+    this.cachedFor = generation;
+    this.encoder = null;
+    this.tonemapAlgo = null;
+  }
+
   private async tonemapAlgorithmGet(): Promise<string> {
+    this.cacheCheck();
     if (this.tonemapAlgo) return this.tonemapAlgo;
     const ffmpeg = this.ffmpeg.ffmpegGet();
     let help = '';
@@ -445,8 +457,9 @@ export class TranscodeService implements OnModuleDestroy {
   }
 
   private async encoderGet(): Promise<IVideoEncoder> {
-    if (this.encoder) return this.encoder;
     await this.ffmpeg.resolve();
+    this.cacheCheck();
+    if (this.encoder) return this.encoder;
     const ffmpeg = this.ffmpeg.ffmpegGet();
     for (const candidate of hardwareEncoders()) {
       if (await this.encoderWorks(ffmpeg, candidate.name)) {

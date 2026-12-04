@@ -2,7 +2,7 @@ name: Mac check
 
 # Runs Kage Server's Mac code on the organization's Mac runner: what the machine has for building and
 # signing a Mac release, the server's tests, and scripts/mac/platform-check.cjs (Trash, keep awake,
-# VideoToolbox). This repository is public and so are its logs: nothing prints names, paths in the
+# Kage's own ffmpeg download, VideoToolbox). This repository is public and so are its logs: nothing prints names, paths in the
 # home folder or secret values (only whether each secret is set). Never triggered by pull requests,
 # so code from a fork can't run on the Mac.
 
@@ -12,6 +12,7 @@ on:
     paths:
       - '.github/workflows/mac-check.yml'
       - 'server/src/platform/**'
+      - 'server/src/ffmpeg/**'
       - 'scripts/mac/**'
   workflow_dispatch:
 

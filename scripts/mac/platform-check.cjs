@@ -11,6 +11,8 @@ const platform = require(path.join(dist, 'os'));
 const { trashSend } = require(path.join(dist, 'trash'));
 const keepAwake = require(path.join(dist, 'keep-awake'));
 const { folderPlaces } = require(path.join(dist, 'places'));
+const fetchMod = require(path.resolve(dist, '../ffmpeg/ffmpeg-fetch'));
+const builds = require(path.resolve(dist, '../ffmpeg/ffmpeg-builds'));
 
 const home = os.homedir();
 const tidy = (text) => String(text).split(home).join('~');
@@ -62,15 +64,38 @@ const main = async () => {
   const sevenZip = platform.sevenZipCandidates().find((bin) => spawnSync(bin, ['-h'], { stdio: 'ignore' }).status === 0);
   note('7-Zip', sevenZip ? path.basename(sevenZip) : 'not installed (brew install sevenzip): file-host downloads can\'t be extracted');
 
-  const ffmpeg = toolFind('ffmpeg');
-  check('ffmpeg found', Boolean(ffmpeg), ffmpeg || 'brew install ffmpeg');
-  if (!ffmpeg) return;
+  // ffmpeg: Kage's own, downloaded and installed the way the server does it (ffmpeg-fetch), into a
+  // throwaway data folder. The rest of the checks run with it.
+  const system = toolFind('ffmpeg');
+  note('ffmpeg on this Mac', system ? 'yes' : 'no');
+  const data = path.join(dir, 'data');
+  let lastPhase = '';
+  let ffmpeg = null;
+  try {
+    const started = Date.now();
+    const installed = await fetchMod.ffmpegFetch(data, (phase) => {
+      if (phase !== lastPhase) note('getting ffmpeg', phase);
+      lastPhase = phase;
+    });
+    ffmpeg = installed.ffmpeg;
+    check('downloads and installs Kage\'s own ffmpeg', fs.existsSync(installed.ffmpeg) && fs.existsSync(installed.ffprobe),
+      `${builds.FFMPEG_BUILD_VERSION} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
+  } catch (err) {
+    check('downloads and installs Kage\'s own ffmpeg', false, err instanceof Error ? err.message : String(err));
+    return;
+  }
+  const found = fetchMod.ffmpegManagedFind(data);
+  check('finds the installed copy', Boolean(found && found.current && found.ffmpeg === ffmpeg));
+  if (!found) return;
   const version = ffmpegRun(ffmpeg, ['-hide_banner', '-version']).stdout.toString().split('\n')[0];
   note('ffmpeg', version);
   const muxers = ffmpegRun(ffmpeg, ['-hide_banner', '-muxers']).stdout.toString();
-  note('chromaprint (intro / credits detection)', /chromaprint/.test(muxers) ? 'yes' : 'no: this build can\'t fingerprint audio');
   const filters = ffmpegRun(ffmpeg, ['-hide_banner', '-filters']).stdout.toString();
-  note('HDR tone mapping (zscale + tonemap)', /\bzscale\b/.test(filters) && /\btonemap\b/.test(filters) ? 'yes' : 'no');
+  const chromaprint = /chromaprint/.test(muxers);
+  const tonemap = /\bzscale\b/.test(filters) && /\btonemap\b/.test(filters);
+  check('it\'s full: chromaprint and HDR tone mapping', builds.ffmpegIsFull({ chromaprint, tonemap }), `chromaprint ${chromaprint}, tonemap ${tonemap}`);
+  const probe = ffmpegRun(found.ffprobe, ['-hide_banner', '-version']);
+  check('its ffprobe runs', probe.status === 0);
 
   // Encoding: the server's encoder list, the same probe transcode.service runs, then a real clip.
   const encoder = platform.hardwareEncoders()[0];

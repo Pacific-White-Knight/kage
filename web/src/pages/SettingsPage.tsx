@@ -108,14 +108,66 @@ interface IServerInfo {
   ffmpegPath?: string | null;
   ffprobePath?: string | null;
   ffmpegVersion?: string | null;
+  /** settings: FFMPEG_PATH or the config file; system: on the PATH; kage: Kage's own download. */
+  ffmpegSource?: 'settings' | 'system' | 'kage' | null;
+  /** Everything Kage uses works with it (chromaprint and tonemap). */
+  ffmpegFull?: boolean;
+  ffmpegInstall?: IFfmpegInstall;
   chromaprint?: boolean;
   blackframe?: boolean;
+  tonemap?: boolean;
   dataDir: string;
   dataDirWritable?: boolean;
   autostart?: IAutostartInfo;
   libraries?: IServerLibrary[];
   addresses: string[];
 }
+
+interface IFfmpegInstall {
+  state: 'idle' | 'downloading' | 'done' | 'failed' | 'unavailable';
+  phase: 'download' | 'unpack' | 'check' | null;
+  done: number;
+  total: number;
+  error: string | null;
+}
+
+/** The ffmpeg row: which one is in use, Kage's own downloading, or what's wrong. */
+const ffmpegStatus = (info: IServerInfo | null): { level: HealthLevel; title: string; detail: string | null; retry: boolean } => {
+  if (!info) return { level: 'skip', title: '—', detail: null, retry: false };
+  const install = info.ffmpegInstall;
+  if (install?.state === 'downloading') {
+    const pct = install.total ? Math.min(99, Math.floor((install.done / install.total) * 100)) : 0;
+    const step = install.phase === 'unpack' ? 'unpacking' : install.phase === 'check' ? 'checking it' : `${pct}%`;
+    return {
+      level: 'warn',
+      title: `Getting ffmpeg… ${step}`,
+      detail: 'Downloading Jellyfin’s ffmpeg for this server. Kage uses it as soon as it’s ready.',
+      retry: false,
+    };
+  }
+  const failed = install?.state === 'failed' || install?.state === 'unavailable' ? install.error : null;
+  if (!info.ffmpeg) {
+    return {
+      level: 'fail',
+      title: 'Missing',
+      detail: failed ? `${failed}. Or install ffmpeg on this machine and put it on the PATH.` : 'Install ffmpeg on this machine and put it on the PATH.',
+      retry: install?.state !== 'unavailable',
+    };
+  }
+  const where = info.ffmpegSource === 'kage' ? 'Kage’s own' : info.ffmpegSource === 'settings' ? 'Found (FFMPEG_PATH)' : 'Found';
+  if (info.ffmpegFull === false || info.chromaprint === false) {
+    const lacks = [info.chromaprint === false ? 'chromaprint' : null, info.tonemap === false ? 'HDR tonemap' : null].filter(Boolean).join(' or ');
+    return {
+      level: 'warn',
+      title: `${where}, without ${lacks}`,
+      detail: failed
+        ? `${info.ffmpegPath ?? ''}\nCouldn’t get Kage’s own: ${failed}`
+        : info.ffmpegSource === 'settings' ? `${info.ffmpegPath ?? ''}\nClear FFMPEG_PATH so Kage uses its own.` : info.ffmpegPath ?? null,
+      retry: install?.state === 'failed',
+    };
+  }
+  return { level: 'ok', title: where, detail: info.ffmpegPath ?? null, retry: false };
+};
 
 const LEVEL_MARK: Record<HealthLevel, { ch: string; color: string }> = {
   ok: { ch: '✓', color: '#3DD68C' },
@@ -147,7 +199,7 @@ const StatusRow = ({
           <span>{title}</span>
           {children}
         </div>
-        {detail ? <div className="mt-1.5 break-all font-mono text-xs text-text-3">{detail}</div> : null}
+        {detail ? <div className="mt-1.5 whitespace-pre-line break-all font-mono text-xs text-text-3">{detail}</div> : null}
       </div>
     </div>
   );
@@ -275,6 +327,20 @@ export const SettingsPage = () => {
     });
     void getJson<IUser[]>('/api/auth/users').then(setUsers);
     void getJson<ITasksConfig>('/api/tasks').then(applyTasks).catch(() => undefined);
+  };
+
+  // Kage's own ffmpeg downloading: follow its progress until it's in use.
+  const ffmpegRow = ffmpegStatus(info);
+  const ffmpegGetting = info?.ffmpegInstall?.state === 'downloading';
+  useEffect(() => {
+    if (!ffmpegGetting) return undefined;
+    const timer = window.setInterval(() => {
+      void getJson<IServerInfo>('/api/server').then(setInfo).catch(() => undefined);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [ffmpegGetting]);
+  const ffmpegRetry = () => {
+    void postJson('/api/settings/ffmpeg/install').then(load, load);
   };
 
   const wasRunning = useRef(false);
@@ -1104,18 +1170,23 @@ export const SettingsPage = () => {
               <UpdatesCard />
               <DesktopServerCard />
               <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
-                <StatusRow
-                  label="ffmpeg"
-                  level={!info ? 'skip' : info.ffmpeg ? (info.chromaprint === false ? 'warn' : 'ok') : 'fail'}
-                  title={!info ? '—' : info.ffmpeg ? (info.chromaprint === false ? 'Found, without chromaprint' : 'Found') : 'Missing'}
-                  detail={info?.ffmpegPath || (info && !info.ffmpeg ? 'Install a full Windows ffmpeg (gyan full) and put it on PATH.' : null)}
-                >
+                <StatusRow label="ffmpeg" {...ffmpegRow}>
                   {info?.ffmpegVersion ? <span className="font-mono text-xs text-text-3">{info.ffmpegVersion}</span> : null}
                   {info?.ffmpeg ? (
                     <>
                       <CapChip ok={Boolean(info.chromaprint)} label="chromaprint" />
                       <CapChip ok={Boolean(info.blackframe)} label="blackdetect" />
+                      <CapChip ok={Boolean(info.tonemap)} label="tonemap" />
                     </>
+                  ) : null}
+                  {ffmpegRow.retry ? (
+                    <button
+                      type="button"
+                      className="rounded-md bg-surface-2 px-2.5 py-1 text-xs font-medium hover:bg-surface-3"
+                      onClick={ffmpegRetry}
+                    >
+                      {info?.ffmpegInstall?.state === 'failed' ? 'Try again' : 'Get ffmpeg'}
+                    </button>
                   ) : null}
                 </StatusRow>
                 <div className="border-t border-line">

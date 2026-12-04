@@ -58,6 +58,13 @@ export class LibraryController {
     return this.library.settingsSave(body);
   }
 
+  /** Downloads Kage's own ffmpeg now (Settings' Retry); progress is in GET server. */
+  @Post('settings/ffmpeg/install')
+  @UseGuards(AdminGuard)
+  ffmpegInstall() {
+    return this.library.ffmpegInstall();
+  }
+
   @Post('settings/tmdb/test')
   @UseGuards(AdminGuard)
   tmdbTest(@Body() body: { tmdbApiKey?: string }) {
