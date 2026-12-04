@@ -65,7 +65,9 @@ COPY="$UPD/Applications/Kage Server.app"
 ditto "$APP" "$COPY"
 before="$(stat -f %i "$COPY")"
 from_node="$(limit 30 "$COPY/Contents/Resources/kage/node/node" -e "console.log(require('path').resolve(process.execPath, '../../../../..'))")"
-[ "$from_node" = "$COPY" ] && pass "the server finds its app from node's path" || fail "the server finds its app from node's path"
+# node gives the resolved path (the temporary folder is under /var, a link to /private/var).
+real_copy="$(cd "$UPD/Applications" && pwd -P)/Kage Server.app"
+[ "$from_node" = "$real_copy" ] && pass "the server finds its app from node's path"   || fail "the server finds its app from node's path" "$(echo "$from_node" | sed "s#$UPD#<tmp>#; s#$(cd "$UPD" && pwd -P)#<tmp>#")"
 (cd "$KAGE/server" && "$NODE" -e "process.stdout.write(require('./dist/platform/install').MAC_UPDATE_SCRIPT)") > "$UPD/update.sh"
 cp "$DMG" "$UPD/new.dmg"  # a file of its own: the disk image above is still open
 sleep 600 &
