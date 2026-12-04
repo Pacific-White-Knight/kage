@@ -1,12 +1,11 @@
-import type { IMediaFile, IMovieCard } from '@media-ninja/shared';
+import type { IMovieCard } from '@media-ninja/shared';
 import { ReactNode, useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { fade, glow, img } from '../lib/art';
 import { minutes } from '../lib/format';
-import { bestFile, fileLabel, hdrName, playFile, progressOf, resumeAt } from '../lib/play';
+import { bestFile, fileLabel, playFile, progressOf, resumeAt } from '../lib/play';
 import { invalidate, useQuery } from '../lib/query';
-import { F } from '../ui/Focusable';
 import { CheckIcon, PlayIcon, PlusIcon, TrailerIcon } from '../ui/icons';
 import { SidePicker, toast, TrailerOverlay } from '../ui/overlays';
 import { Btn, Failed, Loading, PersonCard, PosterCard, Row, SquareCard } from '../ui/parts';
@@ -56,29 +55,6 @@ export const TitleHero = ({ seed, backdrop, kicker, title, meta, overview, credi
         <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>{buttons}</div>
       </div>
     </>
-  );
-};
-
-/** The file's facts (what's playing from where). */
-export const FileFacts = ({ file }: { file: IMediaFile }) => {
-  const rows: Array<[string, string]> = [
-    ['Version', fileLabel(file)],
-    ['Video', [file.videoCodec?.toUpperCase(), file.width && file.height ? `${file.width}×${file.height}` : '', hdrName(file.hdrKind) || 'SDR'].filter(Boolean).join(' · ')],
-    ['Audio', (file.audioTracks?.length ? file.audioTracks.map((t) => [t.language?.toUpperCase(), t.codec.toUpperCase(), t.channelLayout].filter(Boolean).join(' ')).slice(0, 3).join(', ') : file.audioCodecs.join(', ').toUpperCase()) || '—'],
-    ['File', file.path || `${file.folder}/${file.basename}`],
-  ];
-  return (
-    <section style={{ position: 'relative', padding: '56px 96px 0' }}>
-      <h2 className="display" style={{ margin: '0 0 20px', fontSize: 36 }}>File</h2>
-      <div style={{ maxWidth: 1400, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {rows.map(([key, val]) => (
-          <div key={key} style={{ display: 'flex', gap: 32, alignItems: 'baseline' }}>
-            <span className="t4" style={{ width: 180, flexShrink: 0, fontSize: 22 }}>{key}</span>
-            <span className="mono t2" style={{ fontSize: 21, overflowWrap: 'anywhere', minWidth: 0 }}>{val}</span>
-          </div>
-        ))}
-      </div>
-    </section>
   );
 };
 
@@ -206,12 +182,6 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
           </Row>
         ) : null}
 
-        {file ? <FileFacts file={file} /> : null}
-        {files.length > 1 ? (
-          <div style={{ position: 'relative', display: 'flex', margin: '28px 96px 0' }}>
-            <F k="file-version" onOk={() => setPicker(true)} className="btn sm">Change version</F>
-          </div>
-        ) : null}
       </div>
 
       {trailer && m.trailerKey ? <TrailerOverlay trailerKey={m.trailerKey} title={m.title} onClose={closeTrailer} /> : null}
