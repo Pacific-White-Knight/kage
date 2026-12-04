@@ -8,6 +8,7 @@ import { SearchSourcesSettings } from '../components/SearchSourcesSettings';
 import { LiveTvSettings } from '../components/LiveTvSettings';
 import { Menu } from '../components/Menu';
 import { DesktopServerCard } from '../components/DesktopServerCard';
+import { UpdatesCard } from '../components/UpdatesCard';
 import { desktopPlaybackAvailable, PlaybackSettings } from '../components/PlaybackSettings';
 import { hourLabel, LibraryBar, libraryBarShown, RunTicks, taskStatusLine } from '../components/TaskRuns';
 import { Toggle } from '../components/Toggle';
@@ -1100,6 +1101,7 @@ export const SettingsPage = () => {
                   ↻ Recheck
                 </button>
               </div>
+              <UpdatesCard />
               <DesktopServerCard />
               <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
                 <StatusRow

@@ -1330,3 +1330,27 @@ export interface ILiveTvChannels {
   /** Changes whenever the stored guide does: drop programs loaded before. */
   guideVersion: string;
 }
+
+/**
+ * The newest release's apps, as the server hands them out (GET /api/updates/apps, no sign-in;
+ * server/src/updates). `url` is on the server, which keeps a copy of each file.
+ */
+export interface IAppRelease {
+  app: 'desktop' | 'kage-mobile' | 'kageamp';
+  name: string;
+  /** "0.1.7"; Android: "1.1.0 (29937830)". */
+  version: string;
+  /** Android: compared with the installed app's versionCode. */
+  versionCode: number | null;
+  sha256: string | null;
+  size: number | null;
+  url: string;
+  /** The server has the file (it fetches each new release's files as soon as it sees them). Older servers leave it out. */
+  ready?: boolean;
+}
+
+export interface IAppReleases {
+  server: { version: string | null };
+  checkedAt: number | null;
+  apps: IAppRelease[];
+}

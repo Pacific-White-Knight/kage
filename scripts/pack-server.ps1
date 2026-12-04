@@ -41,6 +41,8 @@ Copy-Item -Recurse (Join-Path $repo 'server\assets') (Join-Path $stage 'server\a
 Copy-Item (Join-Path $repo 'server\package.json') (Join-Path $stage 'server\package.json')
 Copy-Item -Recurse (Join-Path $repo 'web\dist') (Join-Path $stage 'web\dist')
 Copy-Item -Recurse (Join-Path $repo 'kage-tv\dist') (Join-Path $stage 'kage-tv\dist')
+# What's new: the server shows the notes that came with it (server/src/updates/release-notes.service.ts).
+Copy-Item -Recurse (Join-Path $repo 'release-notes') (Join-Path $stage 'release-notes')
 $commit = (git -C $repo rev-parse --short HEAD 2>$null)
 Set-Content -Encoding utf8 (Join-Path $stage 'VERSION.txt') "Kage Server $Version ($commit)"
 

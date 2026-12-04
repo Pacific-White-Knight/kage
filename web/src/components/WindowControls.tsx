@@ -54,7 +54,7 @@ const Btn = ({
 
 /**
  * Minimise / maximise / close for the frameless desktop windows, sized for the 64px top bar.
- * `overVideo`: the video player's bar, lighter icons and divider so they read over the picture;
+ * `overVideo`: the video player's bar, lighter icons and no divider so they read over the picture;
  * `floating`: pinned to the window's top-right corner.
  */
 export const WindowControls = ({ floating = false, overVideo = false }: { floating?: boolean; overVideo?: boolean }) => {
@@ -64,7 +64,7 @@ export const WindowControls = ({ floating = false, overVideo = false }: { floati
   if (!api || fullscreen) return null;
   const place = floating
     ? 'fixed right-0 top-0 z-[60] h-16'
-    : `ml-1 shrink-0 border-l pl-3 ${overVideo ? 'border-white/[0.12]' : 'border-surface-2'}`;
+    : `ml-1 shrink-0 pl-3 ${overVideo ? '' : 'border-l border-surface-2'}`;
   return (
     <div className={`mn-no-drag flex self-stretch ${place}`}>
       <Btn overVideo={overVideo} title="Minimise" onClick={() => { void api.minimize(); }}>

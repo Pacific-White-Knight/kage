@@ -4,7 +4,7 @@
  * kage-mobile/dist/. Usage: npm run build:apk [-- --clean] [-- --aab]
  *   --clean  regenerate android/ (after app.json, plugin or native dependency changes)
  *   --aab    also build the Play Store bundle (dist/kage-<version>.aab)
- * Bump app.json version / versionCode by hand for now (no release script yet).
+ * Bump app.json's version by hand for now (no release script yet); the versionCode is stamped below.
  *
  * Windows notes:
  * - CMake 3.22's bundled ninja can't handle paths over 260 chars, which react-native-worklets
@@ -57,6 +57,16 @@ if (staleSigning) console.log('android/ has an older signing setup: regenerating
 if (clean || staleSigning || !fs.existsSync(androidDir)) {
   run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], root);
 }
+
+// The versionCode is minutes since 1970, as the release workflow stamps it into app.json before it
+// builds: every build, local or released, is newer than the ones before. Android won't install an
+// older one over a newer one, and the in-app update (src/lib/app-update.ts) offers only newer ones.
+// A local build (app.json still has its small hand-set number) gets the current minute.
+const appCode = Number(JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.android.versionCode) || 1;
+// KAGE_VERSION_CODE sets it outright (to try the in-app update with a build that counts as old).
+const versionCode = Number(process.env.KAGE_VERSION_CODE) || (appCode > 10_000_000 ? appCode : Math.floor(Date.now() / 60_000));
+fs.writeFileSync(gradleFile, fs.readFileSync(gradleFile, 'utf8').replace(/versionCode \d+/, `versionCode ${versionCode}`));
+console.log(`versionCode ${versionCode}`);
 
 const forward = (p) => p.replace(/\\/g, '/');
 fs.writeFileSync(

@@ -11,6 +11,7 @@ import { useVideoDock } from '../store/video-dock';
 import { MusicPlayer } from './MusicPlayer';
 import { SpokenPlayer } from './SpokenPlayer';
 import { TaskStatus } from './TaskStatus';
+import { WhatsNew } from './ReleaseNotes';
 import { UserMenu } from './UserMenu';
 import { WindowControls } from './WindowControls';
 
@@ -247,6 +248,7 @@ export const Layout = () => {
       {playing ? (skipStep ? null : <Outlet />) : chrome}
       {videoFileId ? <VideoPlayerPage fileId={videoFileId} startSeconds={videoStart} mini={videoMini} /> : null}
       <ClipboardGrabber />
+      {playing || videoFileId ? null : <WhatsNew />}
     </>
   );
 };

@@ -177,7 +177,7 @@ bulk. **Fix match** on any title re-points it. Files ffprobe can't read show up 
 | **Kage** desktop | Windows | The web UI in Electron, with mpv playing every file directly | [desktop-electron/README.md](desktop-electron/README.md) |
 | **Kage** mobile | Android (iOS later) | Movies and TV for phones and tablets; direct play with ExoPlayer, downloads | [kage-mobile/README.md](kage-mobile/README.md) |
 | **KageAmp** | Android | Music and audiobooks, Plexamp style; Android Auto, offline | [kageamp/README.md](kageamp/README.md) |
-| **Kage** TV | LG webOS | Packaged TV app | Planned: [kage-tv/PLAN.md](kage-tv/PLAN.md) |
+| **Kage** TV | Browser at `/tv`, desktop Big Picture | The 10-foot UI (remote, gamepad); packaged webOS / Tizen apps planned | [kage-tv/PLAN.md](kage-tv/PLAN.md) |
 
 **Desktop** (Windows): `npm run setup:desktop` once (installs its packages and downloads mpv),
 then `npm run dev:desktop` to run it, or `npm run pack:desktop` to build
@@ -200,8 +200,26 @@ app: `Kage-Server-Setup.exe` (the server, see [Kage Server installer](#kage-serv
 [Release apps](.github/workflows/release.yml) workflow builds an app when a push to `main` changes
 it (or when it's run by hand from the Actions tab) and keeps only the newest release. Desktop
 builds are numbered `<major>.<minor>.<run>`. Android builds use the minutes since 1970 as their
-version code, so each one installs over the last. The Android builds need the release key as
-organization secrets (listed at the top of the workflow).
+version code, so each one installs over the last (local `npm run build:apk` builds stamp the
+current minute too). The Android builds need the release key as organization secrets (listed at
+the top of the workflow).
+
+**Updates.** The server reads the newest release's `versions.json` every 6 hours
+(`server/src/updates/`); `KAGE_UPDATE_FEED` points it at another release folder and
+`KAGE_UPDATE_CHECK=0` turns the check off.
+- **Server:** Settings > Server shows its version and the newest one. A server from the Kage Server
+  installer updates itself: **Install update** downloads the installer (checked against its SHA-256),
+  waits until nothing is playing, recording or about to record (**Install now** skips the wait),
+  then runs it silently; the tray app stops and starts the server around it. The next start notes
+  in the activity log whether it took. A server run from source (`npm run server:deploy`) or in
+  Docker only says that a release is newer.
+- **Apps:** they update from the server, not from GitHub, so devices that reach it over the LAN or
+  Tailscale need nothing else. `GET /api/updates/apps` lists the newest versions, and
+  `/api/updates/apps/<app>/download` serves the file from a copy the server fetches once. The
+  desktop app downloads a newer installer in the background, then asks to restart when nothing is
+  playing (or from its tray menu) and installs silently. The Android apps show an update banner;
+  **Update** downloads the APK and opens Android's installer, which asks once for permission to
+  install apps from Kage. Development runs of the desktop app don't update.
 
 ## Configuration
 
@@ -386,6 +404,9 @@ it.
 - `tasks`: scheduled tasks; intro / credits / recap detection (fingerprints and frame matching).
 - `download`: file-host downloads, extraction, the inbox, search sites.
 - `auth`, `activity`: accounts, sessions, rate limiting, the activity log.
+- `livetv`: Live TV sources and guides, the stream relay and remux, and the recorder.
+- `updates`: the newest release, the server's self-update, and the apps' updates (see
+  [Updates](#the-apps)).
 
 ### Web player engines (`web/src/player/`)
 

@@ -13,6 +13,7 @@ import { AppModule } from './app.module';
 import { originIsTrusted } from './common/network';
 import { appConfigResolved } from './config/app-config';
 import { dataDirEnsure } from './config/data-dir';
+import { mediaActivityMiddleware } from './updates/media-activity';
 import { discoveryStart } from './config/discovery';
 
 /** server/package.json's version (dist/main.js sits in server/dist). */
@@ -35,6 +36,8 @@ async function bootstrap() {
   const config = appConfigResolved();
 
   app.use(cookieParser());
+  // When something last streamed: a self-update waits for a quiet moment (updates.service.ts).
+  app.use(mediaActivityMiddleware);
   app.use(compression({
     filter: (req, res) => {
       if (req.headers.accept === 'text/event-stream') return false;

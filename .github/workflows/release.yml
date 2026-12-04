@@ -129,8 +129,12 @@ jobs:
           ./scripts/pack-server.ps1 -Version $version
           $out = New-Item -ItemType Directory -Force release-out
           Copy-Item release/Kage-Server-Setup.exe (Join-Path $out 'Kage-Server-Setup.exe')
+          # sha256 and size: servers that update themselves check the download against them.
+          $exe = Get-Item (Join-Path $out 'Kage-Server-Setup.exe')
+          $sha = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
           @{ server = @{ name = 'Kage Server (Windows)'; file = 'Kage-Server-Setup.exe'; version = $version;
-                         commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+                         commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }};
+                         sha256 = $sha; size = $exe.Length } } |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'server.version.json')
       - uses: actions/upload-artifact@v7
         with:
@@ -164,8 +168,11 @@ jobs:
           ./scripts/pack.ps1 -Version $version
           $out = New-Item -ItemType Directory -Force ../release-out
           Copy-Item "dist/Kage-Setup-$version.exe" (Join-Path $out 'Kage-Setup.exe')
+          $exe = Get-Item (Join-Path $out 'Kage-Setup.exe')
+          $sha = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
           @{ desktop = @{ name = 'Kage for Windows'; file = 'Kage-Setup.exe'; version = $version;
-                          commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+                          commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }};
+                          sha256 = $sha; size = $exe.Length } } |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'desktop.version.json')
       - uses: actions/upload-artifact@v7
         with:
@@ -252,10 +259,17 @@ jobs:
           mkdir -p ../release-out
           cp "$apk" "../release-out/$ASSET"
           node -e '
-            const j = JSON.parse(require("fs").readFileSync("app.json", "utf8"));
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
             const [app, name, file, sha, run] = process.argv.slice(1);
-            const entry = { name, file, version: `${j.expo.version} (${j.expo.android.versionCode})`, commit: sha.slice(0, 7), run: Number(run) };
-            require("fs").writeFileSync(`../release-out/${app}.version.json`, JSON.stringify({ [app]: entry }));
+            // versionCode, sha256 and size: the apps update themselves from these (through the server).
+            const bytes = fs.readFileSync(`../release-out/${file}`);
+            const entry = {
+              name, file, version: `${j.expo.version} (${j.expo.android.versionCode})`, versionCode: j.expo.android.versionCode,
+              commit: sha.slice(0, 7), run: Number(run),
+              sha256: require("crypto").createHash("sha256").update(bytes).digest("hex"), size: bytes.length,
+            };
+            fs.writeFileSync(`../release-out/${app}.version.json`, JSON.stringify({ [app]: entry }));
           ' "$APP" "$NAME" "$ASSET" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v7
         with:
@@ -279,6 +293,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # Release notes (release-notes/, one file per change; its README says how to write one):
+      # published as release-notes.json, which servers read to say what an update brings.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            release-notes
+            server/scripts/release-notes-json.ts
+            server/src/updates/release-notes.ts
+          sparse-checkout-cone-mode: false
+          path: repo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v8
         with:
           pattern: app-*
@@ -296,6 +323,13 @@ jobs:
           prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           if [ -n "$prev" ]; then
             gh release download "$prev" --dir assets --pattern '*.exe' --pattern '*.apk' --pattern 'versions.json' || true
+            gh release download "$prev" --dir prev --pattern 'release-notes.json' || true
+          fi
+          node repo/server/scripts/release-notes-json.ts repo/release-notes > assets/release-notes.json
+          node repo/server/scripts/release-notes-json.ts repo/release-notes --new prev/release-notes.json --markdown > new-notes.md
+          # A build that changed an app but brings no note goes out unannounced (CLAUDE.md, "Release notes").
+          if [ ! -s new-notes.md ]; then
+            echo "::warning title=No release notes::This build has no new note in release-notes/. If people will notice the change, add one (the /release-note skill drafts it); it goes out with the next build."
           fi
           [ -f assets/versions.json ] || echo '{}' > assets/versions.json
           cp "${new[@]}" assets/
@@ -305,6 +339,13 @@ jobs:
           {
             echo "Built from ${GITHUB_SHA::7}. Only the newest release is kept; the links below always point to it."
             echo
+            if [ -s new-notes.md ]; then
+              echo "## What's new"
+              echo
+              cat new-notes.md
+              echo "Every release note is kept in the repository's [release-notes](https://github.com/$GITHUB_REPOSITORY/tree/main/release-notes) folder."
+              echo
+            fi
             echo "| App | Download | Version | Built from |"
             echo "|---|---|---|---|"
             jq -r --argjson run "$GITHUB_RUN_NUMBER" --arg repo "$GITHUB_REPOSITORY" '
@@ -317,7 +358,7 @@ jobs:
             echo "The APKs install over earlier Kage release builds (same signing key)."
           } > notes.md
 
-          files=(assets/*.exe assets/*.apk assets/versions.json)
+          files=(assets/*.exe assets/*.apk assets/versions.json assets/release-notes.json)
           tag="build-${GITHUB_RUN_NUMBER}"
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true   # re-run of this run
           gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
