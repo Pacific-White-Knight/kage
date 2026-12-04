@@ -38,6 +38,12 @@ interface ICapture {
   /** ffmpeg runs that wrote nothing at all, in a row. */
   emptyRuns: number;
   stopping: boolean;
+  /**
+   * An ffmpeg run is being started (finding ffmpeg and the channel takes a moment). Without this,
+   * the tick's "start dropped captures again" pass saw no process yet and started a second run,
+   * and both wrote into the same file: playback stuttered, repeated audio and froze.
+   */
+  starting: boolean;
 }
 
 /** "Some Title: Part 2 / Ep" → a name Windows accepts. */
@@ -451,7 +457,7 @@ export class LiveRecorderService implements OnModuleInit, OnModuleDestroy {
           void this.finish(id);
           continue;
         }
-        if (!capture.proc && Date.now() >= capture.retryAt) {
+        if (!capture.proc && !capture.starting && Date.now() >= capture.retryAt) {
           const row = await this.recordings.findOneBy({ id });
           if (row) this.spawnCapture(row, capture);
         }
@@ -513,17 +519,30 @@ export class LiveRecorderService implements OnModuleInit, OnModuleDestroy {
     row.error = null;
     row.recordedAt ??= Date.now();
     await this.recordings.save(row);
-    const capture: ICapture = { proc: null, out: null, stopAt, retryAt: 0, emptyRuns: 0, stopping: false };
+    const capture: ICapture = { proc: null, out: null, stopAt, retryAt: 0, emptyRuns: 0, stopping: false, starting: false };
     this.captures.set(row.id, capture);
     this.logger.log(`Recording started (${this.captures.size} running)`);
     this.spawnCapture(row, capture);
   }
 
-  /** One ffmpeg run, appended to the recording's file (MPEG-TS joins end to end). */
+  /** One ffmpeg run, appended to the recording's file (MPEG-TS joins end to end). Never two at once. */
   private spawnCapture(row: LiveTvRecording, capture: ICapture) {
+    if (capture.proc || capture.starting || capture.stopping) return;
+    capture.starting = true;
     void (async () => {
-      const binary = (await this.ffmpeg.resolve()).ffmpeg;
-      const channel = await this.channels.findOneBy({ id: row.channelId });
+      let binary: string | null | undefined;
+      let channel: LiveTvChannel | null;
+      try {
+        binary = (await this.ffmpeg.resolve()).ffmpeg;
+        channel = await this.channels.findOneBy({ id: row.channelId });
+      } catch (err) {
+        capture.starting = false;
+        capture.retryAt = Date.now() + RETRY_MS;
+        this.logger.warn(`Starting a recording's capture failed: ${err instanceof Error ? err.message : err}`);
+        return;
+      }
+      capture.starting = false;
+      if (capture.stopping || capture.proc) return;
       if (!binary || !channel) {
         capture.stopping = true;
         this.captures.delete(row.id);

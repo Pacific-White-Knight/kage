@@ -36,9 +36,11 @@ img { display: block; }
 html.native-video, html.native-video body, html.native-video #root,
 html.native-video .stage-outer, html.native-video .stage { background: transparent !important; }
 
-.stage-outer { position: fixed; inset: 0; background: #000; overflow: hidden; }
-.stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; background: var(--bg); overflow: hidden; }
+.stage-outer { position: fixed; inset: 0; background: var(--bg); overflow: hidden; }
+.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; width: 1920px; height: 1080px; background: var(--bg); overflow: hidden; }
 .stage.no-cursor, .stage.no-cursor * { cursor: none !important; }
+.edge-guard { position: absolute; background: var(--bg); pointer-events: none; }
+html.native-video .edge-guard { display: none; }
 /* Focus as a gold ring, not a fill: for things with video under them (the guide's preview tile). */
 .focus-ring[data-f] { background: transparent !important; color: var(--tx) !important; }
 .layer { position: absolute; inset: 0; }

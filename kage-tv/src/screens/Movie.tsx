@@ -1,14 +1,14 @@
 import type { IMediaFile, IMovieCard } from '@media-ninja/shared';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';
-import { glow, img } from '../lib/art';
+import { fade, glow, img } from '../lib/art';
 import { minutes } from '../lib/format';
 import { bestFile, fileLabel, hdrName, playFile, progressOf, resumeAt } from '../lib/play';
 import { invalidate, useQuery } from '../lib/query';
 import { F } from '../ui/Focusable';
-import { CheckIcon, PlayIcon, PlusIcon } from '../ui/icons';
-import { SidePicker, toast } from '../ui/overlays';
+import { CheckIcon, PlayIcon, PlusIcon, TrailerIcon } from '../ui/icons';
+import { SidePicker, toast, TrailerOverlay } from '../ui/overlays';
 import { Btn, Failed, Loading, PersonCard, PosterCard, Row, SquareCard } from '../ui/parts';
 import { ScreenProps } from './types';
 
@@ -29,6 +29,9 @@ export const Scores = ({ scores }: { scores: IMovieCard['scores'] }) => (
   </>
 );
 
+/** How much of the picture shows: dark at the left and the bottom, where the text sits. */
+const HERO_FADE = ['linear-gradient(90deg,#0000 0%,#0000001a 34%,#000c 70%)', 'linear-gradient(0deg,#0000 8%,#000 55%)'];
+
 /** Backdrop, kicker, big title, meta, overview, credits and buttons: the top of a title page. */
 export const TitleHero = ({ seed, backdrop, kicker, title, meta, overview, credits, buttons }: {
   seed: string; backdrop?: string | null; kicker: ReactNode; title: string; meta: ReactNode; overview?: string | null; credits: Array<[string, string]>; buttons: ReactNode;
@@ -36,21 +39,21 @@ export const TitleHero = ({ seed, backdrop, kicker, title, meta, overview, credi
   const url = img(backdrop, 1920);
   return (
     <>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1080, background: glow(seed) }}>
+      {/* Faded into the page by a mask, not a dark layer on top: scaled, the two layers' shared edges let a hairline of picture through. */}
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1080, background: glow(seed), ...fade(HERO_FADE) }}>
         {url ? <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1080, background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0De6 34%,#0B0B0D33 70%),linear-gradient(0deg,#0B0B0D 8%,#0B0B0D00 55%)' }} />
-      <div style={{ position: 'relative', padding: '150px 96px 0', width: 1180, display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ position: 'relative', padding: '104px 96px 0', width: 1180, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}><span className="kicker">{kicker}</span></div>
-        <h1 className="display" style={{ margin: 0, fontSize: 104, lineHeight: 0.95, letterSpacing: '-0.03em', textWrap: 'balance' } as React.CSSProperties}>{title}</h1>
-        <div className="mono t2" style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap', fontSize: 22 }}>{meta}</div>
-        {overview ? <p className="t2 clamp3" style={{ margin: 0, fontSize: 28, lineHeight: 1.45, maxWidth: 920 }}>{overview}</p> : null}
+        <h1 className="display" style={{ margin: 0, fontSize: 76, lineHeight: 1, letterSpacing: '-0.03em', textWrap: 'balance' } as React.CSSProperties}>{title}</h1>
+        <div className="mono t2" style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap', fontSize: 20 }}>{meta}</div>
+        {overview ? <p className="t2 clamp3" style={{ margin: 0, fontSize: 24, lineHeight: 1.45, maxWidth: 900 }}>{overview}</p> : null}
         {credits.length ? (
-          <div className="t3" style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 22, maxWidth: 920 }}>
+          <div className="t3" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 20, maxWidth: 900 }}>
             {credits.map(([label, names]) => <div key={label} className="ellip"><span className="t4">{label}</span>{'  '}{names}</div>)}
           </div>
         ) : null}
-        <div style={{ display: 'flex', gap: 20, marginTop: 16 }}>{buttons}</div>
+        <div style={{ display: 'flex', gap: 20, marginTop: 8 }}>{buttons}</div>
       </div>
     </>
   );
@@ -86,6 +89,9 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
   const collection = useQuery(`movie:${id}:collection`, () => api.movieCollection(id), { staleMs: 600_000 });
   const [fileId, setFileId] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
+  const [trailer, setTrailer] = useState(false);
+
+  const closeTrailer = useCallback(() => setTrailer(false), []);
 
   if (movie.loading) return <Loading />;
   const m = movie.data;
@@ -146,6 +152,7 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
               ) : (
                 <Btn k="det-play" auto primary icon={<PlayIcon size={24} />} onOk={() => play(0)}>Play</Btn>
               )}
+              {m.trailerKey ? <Btn k="det-trailer" icon={<TrailerIcon size={24} />} onOk={() => setTrailer(true)}>Trailer</Btn> : null}
               <Btn k="det-watched" icon={watched ? <CheckIcon size={24} /> : <PlusIcon size={24} />} onOk={() => void toggleWatched()}>{watched ? 'Watched' : 'Mark watched'}</Btn>
               {files.length > 1 && file ? (
                 <Btn k="det-version" style={{ fontSize: 22 }} onOk={() => setPicker(true)}>{fileLabel(file, true)}</Btn>
@@ -160,7 +167,7 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
         ) : null}
 
         {cast.length ? (
-          <Row title="Cast" style={{ position: 'relative', paddingTop: 88 }}>
+          <Row title="Cast" style={{ position: 'relative', paddingTop: 48 }}>
             {cast.slice(0, 20).map((c, i) => (
               <PersonCard key={`${c.name}-${i}`} k={`cast-${i}`} name={c.name} role={c.role} photo={c.photoUrl} onOk={() => go('person', { tmdbId: c.id ?? null, name: c.name })} />
             ))}
@@ -207,6 +214,7 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
         ) : null}
       </div>
 
+      {trailer && m.trailerKey ? <TrailerOverlay trailerKey={m.trailerKey} title={m.title} onClose={closeTrailer} /> : null}
       {picker ? (
         <SidePicker
           title="Version"

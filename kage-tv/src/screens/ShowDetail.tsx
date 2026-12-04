@@ -1,12 +1,12 @@
 import type { IEpisode, ISeason, ISeriesCard } from '@media-ninja/shared';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { epCode, minutes, plural } from '../lib/format';
 import { bestFile, playFile, progressOf, resumeAt } from '../lib/play';
 import { useQuery } from '../lib/query';
-import { PlayIcon } from '../ui/icons';
-import { toast } from '../ui/overlays';
+import { PlayIcon, TrailerIcon } from '../ui/icons';
+import { toast, TrailerOverlay } from '../ui/overlays';
 import { Btn, Chip, Failed, Loading, PersonCard, PosterCard, Row, WideCard } from '../ui/parts';
 import { Scores, TitleHero } from './Movie';
 import { ScreenProps } from './types';
@@ -48,6 +48,8 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
   const show = useQuery(`show:${id}`, () => api.show(id), { staleMs: 15_000 });
   const similar = useQuery(`show:${id}:similar`, () => api.seriesSimilar(id), { staleMs: 600_000 });
   const [picked, setPicked] = useState<number | null>(params.season ?? null);
+  const [trailer, setTrailer] = useState(false);
+  const closeTrailer = useCallback(() => setTrailer(false), []);
 
   if (show.loading) return <Loading />;
   const s = show.data;
@@ -84,18 +86,24 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
             ...(cast.length ? [['Starring', cast.slice(0, 3).map((c) => c.name).join(', ')] as [string, string]] : []),
             ...(creators.length ? [['Created by', creators.join(', ')] as [string, string]] : []),
           ]}
-          buttons={next ? (
+          buttons={(
             <>
-              <Btn k="det-play" auto primary icon={<PlayIcon size={24} />} onOk={() => play(s, next.season, next.episode, start)}>
-                {start > 0 ? `Resume ${nextCode}` : `Play ${nextCode}`}
-              </Btn>
-              {start > 0 ? <Btn k="det-restart" onOk={() => play(s, next.season, next.episode, 0)}>From the start</Btn> : null}
+              {next ? (
+                <>
+                  <Btn k="det-play" auto primary icon={<PlayIcon size={24} />} onOk={() => play(s, next.season, next.episode, start)}>
+                    {start > 0 ? `Resume ${nextCode}` : `Play ${nextCode}`}
+                  </Btn>
+                  {start > 0 ? <Btn k="det-restart" onOk={() => play(s, next.season, next.episode, 0)}>From the start</Btn> : null}
+                </>
+              ) : null}
+              {s.trailerKey ? <Btn k="det-trailer" auto={!next} icon={<TrailerIcon size={24} />} onOk={() => setTrailer(true)}>Trailer</Btn> : null}
+              {!next ? <span className="t3" style={{ fontSize: 24, alignSelf: 'center' }}>No episodes to play yet.</span> : null}
             </>
-          ) : <span className="t3" style={{ fontSize: 24 }}>No episodes to play yet.</span>}
+          )}
         />
 
         {season ? (
-          <section style={{ position: 'relative', paddingTop: 88 }}>
+          <section style={{ position: 'relative', paddingTop: 48 }}>
             <div style={{ margin: '0 96px 20px', display: 'flex', alignItems: 'baseline', gap: 20 }}>
               <h2 className="display" style={{ margin: 0, fontSize: 36 }}>{season.title || (season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`)}</h2>
               <span className="mono t4" style={{ fontSize: 20 }}>{plural(season.episodes.length, 'episode')}</span>
@@ -151,6 +159,7 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
           </Row>
         ) : null}
       </div>
+      {trailer && s.trailerKey ? <TrailerOverlay trailerKey={s.trailerKey} title={s.title} onClose={closeTrailer} /> : null}
     </div>
   );
 };

@@ -48,7 +48,7 @@ export const PersonScreen = ({ params }: ScreenProps<'person'>) => {
         <Art src={d?.photoUrl} width={280} seed={shownName} person label={shownName} initialsSize={96} style={{ width: 280, borderRadius: 12 }} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0, maxWidth: 1300 }}>
           <div className="kicker">{d?.knownFor || 'Person'}</div>
-          <h1 className="display" style={{ margin: 0, fontSize: 96, lineHeight: 0.95, letterSpacing: '-0.03em' }}>{shownName}</h1>
+          <h1 className="display" style={{ margin: 0, fontSize: 76, lineHeight: 1, letterSpacing: '-0.03em' }}>{shownName}</h1>
           <div className="mono t3" style={{ fontSize: 22 }}>{meta}</div>
           {d?.biography ? <p className="t2 clamp3" style={{ margin: 0, fontSize: 24, lineHeight: 1.45 }}>{d.biography}</p> : null}
         </div>

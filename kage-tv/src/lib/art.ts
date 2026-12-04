@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { api } from '../app/session';
 
 /** Artwork: server images at a size, and the design's tinted placeholders while they load or when there's none. */
@@ -26,4 +27,14 @@ export const img = (path: string | null | undefined, width: number) => {
   if (!path) return null;
   if (/^https?:\/\//i.test(path) && !path.startsWith(window.location.origin)) return path;
   return api.imageUrl(path, width);
+};
+
+/**
+ * Fades a picture into the page: each gradient's alpha is how much shows, and the gradients
+ * multiply. Used instead of a dark layer on top, whose edges, once scaled, let a hairline through.
+ */
+export const fade = (gradients: string[]): CSSProperties => {
+  const image = gradients.join(',');
+  const composite = gradients.map(() => 'intersect').join(',');
+  return { maskImage: image, WebkitMaskImage: image, maskComposite: composite, WebkitMaskComposite: gradients.map(() => 'source-in').join(',') } as CSSProperties;
 };

@@ -28,17 +28,19 @@ const STAGE_MAX_W = 3840;
  * (16:10, 4:3) is letterboxed. TVs are 16:9: exactly 1920×1080.
  */
 const fit = () => {
-  const de = document.documentElement;
-  const w = de.clientWidth || window.innerWidth;
-  const h = de.clientHeight || window.innerHeight;
-  const width = Math.round(Math.min(STAGE_MAX_W, Math.max(STAGE_W, (w / h) * STAGE_H))) || STAGE_W;
-  return { width, scale: Math.min(w / width, h / STAGE_H) || 1 };
+  const vv = window.visualViewport;
+  const w = vv?.width || document.documentElement.clientWidth || window.innerWidth;
+  const h = vv?.height || document.documentElement.clientHeight || window.innerHeight;
+  const width = Math.min(STAGE_MAX_W, Math.max(STAGE_W, (w / h) * STAGE_H)) || STAGE_W;
+  const scale = Math.min(w / width, h / STAGE_H) || 1;
+  const dpr = window.devicePixelRatio || 1;
+  return { width, scale, x: (w - width * scale) / 2, y: (h - STAGE_H * scale) / 2, edge: Number.isInteger(dpr) ? 0 : 1 / dpr };
 };
 
 /** The scaled stage (see `fit`), with the cursor hidden until the mouse moves. */
 const Stage = ({ children }: { children: ReactNode }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const [{ width, scale }, setFit] = useState(fit);
+  const [{ width, scale, x, y, edge }, setFit] = useState(fit);
   const [pointer, setPointer] = useState(false);
 
   useLayoutEffect(() => {
@@ -50,7 +52,7 @@ const Stage = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const refit = () => setFit((prev) => {
       const next = fit();
-      return next.width === prev.width && next.scale === prev.scale ? prev : next;
+      return next.width === prev.width && next.scale === prev.scale && next.x === prev.x && next.y === prev.y && next.edge === prev.edge ? prev : next;
     });
     window.addEventListener('resize', refit);
     const ro = new ResizeObserver(refit);
@@ -68,11 +70,20 @@ const Stage = ({ children }: { children: ReactNode }) => {
       <div
         ref={ref}
         className={`stage${pointer ? '' : ' no-cursor'}`}
-        style={{ width, transform: `translate(-50%,-50%) scale(${scale})` }}
+        style={{ width, transform: `translate(${x}px,${y}px) scale(${scale})` }}
         onMouseMove={pointer ? (e) => focus.hover(e.target) : undefined}
       >
         {children}
       </div>
+      {/* At a fractional Windows scale Chromium rounds the window up to whole CSS pixels (a 5120-pixel
+          screen at 150% is laid out 3414 wide, not 3413.33): the device column past the screen's
+          edge showed at the other edge, a line of whatever the page had there. Page colour there. */}
+      {edge ? (
+        <>
+          <div className="edge-guard" style={{ top: 0, right: 0, bottom: 0, width: edge }} />
+          <div className="edge-guard" style={{ left: 0, right: 0, bottom: 0, height: edge }} />
+        </>
+      ) : null}
     </div>
   );
 };

@@ -19,6 +19,14 @@ export const NextIcon = ({ size }: P) => <S size={size} fill><rect x="16.6" y="5
 export const HeartIcon = ({ size, filled }: P & { filled?: boolean }) => (
   <svg width={size ?? 24} height={size ?? 24} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z" /></svg>
 );
+/** A film frame (sprocket edges) with a play triangle: Trailer. */
+export const TrailerIcon = ({ size }: P) => (
+  <S size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4" />
+    <path d="M10.5 9.6v4.8l3.8-2.4z" fill="currentColor" strokeWidth={1.2} />
+  </S>
+);
 export const CheckIcon = ({ size }: P) => <S size={size} width={2.4}><path d="M5 12.5l4.5 4.5L19 7" /></S>;
 export const PlusIcon = ({ size }: P) => <S size={size} width={2.2}><path d="M12 5v14M5 12h14" /></S>;
 export const SearchIcon = ({ size }: P) => <S size={size} width={2}><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></S>;

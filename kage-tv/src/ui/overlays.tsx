@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useLayoutEffect } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { focus } from '../nav/focus';
 import { useAction } from '../nav/input';
@@ -119,6 +119,63 @@ export const Hints = ({ fallback, hidden }: { fallback: Hint[]; hidden?: boolean
       {hints.map(([key, label]) => (
         <div key={key + label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span className="hint-key">{key}</span>{label}</div>
       ))}
+    </div>
+  );
+};
+
+// ---- Trailer ----
+
+/** What the server's trailer page (`/api/trailer-embed`) reports: `{ source: 'kage-trailer', event, code? }`. */
+const trailerEvent = (data: unknown): { event: string; code?: number } | null => {
+  try {
+    const row = typeof data === 'string' ? JSON.parse(data) : data;
+    return row && row.source === 'kage-trailer' ? row : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A title's YouTube trailer, full screen, played by the server's trailer page (YouTube needs a real
+ * http page address, which a packaged TV app doesn't have). Back closes it, and so does its end.
+ */
+export const TrailerOverlay = ({ trailerKey, title, onClose }: { trailerKey: string; title: string; onClose: () => void }) => {
+  useModal(onClose);
+  useHints([]);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [failed, setFailed] = useState<number | null>(null);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const row = trailerEvent(e.data);
+      if (!row) return;
+      if (row.event === 'error') setFailed(row.code ?? 0);
+      else onClose();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [onClose]);
+  return (
+    <div data-modal="1" style={{ position: 'absolute', inset: 0, zIndex: 60, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {failed === null ? (
+        <iframe
+          ref={frame}
+          title={`${title} trailer`}
+          src={`/api/trailer-embed?v=${encodeURIComponent(trailerKey)}`}
+          allow="autoplay; encrypted-media; fullscreen"
+          tabIndex={-1}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+        />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 32, maxWidth: 900, textAlign: 'center' }}>
+          <div className="t2" style={{ fontSize: 30, lineHeight: 1.4 }}>
+            {failed === 101 || failed === 150 ? "The studio doesn't allow this trailer to play outside YouTube." : 'This trailer is no longer available.'}
+          </div>
+          <F k="trailer-close" auto onOk={onClose} className="btn">Close</F>
+        </div>
+      )}
+      {/* Something to hold the focus while it plays (Back or OK closes). */}
+      {failed === null ? <F k="trailer-playing" auto onOk={onClose} style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} /> : null}
     </div>
   );
 };

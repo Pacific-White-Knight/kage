@@ -1,7 +1,7 @@
 import type { IHistoryItem, IMovieCard, ISeriesCard } from '@media-ninja/shared';
 import { go } from '../app/router';
 import { api } from '../app/session';
-import { glow, img } from '../lib/art';
+import { fade, glow, img } from '../lib/art';
 import { epCode, leftText, minutes } from '../lib/format';
 import { playHistory, playLive, progressOf } from '../lib/play';
 import { useQuery } from '../lib/query';
@@ -37,9 +37,11 @@ const Hero = ({ item, movie, show }: { item?: IHistoryItem; movie?: IMovieCard; 
   const play = () => (item ? playHistory(item) : open());
   const backdropUrl = img(backdrop, 1920);
   return (
-    <section style={{ position: 'relative', height: 720, background: glow(title) }}>
-      {backdropUrl ? <img src={backdropUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
-      <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg,#0B0B0D 0%,#0B0B0Dcc 30%,#0B0B0D00 62%),linear-gradient(0deg,#0B0B0D 0%,#0B0B0D00 45%)' }} />
+    <section style={{ position: 'relative', height: 720 }}>
+      {/* Masked into the page (see TitleHero). */}
+      <div style={{ position: 'absolute', inset: 0, background: glow(title), ...fade(['linear-gradient(90deg,#0000 0%,#0003 30%,#000 62%)', 'linear-gradient(0deg,#0000 0%,#000 45%)']) }}>
+        {backdropUrl ? <img src={backdropUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+      </div>
       <div style={{ position: 'absolute', left: 96, bottom: 64, width: 900, display: 'flex', flexDirection: 'column', gap: 20 }}>
         <div className="kicker">{kicker}</div>
         <h1 className="display clamp2" style={{ margin: 0, fontSize: 112, lineHeight: 0.95, letterSpacing: '-0.03em' }}>{title}</h1>
