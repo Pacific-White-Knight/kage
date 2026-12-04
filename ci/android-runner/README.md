@@ -30,7 +30,7 @@ from Windows, and the runners can't reach Docker: no socket is mounted.
 | --- | --- |
 | `kage-android-runner_work-1`, `_work-2` | The checkout, the Node and Java the job installs (tool cache), and job temp files. |
 | `kage-android-runner_state-1`, `_state-2` | The runner's registration (`.runner`, `.credentials`). Delete it and the runner needs a new token. |
-| `kage-android-runner_gradle` | Gradle's downloads and build cache, shared by both runners. This is what saves the most time. |
+| `kage-android-runner_gradle-1`, `_gradle-2` | Gradle's downloads and caches. This is what saves the most time. One per runner: Gradle locks its cache between processes on one machine, which two containers aren't, so a shared one made a build time out waiting for the other ("Timeout waiting to lock journal cache"). |
 | `kage-android-runner_npm` | npm's download cache, shared. |
 
 ## Everyday commands
@@ -142,6 +142,6 @@ The repository is public. That's why these choices were made:
 - **Build out of disk**: the volumes grow with the Gradle cache.
   - See how big they are: `docker system df -v`.
   - Clear the Gradle cache (the next builds are slower):
-    `docker compose down; docker volume rm kage-android-runner_gradle; docker compose up -d`.
+    `docker compose down; docker volume rm kage-android-runner_gradle-1 kage-android-runner_gradle-2; docker compose up -d`.
 - **Something odd in a checkout**: each job cleans its checkout (`actions/checkout`). To start
   completely fresh, remove the work volumes the same way.

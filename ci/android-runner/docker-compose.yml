@@ -33,7 +33,7 @@ services:
     volumes:
       - work-1:/work
       - state-1:/runner-state
-      - gradle:/home/runner/.gradle
+      - gradle-1:/home/runner/.gradle
       - npm:/home/runner/.npm
 
   runner-2:
@@ -50,7 +50,7 @@ services:
     volumes:
       - work-2:/work
       - state-2:/runner-state
-      - gradle:/home/runner/.gradle
+      - gradle-2:/home/runner/.gradle
       - npm:/home/runner/.npm
 
 volumes:
@@ -59,6 +59,9 @@ volumes:
   work-2:
   state-1:
   state-2:
-  # Shared: Gradle's downloads and build cache, npm's download cache.
-  gradle:
+  # Gradle's downloads and caches, one per runner: Gradle's cache locks only work between
+  # processes in one container, so two builds sharing one would time out waiting for each other.
+  gradle-1:
+  gradle-2:
+  # Shared: npm's download cache (safe to share).
   npm:
