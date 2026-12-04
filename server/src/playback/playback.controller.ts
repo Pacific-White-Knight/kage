@@ -10,7 +10,7 @@ import { MoreThan, Repository } from 'typeorm';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { IAuthUser } from '../auth/auth.types';
-import { Episode, MediaFile, MediaSegment, Movie, Season, Series, Track } from '../entities';
+import { Episode, LiveTvRecording, MediaFile, MediaSegment, Movie, Season, Series, Track } from '../entities';
 import { FfmpegService, IAudioTrack } from '../ffmpeg/ffmpeg.service';
 import { AccessService, IAccessScope, accessSees } from '../access/access.service';
 import { LibraryService } from '../library/library.service';
@@ -31,6 +31,7 @@ export class PlaybackController {
     @InjectRepository(Season) private readonly seasons: Repository<Season>,
     @InjectRepository(Movie) private readonly movies: Repository<Movie>,
     @InjectRepository(Series) private readonly series: Repository<Series>,
+    @InjectRepository(LiveTvRecording) private readonly recordings: Repository<LiveTvRecording>,
     private readonly transcode: TranscodeService,
     private readonly ffmpeg: FfmpegService,
     private readonly library: LibraryService,
@@ -195,6 +196,21 @@ export class PlaybackController {
       endSeconds: row.endSeconds,
     }));
     const emptyNext = { nextFileId: null as string | null, nextTitle: null as string | null };
+    const recording = !file.movieId && !file.episodeId ? await this.recordings.findOneBy({ fileId: file.id }) : null;
+    if (recording) {
+      // A Live TV recording: its guide details, and the player saves progress as a recording.
+      const when = new Date(recording.start).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      return {
+        segments,
+        title: recording.title,
+        subtitle: [recording.subtitle, `Recorded ${when}`, recording.channelName].filter(Boolean).join(' · '),
+        seriesId: null as string | null,
+        seasonNumber: null as number | null,
+        episodeNumber: null as number | null,
+        recording: true,
+        ...emptyNext,
+      };
+    }
     if (file.movieId) {
       const movie = await this.movies.findOne({ where: { id: file.movieId } });
       return {

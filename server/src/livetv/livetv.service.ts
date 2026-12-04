@@ -4,14 +4,15 @@ import { createHash } from 'crypto';
 import { DataSource, In, Repository } from 'typeorm';
 import { gunzipSync } from 'zlib';
 import { LiveTvChannel, LiveTvFavorite, LiveTvProgram, LiveTvSource } from '../entities';
+import { GUIDE_RULES_VERSION, guideTidy, IGuideRaw } from './guide-rules';
 import { LiveTvLogos } from './livetv-logos';
-import { BROWSER_UA } from './livetv-relay';
+import { BROWSER_UA, streamKindOf } from './livetv-relay';
 import { m3uParse } from './m3u';
 import { LIVE_TV_PRESETS } from './presets';
 import { channelNameKey, IXmltvProgram, xmltvChannels, xmltvPrograms } from './xmltv';
 
 /** Guides are refreshed this often (they run about two days ahead). */
-const REFRESH_MS = 6 * 3600_000;
+const REFRESH_MS = 3 * 3600_000;
 /** A failed refresh tries again after this. */
 const RETRY_MS = 3600_000;
 /** Programs kept: from a little before now to two days ahead. */
@@ -25,16 +26,28 @@ const GUIDE_SPAN_MAX = 12 * 3600_000;
 const PROGRAMS_CHANNELS_MAX = 120;
 
 /** A guide program as the web's ILiveTvProgram (shared/src/types.ts). */
-export interface IGuideProgram {
-  start: number;
-  stop: number;
-  title: string;
-  subtitle: string | null;
-  desc: string | null;
-  category: string | null;
-  image: string | null;
-  episode: string | null;
+export interface IGuideProgram extends IGuideRaw {
+  headline: string;
+  secondary: string | null;
+  muted: boolean;
 }
+
+/** A guide program as stored, cleaned up by the guide rules. */
+const programRow = (sourceId: string, channelId: string, program: ReturnType<typeof guideTidy>[number]) => ({
+  sourceId,
+  channelId,
+  start: program.start,
+  stop: program.stop,
+  title: program.title.slice(0, 300),
+  subtitle: program.subtitle?.slice(0, 300) ?? null,
+  description: program.desc?.slice(0, 2000) ?? null,
+  category: program.category,
+  image: program.image,
+  episode: program.episode,
+  headline: program.headline.slice(0, 300),
+  secondary: program.secondary?.slice(0, 300) ?? null,
+  muted: program.muted,
+});
 
 const channelIdFor = (sourceId: string, key: string) => createHash('sha1').update(`${sourceId}\n${key}`).digest('base64url').slice(0, 16);
 
@@ -67,6 +80,8 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly running = new Map<string, Promise<void>>();
   private readonly lastTry = new Map<string, number>();
   private bootTimer: NodeJS.Timeout | null = null;
+  /** Re-applying changed guide rules to the stored guides (startup); refreshes wait for it. */
+  private retidying: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private readonly logos = new LiveTvLogos();
 
@@ -79,6 +94,7 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
   ) {}
 
   onApplicationBootstrap() {
+    this.retidying = this.guideRetidy();
     // Only stale guides are fetched, so a restart (nest --watch) doesn't download them again.
     this.bootTimer = setTimeout(() => { void this.refreshStale().then(() => this.logosSync()); }, 30_000);
     this.timer = setInterval(() => { void this.refreshStale(); }, 30 * 60_000);
@@ -158,12 +174,34 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.sourceDto(saved);
   }
 
-  async sourceUpdate(id: string, body: { name?: unknown; enabled?: unknown }) {
+  /**
+   * { name, enabled } for any source; a playlist's own source also takes { playlistUrl, guideUrl }
+   * (guideUrl '' = the playlist's own guide). New addresses load at once.
+   */
+  async sourceUpdate(id: string, body: { name?: unknown; enabled?: unknown; playlistUrl?: unknown; guideUrl?: unknown }) {
     const source = await this.sourceGet(id);
     if (typeof body.name === 'string' && body.name.trim()) source.name = body.name.trim().slice(0, 80);
     if (typeof body.enabled === 'boolean') source.enabled = body.enabled;
+    let moved = false;
+    if (source.playlistUrl && body.playlistUrl !== undefined) {
+      const playlistUrl = httpUrl(body.playlistUrl);
+      if (!playlistUrl) throw new BadRequestException('The playlist address has to start with http:// or https://');
+      moved ||= playlistUrl !== source.playlistUrl;
+      source.playlistUrl = playlistUrl;
+    }
+    if (source.playlistUrl && body.guideUrl !== undefined) {
+      const guideRaw = typeof body.guideUrl === 'string' ? body.guideUrl.trim() : '';
+      const guideUrl = guideRaw ? httpUrl(guideRaw) : null;
+      if (guideRaw && !guideUrl) throw new BadRequestException('The guide address has to start with http:// or https://');
+      moved ||= guideUrl !== source.guideUrl;
+      source.guideUrl = guideUrl;
+    }
     await this.sources.save(source);
-    if (source.enabled && !source.refreshedAt) void this.refresh(source.id).catch(() => undefined);
+    if (source.enabled && (moved || !source.refreshedAt)) {
+      // A refresh already under way read the old addresses: load again once it's done.
+      const under = this.running.get(source.id) ?? Promise.resolve();
+      void under.catch(() => undefined).then(() => this.refresh(source.id)).catch(() => undefined);
+    }
     return this.sourceDto(source);
   }
 
@@ -234,7 +272,57 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
     return bytes.toString('utf8');
   }
 
+  /**
+   * Guides stored under older guide rules, tidied again from their raw fields (no download). Only
+   * when GUIDE_RULES_VERSION changed, so a restart (nest --watch) doesn't redo it.
+   */
+  private async guideRetidy() {
+    try {
+      const sources = (await this.sources.find()).filter((source) => source.guideRules !== GUIDE_RULES_VERSION);
+      for (const source of sources) {
+        const started = Date.now();
+        const names = new Map((await this.channels.find({ where: { sourceId: source.id }, select: { id: true, name: true } })).map((row) => [row.id, row.name]));
+        const stored = await this.programs.find({ where: { sourceId: source.id } });
+        const rows = this.programsTidy(source.id, names, stored.map((row) => ({
+          channelId: row.channelId,
+          start: Number(row.start),
+          stop: Number(row.stop),
+          title: row.title,
+          subtitle: row.subtitle,
+          desc: row.description,
+          category: row.category,
+          image: row.image,
+          episode: row.episode,
+        })));
+        await this.db.transaction(async (m) => {
+          await m.delete(LiveTvProgram, { sourceId: source.id });
+          for (const part of chunks(rows, 400)) await m.insert(LiveTvProgram, part);
+          await m.update(LiveTvSource, { id: source.id }, { guideRules: GUIDE_RULES_VERSION, programCount: rows.length });
+        });
+        this.logger.log(`${source.name}: guide tidied again (${stored.length} → ${rows.length} programs, ${Date.now() - started} ms)`);
+      }
+    } catch (err) {
+      this.logger.warn(`Guide tidy: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Programs of many channels → stored rows, each channel's tidied (guide-rules.ts). */
+  private programsTidy(sourceId: string, names: Map<string, string>, programs: Array<IGuideRaw & { channelId: string }>) {
+    const byChannel = new Map<string, IGuideRaw[]>();
+    for (const { channelId, ...program } of programs) {
+      const list = byChannel.get(channelId);
+      if (list) list.push(program);
+      else byChannel.set(channelId, [program]);
+    }
+    const rows: ReturnType<typeof programRow>[] = [];
+    for (const [channelId, list] of byChannel) {
+      for (const program of guideTidy(names.get(channelId) ?? '', list)) rows.push(programRow(sourceId, channelId, program));
+    }
+    return rows;
+  }
+
   private async refreshRun(id: string) {
+    await this.retidying;
     this.lastTry.set(id, Date.now());
     const source = await this.sourceGet(id);
     const started = Date.now();
@@ -354,6 +442,7 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
         row.groupTitle = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
       }
 
+      const programRows = this.programsTidy(source.id, new Map(rows.map((row) => [row.id, row.name])), unique);
       await this.db.transaction(async (m) => {
         const hidden = new Set((await m.find(LiveTvChannel, { where: { sourceId: source.id, hidden: true }, select: { id: true } })).map((row) => row.id));
         await m.delete(LiveTvProgram, { sourceId: source.id });
@@ -362,27 +451,16 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
         const channelRows = rows.filter((row) => (ids.has(row.id) ? false : (ids.add(row.id), true)))
           .map((row) => ({ ...row, hidden: hidden.has(row.id) }));
         for (const part of chunks(channelRows, 400)) await m.insert(LiveTvChannel, part);
-        const programRows = unique.map((program) => ({
-          sourceId: source.id,
-          channelId: program.channelId,
-          start: program.start,
-          stop: program.stop,
-          title: program.title.slice(0, 300),
-          subtitle: program.subtitle?.slice(0, 300) ?? null,
-          description: program.desc?.slice(0, 2000) ?? null,
-          category: program.category,
-          image: program.image,
-          episode: program.episode,
-        }));
         for (const part of chunks(programRows, 400)) await m.insert(LiveTvProgram, part);
         await m.update(LiveTvSource, { id: source.id }, {
           channelCount: channelRows.length,
           programCount: programRows.length,
           refreshedAt: new Date(),
+          guideRules: GUIDE_RULES_VERSION,
           error: problems.length ? problems.join(' · ').slice(0, 500) : null,
         });
       });
-      this.logger.log(`${source.name}: ${rows.length} channels, ${unique.length} programs (${Math.round((Date.now() - started) / 100) / 10} s)`);
+      this.logger.log(`${source.name}: ${rows.length} channels, ${unique.length} programs in ${programRows.length} guide cells (${Math.round((Date.now() - started) / 100) / 10} s)`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(`${source.name}: refresh failed: ${message}`);
@@ -407,7 +485,7 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
    */
   async channelList(userId: string) {
     const sources = (await this.sourcesOrdered()).filter((source) => source.enabled);
-    if (!sources.length) return { sources: [], channels: [] };
+    if (!sources.length) return { sources: [], channels: [], guideVersion: '' };
     const order = new Map(sources.map((source, index) => [source.id, index]));
     const sourceIds = sources.map((source) => source.id);
     const rows = await this.channels.find({ where: { sourceId: In(sourceIds), hidden: false } });
@@ -416,14 +494,21 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
       || (a.position - b.position));
     const now = Date.now();
     const airing = await this.programs.createQueryBuilder('p')
-      .select(['p.channelId', 'p.title', 'p.start', 'p.stop'])
+      .select(['p.channelId', 'p.title', 'p.headline', 'p.muted', 'p.start', 'p.stop'])
       .where('p.sourceId IN (:...ids)', { ids: sourceIds })
       .andWhere('p.start <= :now AND p.stop > :now', { now })
       .getMany();
-    const nowBy = new Map(airing.map((row) => [row.channelId, { title: row.title, start: Number(row.start), stop: Number(row.stop) }]));
+    const nowBy = new Map(airing.map((row) => [row.channelId, {
+      title: row.title, headline: row.headline || row.title, muted: row.muted, start: Number(row.start), stop: Number(row.stop),
+    }]));
     const favorite = new Set((await this.favorites.find({ where: { userId }, select: { channelId: true } })).map((row) => row.channelId));
+    // A new refresh or new rules changes it, and the apps drop the programs they loaded before.
+    const guideVersion = createHash('sha1')
+      .update(sources.map((source) => `${source.id}@${source.refreshedAt ? new Date(source.refreshedAt).getTime() : 0}/${source.guideRules}`).join('|'))
+      .digest('base64url').slice(0, 12);
     return {
       sources: sources.map((source) => ({ id: source.id, name: source.name })),
+      guideVersion,
       channels: rows.map((row) => {
         const logo = this.logos.get(row.logo);
         return {
@@ -436,6 +521,7 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
           group: row.groupTitle,
           hidden: row.hidden,
           now: nowBy.get(row.id) ?? null,
+          stream: streamKindOf(row.id, row.streamUrl),
           favorite: favorite.has(row.id),
         };
       }),
@@ -465,6 +551,9 @@ export class LiveTvService implements OnApplicationBootstrap, OnModuleDestroy {
         category: row.category,
         image: row.image,
         episode: row.episode,
+        headline: row.headline || row.title,
+        secondary: row.secondary,
+        muted: row.muted,
       });
     }
     return programs;

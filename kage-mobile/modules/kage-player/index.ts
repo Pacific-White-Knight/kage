@@ -41,6 +41,8 @@ type NativeEvent<T> = { nativeEvent: T };
 
 export interface INativeHandle {
   seekTo(seconds: number): Promise<void>;
+  /** A live stream: to its live edge. */
+  seekToLive(): Promise<void>;
   selectAudio(id: string): Promise<void>;
   selectText(id: string | null): Promise<void>;
 }
@@ -51,10 +53,10 @@ export interface INativeProps extends ViewProps {
   paused: boolean;
   speed?: number;
   subtitleLift?: number;
-  onPlaybackState?: (event: NativeEvent<{ state: 'idle' | 'buffering' | 'ready' | 'ended'; isPlaying: boolean; playWhenReady: boolean }>) => void;
+  onPlaybackState?: (event: NativeEvent<{ state: 'idle' | 'buffering' | 'ready' | 'ended'; isPlaying: boolean; playWhenReady: boolean; systemPaused: boolean }>) => void;
   onProgress?: (event: NativeEvent<{ positionSeconds: number; durationSeconds: number; bufferedSeconds: number }>) => void;
   onTracks?: (event: NativeEvent<{ tracks: INativeTrack[] }>) => void;
-  onPlaybackError?: (event: NativeEvent<{ code: string; message: string }>) => void;
+  onPlaybackError?: (event: NativeEvent<{ code: string; message: string; httpStatus?: number }>) => void;
   /** The first video frame of the source is on screen. */
   onFirstFrame?: (event: NativeEvent<Record<string, never>>) => void;
 }

@@ -17,6 +17,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -62,6 +63,8 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
   private var player: ExoPlayer? = null
   private var loadedUri: String? = null
   private var paused = false
+  /** Paused by Android (audio focus lost, headphones unplugged), not by the app. */
+  private var systemPaused = false
   private var speed = 1f
   private val handler = Handler(Looper.getMainLooper())
   private val ticker = object : Runnable {
@@ -84,6 +87,7 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
     // Props are re-sent on every render: only a new URL loads.
     if (source.uri == loadedUri) return
     loadedUri = source.uri
+    systemPaused = false
     val exo = player ?: playerBuild(source.headers).also { player = it }
     val item = MediaItem.Builder()
       .setUri(source.uri)
@@ -109,6 +113,7 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
 
   fun pausedSet(value: Boolean) {
     paused = value
+    systemPaused = false
     player?.playWhenReady = !value
   }
 
@@ -126,6 +131,12 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
 
   fun seekTo(seconds: Double) {
     player?.seekTo((seconds * 1000).toLong().coerceAtLeast(0))
+    progressEmit()
+  }
+
+  /** A live stream: jump to its live edge (after a pause, say). */
+  fun liveSeek() {
+    player?.seekToDefaultPosition()
     progressEmit()
   }
 
@@ -198,14 +209,38 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
       override fun onPlaybackStateChanged(state: Int) = stateEmit()
       override fun onIsPlayingChanged(isPlaying: Boolean) = stateEmit()
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        // Paused by Android (headphones unplugged, audio focus lost): the app's button follows.
+        // Paused by Android (headphones unplugged, audio focus lost): the app's button follows,
+        // told by `systemPaused`. Not by `playWhenReady` alone: a new source loads before the
+        // app's "play" arrives, so its first status still reads paused.
         paused = !playWhenReady
+        systemPaused = !playWhenReady && (
+          reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+          )
         stateEmit()
       }
       override fun onTracksChanged(tracks: Tracks) = tracksEmit(tracks)
       override fun onRenderedFirstFrame() = onFirstFrame(mapOf<String, Any>())
       override fun onPlayerError(error: PlaybackException) {
-        onPlaybackError(mapOf("code" to error.errorCodeName, "message" to (error.message ?: error.errorCodeName)))
+        // A live stream paused for longer than its playlist's window: carry on from the live edge.
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+          exo.seekToDefaultPosition()
+          exo.prepare()
+          return
+        }
+        // The server's answer, when that's what failed (Live TV picks another way by it: 415, 409).
+        var cause: Throwable? = error.cause
+        var httpStatus = 0
+        while (cause != null) {
+          if (cause is HttpDataSource.InvalidResponseCodeException) {
+            httpStatus = cause.responseCode
+            break
+          }
+          cause = cause.cause
+        }
+        onPlaybackError(
+          mapOf("code" to error.errorCodeName, "message" to (error.message ?: error.errorCodeName), "httpStatus" to httpStatus),
+        )
       }
     })
     playerView.player = exo
@@ -220,7 +255,9 @@ class KagePlayerView(context: Context, appContext: AppContext) : ExpoView(contex
       Player.STATE_ENDED -> "ended"
       else -> "idle"
     }
-    onPlaybackState(mapOf("state" to state, "isPlaying" to exo.isPlaying, "playWhenReady" to exo.playWhenReady))
+    onPlaybackState(
+      mapOf("state" to state, "isPlaying" to exo.isPlaying, "playWhenReady" to exo.playWhenReady, "systemPaused" to systemPaused),
+    )
   }
 
   private fun progressEmit() {

@@ -23,10 +23,14 @@ export const blockKey = (channelId: string, block: number) => `${channelId}@${bl
 /**
  * The guide's programs, loaded as rows come into view: `want` asks the server for the blocks of
  * the given channels that aren't loaded or on their way, and the page redraws as they arrive.
- * A new `origin` (the guide starting from a later half hour) starts an empty cache.
+ * A new `origin` (the guide starting from a later half hour) or `guideVersion` starts an empty cache.
  */
-export const useProgramCache = (origin: number) => {
-  const cache = useMemo<IProgramCache>(() => ({ origin, sorted: new Map(), byChannel: new Map(), loaded: new Set(), pending: new Set() }), [origin]);
+export const useProgramCache = (origin: number, guideVersion: string) => {
+  // A new guide on the server (a refresh, new rules) starts an empty cache too.
+  const cache = useMemo<IProgramCache>(
+    () => ({ origin, sorted: new Map(), byChannel: new Map(), loaded: new Set(), pending: new Set() }),
+    [origin, guideVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const live = useRef(cache);
   live.current = cache;
   const [version, changed] = useReducer((n: number) => n + 1, 0);

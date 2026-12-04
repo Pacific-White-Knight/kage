@@ -3,10 +3,13 @@ import { MouseEvent, useEffect } from 'react';
 import { ILiveTvChannel, ILiveTvProgram } from '../../types';
 import { Bone } from '../Skeleton';
 import { ChannelLogo, CloseIcon } from './live-bits';
+import { RecordButtons, RecordIcon } from './LiveRecord';
 import {
-  CHANNEL_W, episodeLabel, GRID_ROW_H, GUIDE_HEADER_H, PX_PER_MIN, rangeLabel, relativeLabel, SLOT_MS, spanProgress, timeLabel,
+  CHANNEL_W, CODE_MIN_W, episodeLabel, GRID_ROW_H, GUIDE_HEADER_H, programTitle, PX_PER_MIN, rangeLabel, relativeLabel, SLOT_MS,
+  TEXT_MIN_W, timeLabel, withoutCode,
 } from './live-format';
 import { blockKey, BLOCK_MS, BLOCKS, IProgramCache } from './useProgramCache';
+import { IRecordMark } from './useRecordings';
 
 export type ProgramClick = (event: MouseEvent<HTMLElement>, channel: ILiveTvChannel, program: ILiveTvProgram) => void;
 
@@ -55,10 +58,12 @@ interface IGuideProps {
   onInfo: ProgramClick;
   onFavorite: (channel: ILiveTvChannel) => void;
   visibleBlocks: number[];
+  /** Recorded / scheduled airings: a red dot, and a red outline where too many overlap. */
+  markOf: (channelId: string, program: ILiveTvProgram) => IRecordMark;
 }
 
 /** The guide: channels down the side, a day of programs across. */
-export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, selectedId, onTune, onInfo, onFavorite, visibleBlocks }: IGuideProps) => {
+export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, selectedId, onTune, onInfo, onFavorite, visibleBlocks, markOf }: IGuideProps) => {
   const from = cache.origin;
   const to = from + BLOCKS * BLOCK_MS;
   const gridW = ((to - from) / 60_000) * PX_PER_MIN;
@@ -120,30 +125,37 @@ export const GuideGrid = ({ channels, sources, items, totalSize, cache, now, sel
                 if (width < 3) return null;
                 const live = program.start <= now && program.stop > now;
                 const past = program.stop <= now;
+                const name = programTitle(program);
                 const episode = episodeLabel(program);
+                const cellW = width - 4;
+                const mark = markOf(channel.id, program);
+                // Guide data is uneven: one line that always says what's on, an optional muted
+                // one, and no times (the ruler has them, and the tooltip).
                 return (
                   <button
                     key={program.start}
                     type="button"
-                    title={`${program.title}${episode ? ` · ${episode}` : ''}\n${rangeLabel(program)}`}
+                    title={`${name}${episode ? ` · ${episode}` : ''}\n${rangeLabel(program)}`}
                     className={`absolute inset-y-1 overflow-clip rounded-md text-left ${live ? 'hover:!bg-surface-3' : 'hover:shadow-[inset_0_0_0_1px_#2E2E36]'}`}
                     style={{
                       left: left + 2,
                       width: Math.max(4, width - 4),
                       background: selected && live ? '#E8BC5A24' : live ? '#1C1C21' : past ? '#0F0F12' : '#141417',
-                      boxShadow: selected && live ? 'inset 0 0 0 1px #E8BC5A80' : undefined,
+                      boxShadow: mark.conflict ? 'inset 0 0 0 1px #FF6369' : selected && live ? 'inset 0 0 0 1px #E8BC5A80' : undefined,
                     }}
                     onClick={(event) => (live ? onTune(channel.id) : onInfo(event, channel, program))}
                   >
                     <div className="sticky flex h-full w-max max-w-full flex-col justify-center gap-0.5 px-3" style={{ left: CHANNEL_W }}>
-                      <div className="truncate text-sm font-medium" style={{ color: past ? '#85837D' : '#F2F0EB' }}>{program.title}</div>
-                      {episode ? (
-                        <div className="truncate text-xs" style={{ color: past ? '#85837D' : '#D6D3CC' }}>{episode}</div>
-                      ) : (
-                        <div className="truncate font-mono text-[11px]" style={{ color: past ? '#85837D' : '#A8A6A0' }}>{rangeLabel(program)}</div>
-                      )}
+                      {cellW >= TEXT_MIN_W ? (
+                        <div className={`flex min-w-0 items-center gap-1.5 text-sm ${program.muted ? 'font-normal' : 'font-medium'}`} style={{ color: past || program.muted ? '#85837D' : '#F2F0EB' }}>
+                          {mark.on ? <span className={`shrink-0 text-danger ${mark.recording ? 'animate-pulse' : ''}`} title={mark.recording ? 'Recording' : mark.rec?.status === 'done' ? 'Recorded' : 'Scheduled to record'}><RecordIcon size={7} /></span> : null}
+                          <span className="truncate">{name}</span>
+                        </div>
+                      ) : null}
+                      {episode && cellW >= TEXT_MIN_W ? (
+                        <div className="truncate text-xs" style={{ color: past ? '#85837D' : '#A8A6A0' }}>{cellW < CODE_MIN_W ? withoutCode(episode) : episode}</div>
+                      ) : null}
                     </div>
-                    {live ? <div className="absolute bottom-0 left-0 h-0.5" style={{ width: `${spanProgress(program, now) * 100}%`, background: selected ? '#E8BC5A' : '#85837D' }} /> : null}
                   </button>
                 );
               })}
@@ -182,7 +194,7 @@ export const programInfoAt = (event: MouseEvent<HTMLElement>, channel: ILiveTvCh
 };
 
 /** A program's details, from a click in the guide (programs not on now). */
-export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, onHide }: {
+export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, onHide, mark, canSeries, onRecord, onSeries }: {
   info: IProgramInfo;
   now: number;
   nowTitle: string | null;
@@ -190,6 +202,10 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
   onClose: () => void;
   onWatch: () => void;
   onHide: () => void;
+  mark: IRecordMark;
+  canSeries: boolean;
+  onRecord: () => void;
+  onSeries: () => void;
 }) => {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -211,12 +227,17 @@ export const ProgramPopover = ({ info, now, nowTitle, admin, onClose, onWatch, o
             <CloseIcon />
           </button>
         </div>
-        <div className="font-display text-xl font-bold leading-tight tracking-[-0.01em]">{program.title}</div>
+        <div className="font-display text-xl font-bold leading-tight tracking-[-0.01em]">{programTitle(program)}</div>
         {episode ? <div className="-mt-1 text-sm text-[#D6D3CC]">{episode}</div> : null}
         <div className="flex gap-2.5 font-mono text-xs text-text-2">
           <span>{rangeLabel(program)}</span><span className="text-[#4A4943]">·</span><span>{relativeLabel(program, now)}</span>
         </div>
         {program.desc ? <p className="m-0 line-clamp-3 text-[13px] leading-normal text-text-2">{program.desc}</p> : null}
+        {program.stop > now ? (
+          <div className="mt-1">
+            <RecordButtons mark={mark} live={program.start <= now} canSeries={canSeries} onRecord={onRecord} onSeries={onSeries} small />
+          </div>
+        ) : null}
         <div className="my-1 h-px bg-line" />
         <div className="flex items-center gap-3">
           <button type="button" className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-accent-on hover:bg-accent-hover" onClick={onWatch}>

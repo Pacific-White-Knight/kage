@@ -27,10 +27,25 @@ export const relativeLabel = (span: Span, now: number) => {
 export const programAt = (list: ILiveTvProgram[] | undefined, at: number) => list?.find((program) => program.start <= at && program.stop > at) ?? null;
 export const programsFrom = (list: ILiveTvProgram[] | undefined, at: number, count: number) => (list ?? []).filter((program) => program.start >= at).slice(0, count);
 
-/** "S3 E12 · Frozen Stiff", or null when the guide names no episode. */
+/** What a program is called in the guide: the server's tidied headline (guide-rules.ts). */
+export const programTitle = (program: ILiveTvProgram) => program.headline || program.title;
+
+/** "S3E12 · Frozen Stiff", or null when there's nothing the title doesn't already say. */
 export const episodeLabel = (program: ILiveTvProgram) => {
+  if (program.headline) return program.secondary;
   if (!program.subtitle) return null;
   return [program.episode, program.subtitle].filter(Boolean).join(' · ');
+};
+
+/** Narrower guide cells than this show no text. */
+export const TEXT_MIN_W = 56;
+/** Narrower than this, a cell's second line leaves out the episode code (the name is what fits). */
+export const CODE_MIN_W = 200;
+
+/** "S4E8 · Self-Esteem Tempura" → "Self-Esteem Tempura"; a code alone ("S1E13") stays. */
+export const withoutCode = (label: string) => {
+  const cut = label.indexOf(' · ');
+  return cut > 0 && /^S?\d*\s?E\d+$/i.test(label.slice(0, cut)) ? label.slice(cut + 3) : label;
 };
 
 /** The badge by the times: the guide's first category, "Movies" read as "Movie". */

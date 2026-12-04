@@ -6,12 +6,13 @@ import { useDownloads } from '@/lib/downloads';
 import { TabKey, tabGo } from '@/lib/tabs';
 import { colors, fonts, TAB_BAR_HEIGHT } from '@/theme';
 
-import { DownloadIcon, HomeIcon, MoviesIcon, SearchIcon, TvIcon } from './icons';
+import { DownloadIcon, HomeIcon, LiveIcon, MoviesIcon, SearchIcon, TvIcon } from './icons';
 
 const TABS: [TabKey, string, ComponentType<{ size?: number; color?: string }>][] = [
   ['home', 'Home', HomeIcon],
   ['movies', 'Movies', MoviesIcon],
   ['tv', 'TV', TvIcon],
+  ['live', 'Live', LiveIcon],
   ['search', 'Search', SearchIcon],
   ['downloads', 'Downloads', DownloadIcon],
 ];
@@ -20,9 +21,9 @@ const ITEM_WIDTH = 112;
 const GAP = 8;
 
 /**
- * The bottom bar: 84 px, five 112 px items; the active tab's icon and label turn gold, with nothing
+ * The bottom bar: 84 px, six 112 px items; the active tab's icon and label turn gold, with nothing
  * behind them (as in KageAmp). A gold dot on Downloads while something downloads. Items narrow on
- * phones so all five fit.
+ * phones so all six fit.
  */
 export const TabBar = ({ active }: { active: TabKey | null }) => {
   const insets = useSafeAreaInsets();

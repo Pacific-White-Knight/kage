@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteJson, getJson, postJson, putJson } from '../api';
-import { ILiveTvPreset, ILiveTvSource } from '../types';
+import { ILiveTvPreset, ILiveTvRecordingSettings, ILiveTvSource } from '../types';
 import { Toggle } from './Toggle';
 
 type SourceRow = ILiveTvSource & { hiddenCount: number };
@@ -18,6 +18,98 @@ const agoLabel = (iso: string | null) => {
   return hours < 24 ? `Updated ${hours} h ago` : `Updated ${Math.round(hours / 24)} d ago`;
 };
 
+/** An address as the list shows it: account names, passwords and keys left out (the edit form has them). */
+const addressShown = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    const query = [...parsed.searchParams.entries()]
+      .map(([key, value]) => `${key}=${/user|pass|token|key|auth|secret/i.test(key) ? '•••' : value}`)
+      .join('&');
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query ? `?${query}` : ''}`;
+  } catch {
+    return url;
+  }
+};
+
+interface ISourceEdit {
+  id: string;
+  name: string;
+  /** null: a built-in service, whose addresses are fixed. */
+  playlistUrl: string | null;
+  guideUrl: string;
+}
+
+/** Where recordings go and how many record at once (each is one more connection to the provider). */
+const RecordingSettings = () => {
+  const [saved, setSaved] = useState<ILiveTvRecordingSettings | null>(null);
+  const [dir, setDir] = useState('');
+  const [limit, setLimit] = useState(2);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const apply = (next: ILiveTvRecordingSettings) => {
+    setSaved(next);
+    setDir(next.recordingsDir);
+    setLimit(next.recordingLimit);
+  };
+  useEffect(() => {
+    void getJson<ILiveTvRecordingSettings>('/api/livetv/recording-settings').then(apply).catch(() => undefined);
+  }, []);
+  const save = async (body: { recordingsDir?: string; recordingLimit?: number }) => {
+    setNote(null);
+    try {
+      apply(await putJson<ILiveTvRecordingSettings>('/api/livetv/recording-settings', body));
+      setNote({ text: 'Saved. New recordings go there; finished ones stay where they are.', bad: false });
+    } catch (err) {
+      setNote({ text: err instanceof Error ? err.message : 'Could not save', bad: true });
+    }
+  };
+  if (!saved) return <p className="m-0 px-5 py-4 text-sm text-text-3">Loading…</p>;
+  return (
+    <form
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface-1 px-5 py-4"
+      onSubmit={(event) => { event.preventDefault(); void save({ recordingsDir: dir.trim() }); }}
+    >
+      <div className="flex flex-wrap items-center gap-2.5">
+        <input
+          className={`${INPUT} flex-1 basis-[320px] font-mono text-[13px]`}
+          aria-label="Recordings folder on the server"
+          placeholder="Recordings folder on the server"
+          spellCheck={false}
+          value={dir}
+          onChange={(event) => setDir(event.target.value)}
+        />
+        <button type="submit" className="flex h-10 items-center whitespace-nowrap rounded-lg bg-surface-3 px-4 text-sm font-medium hover:bg-line">
+          Save folder
+        </button>
+        {saved.recordingsDir !== saved.recordingsDirDefault ? (
+          <button type="button" className="h-10 rounded-lg px-3 text-sm text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={() => { void save({ recordingsDir: '' }); }}>
+            Use the default
+          </button>
+        ) : null}
+      </div>
+      <p className="m-0 text-xs text-text-3">
+        A folder on the server. The default is {saved.recordingsDirDefault}, on the drive the server is installed on. Settings → Tasks → Organize recordings can move recognised shows and movies into your libraries (off unless you turn it on).
+      </p>
+      <div className="flex items-center gap-3">
+        <span className="text-sm text-text-2">Record at once</span>
+        <select
+          className={SELECT}
+          aria-label="Recordings at once"
+          value={limit}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setLimit(next);
+            void save({ recordingLimit: next });
+          }}
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <span className="text-xs text-text-3">Each recording is one more stream from the provider; paid IPTV accounts often allow only one or two.</span>
+      </div>
+      {note ? <p className={`m-0 text-[13px] ${note.bad ? 'text-danger' : 'text-text-2'}`}>{note.text}</p> : null}
+    </form>
+  );
+};
+
 /** Settings > Live TV: where the channels and guide come from. */
 export const LiveTvSettings = () => {
   const [sources, setSources] = useState<SourceRow[] | null>(null);
@@ -27,6 +119,7 @@ export const LiveTvSettings = () => {
   const [draft, setDraft] = useState({ name: '', playlistUrl: '', guideUrl: '' });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<ISourceEdit | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,6 +164,14 @@ export const LiveTvSettings = () => {
     }
   };
 
+  const saveEdit = () => run(async () => {
+    if (!editing) return;
+    await putJson(`/api/livetv/sources/${editing.id}`, editing.playlistUrl === null
+      ? { name: editing.name }
+      : { name: editing.name, playlistUrl: editing.playlistUrl, guideUrl: editing.guideUrl });
+    setEditing(null);
+  });
+
   const addPreset = () => run(() => postJson('/api/livetv/sources', { preset: presetId, region }));
   const addPlaylist = () => run(async () => {
     await postJson('/api/livetv/sources', draft);
@@ -81,7 +182,7 @@ export const LiveTvSettings = () => {
     <section>
       <h2 className="mb-1.5 font-display text-[28px] font-bold leading-none tracking-[-0.015em]">Live TV</h2>
       <p className="m-0 max-w-[680px] text-sm text-text-2">
-        Channels and their guide for the <Link to="/live" className="text-text-1 hover:text-accent">Live</Link> page. Guides refresh every 6 hours. Streams pass through this server, so they work away from home too. Admin only.
+        Channels and their guide for the <Link to="/live" className="text-text-1 hover:text-accent">Live</Link> page. Guides refresh every 3 hours. Streams pass through this server, so they work away from home too. Admin only.
       </p>
 
       <div className="mb-2.5 mt-7 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Sources</div>
@@ -110,6 +211,15 @@ export const LiveTvSettings = () => {
               ) : null}
               <button
                 type="button"
+                className="h-8 shrink-0 rounded-md px-3 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1"
+                onClick={() => setEditing(editing?.id === source.id ? null : {
+                  id: source.id, name: source.name, playlistUrl: source.playlistUrl, guideUrl: source.guideUrl ?? '',
+                })}
+              >
+                {editing?.id === source.id ? 'Close' : 'Edit'}
+              </button>
+              <button
+                type="button"
                 disabled={source.refreshing}
                 className="h-8 shrink-0 rounded-md px-3 text-[13px] text-text-2 hover:bg-surface-2 hover:text-text-1 disabled:opacity-40"
                 onClick={() => { void run(() => postJson(`/api/livetv/sources/${source.id}/refresh`)); }}
@@ -126,7 +236,57 @@ export const LiveTvSettings = () => {
               </button>
             </div>
             {source.error ? <div className="pl-[52px] text-[13px] text-danger">{source.error}</div> : null}
-            {source.playlistUrl ? <div className="truncate pl-[52px] font-mono text-[11px] text-text-3">{source.playlistUrl}</div> : null}
+            {source.playlistUrl && editing?.id !== source.id ? (
+              <div className="flex flex-col gap-0.5 pl-[52px] font-mono text-[11px] text-text-3">
+                <div className="truncate">{addressShown(source.playlistUrl)}</div>
+                <div className="truncate">{source.guideUrl ? `Guide: ${addressShown(source.guideUrl)}` : 'Guide: the playlist’s own'}</div>
+              </div>
+            ) : null}
+            {editing?.id === source.id ? (
+              <form
+                className="mt-1.5 flex flex-col gap-2.5 pl-[52px]"
+                onSubmit={(event) => { event.preventDefault(); void saveEdit(); }}
+              >
+                <input
+                  className={`${INPUT} w-[260px]`}
+                  aria-label="Name"
+                  placeholder="Name"
+                  value={editing.name}
+                  onChange={(event) => setEditing({ ...editing, name: event.target.value })}
+                />
+                {editing.playlistUrl !== null ? (
+                  <>
+                    <input
+                      className={`${INPUT} font-mono text-[13px]`}
+                      aria-label="Playlist URL (M3U)"
+                      placeholder="Playlist URL (M3U)"
+                      spellCheck={false}
+                      value={editing.playlistUrl}
+                      onChange={(event) => setEditing({ ...editing, playlistUrl: event.target.value })}
+                    />
+                    <input
+                      className={`${INPUT} font-mono text-[13px]`}
+                      aria-label="Guide URL (XMLTV, optional)"
+                      placeholder="Guide URL (XMLTV, optional)"
+                      spellCheck={false}
+                      value={editing.guideUrl}
+                      onChange={(event) => setEditing({ ...editing, guideUrl: event.target.value })}
+                    />
+                  </>
+                ) : (
+                  <p className="m-0 text-xs text-text-3">A built-in service’s addresses are fixed: only its name changes.</p>
+                )}
+                <div className="flex items-center gap-2.5">
+                  <button type="submit" className="flex h-10 items-center whitespace-nowrap rounded-lg bg-surface-3 px-4 text-sm font-medium hover:bg-line">
+                    Save
+                  </button>
+                  <button type="button" className="h-10 rounded-lg px-4 text-sm text-text-2 hover:bg-surface-2 hover:text-text-1" onClick={() => setEditing(null)}>
+                    Cancel
+                  </button>
+                  {editing.playlistUrl !== null ? <span className="text-xs text-text-3">A new address loads the channels and guide again.</span> : null}
+                </div>
+              </form>
+            ) : null}
           </div>
         ))}
       </div>
@@ -189,10 +349,13 @@ export const LiveTvSettings = () => {
           </button>
         </div>
         <p className="m-0 text-xs text-text-3">
-          Without a guide URL, the playlist’s own guide is used when it names one. Only HLS streams play for now.
+          Without a guide URL, the playlist’s own guide is used when it names one. HLS and MPEG-TS streams both play.
         </p>
       </form>
       {message ? <p className="mt-3 text-sm text-danger">{message}</p> : null}
+
+      <div className="mb-2.5 mt-7 font-mono text-[11px] uppercase tracking-[0.08em] text-text-3">Recording</div>
+      <RecordingSettings />
     </section>
   );
 };

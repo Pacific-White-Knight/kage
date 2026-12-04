@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IEpisodeDetail, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IEpisodeDetail, ILiveTvChannels, ILiveTvProgram, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -245,6 +245,21 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     authStatus: () => request<{ setupRequired: boolean; users: IUser[] }>('/api/auth/status'),
     /** Moves this session (cookie or app token) to another profile. */
     profileSwitch: (userId: string) => request<{ user: IUser }>('/api/auth/switch', { method: 'POST', body: { userId } }),
+
+    /** Live TV: every channel (enabled sources, guide order) with what's on now. */
+    liveChannels: () => request<ILiveTvChannels>('/api/livetv/channels'),
+    /** Programs of up to 120 channels between two epoch-ms times (at most 12 hours apart). */
+    livePrograms: (channelIds: string[], from: number, to: number) => request<Record<string, ILiveTvProgram[]>>(
+      `/api/livetv/programs${queryString({ channels: channelIds.join(','), from: String(from), to: String(to) })}`,
+    ),
+    liveFavoriteSet: (channelId: string, favorite: boolean) => request<unknown>(
+      `/api/livetv/channels/${encodeURIComponent(channelId)}/favorite`, { method: 'PUT', body: { favorite } },
+    ),
+    /** The channel's HLS playlist, through the server's relay (sign the request like the API's). */
+    /** `remux`: the fallback, the channel repackaged as HLS by ffmpeg on the server. */
+    liveStreamUrl: (channelId: string, kind: 'hls' | 'ts' | 'remux' = 'hls') => absolute(
+      `/api/livetv/channels/${encodeURIComponent(channelId)}/${kind === 'hls' ? 'stream.m3u8' : kind === 'ts' ? 'stream.ts' : 'remux/index.m3u8'}`,
+    ),
   };
 };
 

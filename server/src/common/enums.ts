@@ -10,6 +10,11 @@ export enum LibraryKind {
   MIXED = 'mixed',
   /** Spoken audio: audiobooks, old-time radio, comedy albums (folders of ordered parts). */
   AUDIO = 'audio',
+  /**
+   * Live TV recordings (livetv/livetv-recorder.ts): one hidden folder the recorder adds its finished
+   * files to, so they play like any file. Never listed, scanned or matched as a library.
+   */
+  RECORDINGS = 'recordings',
 }
 
 export enum HdrKind {
@@ -25,6 +30,8 @@ export enum ItemKind {
   TRACK = 'track',
   /** A part of an audio collection (audio_parts). */
   AUDIO = 'audio',
+  /** A Live TV recording: its file in the hidden Recordings library (itemId is the file's id). */
+  RECORDING = 'recording',
 }
 
 export enum TranscodeKind {

@@ -7,6 +7,9 @@
 		{
 			"name": "plans",
 			"path": "../../.cursor/plans"
+		},
+		{
+			"path": "../project-devops-code"
 		}
 	],
 	"settings": {}

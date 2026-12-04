@@ -11,7 +11,7 @@ import {
   Album, Artist, ArtistExternal, AudioCollection, AudioPart, ArtistSimilar, DownloadIntake, DownloadPackage, DownloadPart, Episode, LibraryRoot, LibraryRootUser, MediaFile, MediaSegment, Movie,
   MusicPlay, PlaybackState, Playlist, PlaylistTrack, ScheduledTask, SchedulerSettings, Season, SegmentAnalysis, Series, TaskRun,
   Session, TmdbCollection, Track, TrackLike, TrackLyrics, TrackRating, TranscodeSession, User, SoundtrackChoice, MusicDownload,
-  LiveTvChannel, LiveTvFavorite, LiveTvProgram, LiveTvSource,
+  LiveTvChannel, LiveTvFavorite, LiveTvProgram, LiveTvRecording, LiveTvSeriesRule, LiveTvSettings, LiveTvSource,
 } from './entities';
 import { DownloadModule } from './download/download.module';
 import { MusicDownloadModule } from './music-download/music-download.module';
@@ -38,7 +38,7 @@ import { TaskModule } from './tasks/task.module';
             TrackLike, TrackRating, MusicPlay, Playlist, PlaylistTrack, TrackLyrics, ArtistSimilar, ArtistExternal,
             DownloadPackage, DownloadPart, DownloadIntake,
             AudioCollection, AudioPart, TmdbCollection, LibraryRootUser, SoundtrackChoice, MusicDownload,
-            LiveTvSource, LiveTvChannel, LiveTvProgram, LiveTvFavorite,
+            LiveTvSource, LiveTvChannel, LiveTvProgram, LiveTvFavorite, LiveTvRecording, LiveTvSeriesRule, LiveTvSettings,
           ],
           synchronize: true,
           enableWAL: true,

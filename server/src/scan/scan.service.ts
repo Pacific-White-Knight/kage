@@ -45,11 +45,13 @@ export class ScanService {
 
   async scanStart(opts: { rootId?: string; kind?: LibraryKind; matchAfter?: boolean } = {}): Promise<boolean> {
     return this.jobs.run(async () => {
-      const list = opts.rootId
+      const list = (opts.rootId
         ? await this.roots.find({ where: { id: opts.rootId } })
         : opts.kind
           ? await this.roots.find({ where: { kind: opts.kind } })
-          : await this.roots.find();
+          : await this.roots.find())
+        // The recorder keeps its own folder's files (livetv-recorder.ts).
+        .filter((root) => root.kind !== LibraryKind.RECORDINGS);
       if (!list.length) {
         this.jobs.emit('done', 0, 0, 'No folders to scan');
         return;

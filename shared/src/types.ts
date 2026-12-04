@@ -1,6 +1,7 @@
 /** API types shared by web/, kageamp/ and kage-mobile/. Keep this file free of DOM and React Native specifics. */
 export type UserRole = 'admin' | 'member';
-export type ItemKind = 'movie' | 'episode' | 'track' | 'audio';
+/** `recording`: a Live TV recording's file (itemId is the file id). */
+export type ItemKind = 'movie' | 'episode' | 'track' | 'audio' | 'recording';
 export type LibraryKind = 'movie' | 'tv' | 'music' | 'mixed' | 'audio';
 
 export interface IUser {
@@ -1166,6 +1167,8 @@ export interface ILiveTvPreset {
   regions: Array<{ id: string; label: string }>;
 }
 
+export type LiveTvStreamKind = 'hls' | 'ts';
+
 export interface ILiveTvChannel {
   id: string;
   sourceId: string;
@@ -1178,9 +1181,11 @@ export interface ILiveTvChannel {
   group: string | null;
   hidden: boolean;
   /** What's on as the list was made (search, and rows whose programs aren't loaded yet). */
-  now: { title: string; start: number; stop: number } | null;
+  now: { title: string; headline: string; muted: boolean; start: number; stop: number } | null;
   /** Starred by the signed-in user. */
   favorite: boolean;
+  /** How it streams: an HLS playlist (stream.m3u8), or one endless MPEG-TS stream (stream.ts). */
+  stream: LiveTvStreamKind;
 }
 
 export interface ILiveTvProgram {
@@ -1193,10 +1198,99 @@ export interface ILiveTvProgram {
   category: string | null;
   image: string | null;
   episode: string | null;
+  /**
+   * What a guide cell shows: the most specific name there is (the episode, when the title only
+   * names the channel). The fields above are as the guide sent them.
+   */
+  headline: string;
+  /** Episode code / name when the headline is the series; null when it would repeat something. */
+  secondary: string | null;
+  /** Nothing to tell (the channel's own name, a bare "Episode 198"): shown dimmed. */
+  muted: boolean;
+}
+
+export type LiveTvRecordingStatus = 'scheduled' | 'recording' | 'done' | 'failed';
+/** What the guide says it is: where the organize task would try to put it. */
+export type LiveTvRecordingKind = 'tv' | 'movie' | 'other';
+
+export interface ILiveTvRecording {
+  id: string;
+  channelId: string;
+  channelName: string;
+  /** The program's epoch-ms times (stop: when a stopped recording stopped). */
+  start: number;
+  stop: number;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  image: string | null;
+  episode: string | null;
+  kind: LiveTvRecordingKind;
+  status: LiveTvRecordingStatus;
+  /** The series rule that scheduled it. */
+  seriesId: string | null;
+  /** Plays at /play/<fileId> once finished (null once moved into a library). */
+  fileId: string | null;
+  size: number;
+  /** Seconds recorded. */
+  duration: number;
+  /** Epoch ms recording began (later than `start` for a program already on). */
+  recordedAt: number | null;
+  error: string | null;
+  /** Moved into the TV or movie library by the organize task. */
+  movedKind: 'tv' | 'movie' | null;
+  /** Its title page there, once the library scan has picked it up. */
+  link: { kind: 'movie' | 'series'; id: string } | null;
+  /** 0–1 watched, for the signed-in user, and where they stopped (s; 0 when finished). */
+  progress: number;
+  position: number;
+  /** More recordings than the limit overlap it: how many, and when the clash starts. */
+  conflict: { count: number; at: number } | null;
+}
+
+export interface ILiveTvSeriesRule {
+  id: string;
+  channelId: string;
+  channelName: string;
+  title: string;
+  image: string | null;
+  /** Airings scheduled from the guide. */
+  upcoming: number;
+}
+
+/** GET /api/livetv/recordings */
+export interface ILiveTvRecordings {
+  /** Recordings at once. */
+  limit: number;
+  /** Newest first. */
+  recordings: ILiveTvRecording[];
+  /** Series airings the user skipped (not scheduled). */
+  skipped: Array<{ channelId: string; start: number }>;
+  series: ILiveTvSeriesRule[];
+}
+
+/** GET /api/livetv/recordings/storage */
+export interface ILiveTvStorage {
+  dir: string;
+  /** Bytes; null when the drive can't be read. */
+  free: number | null;
+  total: number | null;
+  /** Bytes the recordings still in the Recordings folder take. */
+  recordings: number;
+  hoursLeft: number | null;
+}
+
+/** GET/PUT /api/livetv/recording-settings (admin) */
+export interface ILiveTvRecordingSettings {
+  recordingsDir: string;
+  recordingsDirDefault: string;
+  recordingLimit: number;
 }
 
 /** GET /api/livetv/channels; programs come from /api/livetv/programs, a screenful at a time. */
 export interface ILiveTvChannels {
   sources: Array<{ id: string; name: string }>;
   channels: ILiveTvChannel[];
+  /** Changes whenever the stored guide does: drop programs loaded before. */
+  guideVersion: string;
 }

@@ -70,6 +70,7 @@ const TASKS = [
   { id: 'recaps', name: 'Detect recaps and previews', desc: 'Enables Skip recap / Skip preview. Reads whole episodes, so it runs after intros and credits', freq: 'nightly' },
   { id: 'metadata', name: 'Refresh metadata', desc: 'Airing shows weekly (new episode names and images), the rest every 6 months', freq: 'weekly' },
   { id: 'backup', name: 'Back up database', desc: 'Keeps the last 7 backups in the data folder', freq: 'nightly' },
+  { id: 'recordings', name: 'Organize recordings', desc: 'Moves Live TV recordings identified as a movie or a show’s episode into your movie and TV libraries. The rest stay in Recordings', freq: 'nightly' },
   { id: 'cleanup', name: 'Clean up cache', desc: 'Off for now: turned on once intro and credits detection is settled, to trim its audio clip cache', freq: 'weekly' },
 ];
 

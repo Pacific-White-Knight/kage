@@ -20,6 +20,8 @@ export interface IPlaybackSession {
   audioTracks?: IAudioTrack[];
   audioIndex?: number;
   sessionId?: string;
+  /** A Live TV recording (progress is saved per file). */
+  recording?: boolean;
 }
 
 export interface IDisplayState {

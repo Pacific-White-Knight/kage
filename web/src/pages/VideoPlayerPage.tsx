@@ -314,8 +314,8 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [panel]);
 
-  const itemKind = info?.file.movieId ? 'movie' : info?.file.episodeId ? 'episode' : 'track';
-  const itemId = info?.file.movieId || info?.file.episodeId || info?.file.trackId || '';
+  const itemKind = info?.file.movieId ? 'movie' : info?.file.episodeId ? 'episode' : info?.recording ? 'recording' : 'track';
+  const itemId = info?.file.movieId || info?.file.episodeId || info?.file.trackId || (info?.recording ? info.file.id : '');
 
   const saveProgress = (position: number) => {
     if (!itemId || !duration) return;
@@ -545,6 +545,8 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
   // Desktop apps show minimise / maximise / close in the top-right corner (not in fullscreen): the
   // drag strip and title stop short of them and the episode list starts below them.
   const windowButtons = Boolean(window.mediaNinja?.window) && !fullscreen;
+  /** The desktop app's player: the app's 64px top bar with the window buttons, instead of the web's large title. */
+  const desktopBar = Boolean(window.mediaNinja?.window);
   const chromeVisible = chromeOn || paused || waiting || Boolean(panel) || hover !== null || volOpen;
   // mpv draws subtitles under this page: while the controls show, ask it to keep them above the
   // control bar (they'd sit under it, darkened); when the controls fade they go back down.
@@ -594,6 +596,24 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
   const heading = info?.title || (info ? titleFromFile(info.file) : 'Loading');
   const hdrKindLabel = hdrLabel(info?.file.hdrKind);
   const sourceQuality = qualityFromHeight(info?.file.height);
+  // The file's quality and HDR badges, after what's playing (both top bars).
+  const streamPills = (
+    <>
+      {sourceQuality ? <span className={PLAYER_PILL}>{sourceQuality}</span> : null}
+      {hdrKindLabel ? (
+        // Native player on an SDR display: the HDR picture is tone-mapped, so say so.
+        engine.native && displayHdr === false ? (
+          <span className={`${PLAYER_PILL} text-text-2`} title="The display is in SDR: the player tone-maps the HDR picture">
+            {hdrKindLabel} · SDR
+          </span>
+        ) : (
+          <span className={PLAYER_PILL} title={engine.native && displayHdr ? 'Windows HDR is on for this video' : undefined}>
+            {hdrKindLabel}
+          </span>
+        )
+      ) : null}
+    </>
+  );
   // mpv always plays the original file.
   const qualityOpts = engine.native
     ? [{ id: 'original', label: 'Original', sub: `${sourceQuality || 'source'} · direct play` }]
@@ -1047,7 +1067,7 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
       ) : null}
       {/* Desktop apps: the player has no header, so its top strip is the window's title bar
           (drag to move, double-click to maximise; .mn-drag only acts with html.mn-desktop). */}
-      {!fullscreen && !postPlay && !mini ? <div className={`mn-drag absolute left-0 top-0 h-16 ${windowButtons ? 'right-[156px]' : 'right-0'}`} /> : null}
+      {!fullscreen && !postPlay && !mini ? <div className={`mn-drag absolute left-0 top-0 h-16 ${windowButtons ? 'right-[173px]' : 'right-0'}`} /> : null}
 
       {waiting || stalled ? (
         <div className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 ${waiting && hasFreeze ? 'bg-black/40' : waiting ? 'bg-black' : 'bg-black/35'}`}>
@@ -1063,53 +1083,48 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
         <div className="absolute inset-x-0 top-0 h-[180px] bg-gradient-to-b from-black/80 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[260px] bg-gradient-to-t from-black/90 to-transparent" />
 
-        {/* Desktop app: the window buttons take a 64px title strip (like the app's top bar), so the
-            row starts below it and spans the full width; elsewhere the design's 24px inset. */}
-        <div className={`mn-player-top absolute inset-x-0 flex items-start gap-4 px-8 ${windowButtons ? 'top-16 pt-2' : 'top-0 pt-6'} ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
-          <button
-            type="button"
-            title="Back"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12]"
-            onClick={exitPlayer}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
-          </button>
-          <div className="min-w-0 pt-0.5">
-            <div className="truncate font-display text-[22px] font-bold leading-[1.15] tracking-[-0.01em]">{heading}</div>
-            {info && (info.subtitle || sourceQuality || hdrKindLabel) ? (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#D6D3CC]">
-                {info.subtitle ? <span>{info.subtitle}</span> : null}
-                {info.subtitle && (sourceQuality || hdrKindLabel) ? <span className="text-text-3">·</span> : null}
-                {sourceQuality ? <span className={PLAYER_PILL}>{sourceQuality}</span> : null}
-                {hdrKindLabel ? (
-                  // Native player on an SDR display: the HDR picture is tone-mapped, so say so.
-                  engine.native && displayHdr === false ? (
-                    <span className={`${PLAYER_PILL} text-text-2`} title="The display is in SDR: the player tone-maps the HDR picture">
-                      {hdrKindLabel} · SDR
-                    </span>
-                  ) : (
-                    <span className={PLAYER_PILL} title={engine.native && displayHdr ? 'Windows HDR is on for this video' : undefined}>
-                      {hdrKindLabel}
-                    </span>
-                  )
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          {canDock ? (
+        {/* Top bar. Web: back, the title large and what's playing under it. Desktop app: the app's own
+            64px top bar (Layout.tsx: back, then "Title · S2 · E4 · Name", the window buttons), kept
+            see-through over the picture; it's the window's drag area. */}
+        {desktopBar ? (
+          <div className={`absolute inset-x-0 top-0 flex h-16 items-center gap-2.5 pl-4 [text-shadow:0_1px_3px_#00000099] ${fullscreen ? '' : 'mn-drag'} ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
             <button
               type="button"
-              title="Minimize and show details (Esc)"
-              aria-label="Minimize and show details"
-              className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12]"
-              onClick={minimize}
+              title="Back"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-base text-[#D6D3CC] hover:bg-surface-2 hover:text-text-1"
+              onClick={exitPlayer}
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M6 9l6 6 6-6" />
-              </svg>
+              ‹
             </button>
-          ) : null}
-        </div>
+            <div className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap">
+              <span className="shrink-0 font-display text-[17px] font-bold tracking-[-0.01em] text-text-1">{heading}</span>
+              {info?.subtitle ? <span className="truncate text-sm text-[#D6D3CC]">{info.subtitle}</span> : null}
+              {sourceQuality || hdrKindLabel ? <span className="flex shrink-0 items-center gap-1.5 self-center">{streamPills}</span> : null}
+            </div>
+            <WindowControls overVideo />
+          </div>
+        ) : (
+          <div className={`absolute inset-x-0 top-0 flex items-start gap-4 px-8 pt-6 ${!postPlay && chromeVisible ? 'pointer-events-auto' : ''}`}>
+            <button
+              type="button"
+              title="Back"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#F2F0EB] hover:bg-white/[0.12]"
+              onClick={exitPlayer}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+            <div className="min-w-0 pt-0.5">
+              <div className="truncate font-display text-[22px] font-bold leading-[1.15] tracking-[-0.01em]">{heading}</div>
+              {info && (info.subtitle || sourceQuality || hdrKindLabel) ? (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#D6D3CC]">
+                  {info.subtitle ? <span>{info.subtitle}</span> : null}
+                  {info.subtitle && (sourceQuality || hdrKindLabel) ? <span className="text-text-3">·</span> : null}
+                  {streamPills}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
 
         {/* Centre play / pause, shown while paused (−10 s / +30 s live in the bottom bar). */}
         <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${centreVisible ? 'opacity-100' : 'opacity-0'}`}>
@@ -1301,6 +1316,14 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
               <IconBtn menu title="Quality & speed" active={panel === 'settings'} onClick={() => setPanel((value) => (value === 'settings' ? null : 'settings'))}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
               </IconBtn>
+              {canDock ? (
+                <IconBtn title="Minimize and show details (Esc)" onClick={minimize}>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <rect x="11.5" y="12" width="7" height="5.5" rx="1" fill="currentColor" stroke="none" />
+                  </svg>
+                </IconBtn>
+              ) : null}
               <IconBtn title="Fullscreen (F)" onClick={toggleFullscreen}>
                 {fullscreen ? (
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M20 15v5h-5" /></svg>
@@ -1505,7 +1528,8 @@ export const VideoPlayerPage = ({ fileId, startSeconds, mini }: { fileId: string
       {/* Desktop apps: minimise / maximise / close. Inside the shell (not in the layout) so they
           share its stacking context: the player's menus (PLAYER_MENU, z-[70]) can then open over
           them. Last in the shell: its no-drag area has to come after the title-bar drag strip. */}
-      {!mini ? <WindowControls floating /> : null}
+      {/* Without the controls (after the video, or while they've faded), the window buttons stay reachable. */}
+      {!mini && (postPlay || !chromeVisible) ? <WindowControls overVideo floating /> : null}
 
       {mini ? (
         <>

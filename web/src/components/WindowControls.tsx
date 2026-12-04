@@ -30,35 +30,47 @@ const useFullscreen = () => {
 const Btn = ({
   title,
   danger,
+  overVideo,
   onClick,
   children,
 }: {
   title: string;
   danger?: boolean;
+  overVideo?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) => (
   <button
     type="button"
     title={title}
-    className={`flex h-full w-[52px] items-center justify-center text-text-2 ${danger ? 'hover:bg-[#C42B1C] hover:text-white' : 'hover:bg-surface-2 hover:text-text-1'}`}
+    className={`flex h-full w-[52px] items-center justify-center ${overVideo ? 'text-[#D6D3CC]' : 'text-text-2'} ${danger
+      ? 'hover:bg-[#C42B1C] hover:text-white'
+      : 'hover:bg-surface-2 hover:text-text-1'}`}
     onClick={onClick}
   >
     {children}
   </button>
 );
 
-export const WindowControls = ({ floating = false }: { floating?: boolean }) => {
+/**
+ * Minimise / maximise / close for the frameless desktop windows, sized for the 64px top bar.
+ * `overVideo`: the video player's bar, lighter icons and divider so they read over the picture;
+ * `floating`: pinned to the window's top-right corner.
+ */
+export const WindowControls = ({ floating = false, overVideo = false }: { floating?: boolean; overVideo?: boolean }) => {
   const api = window.mediaNinja?.window;
   const maximized = useMaximized();
   const fullscreen = useFullscreen();
   if (!api || fullscreen) return null;
+  const place = floating
+    ? 'fixed right-0 top-0 z-[60] h-16'
+    : `ml-1 shrink-0 border-l pl-3 ${overVideo ? 'border-white/[0.12]' : 'border-surface-2'}`;
   return (
-    <div className={`mn-no-drag flex self-stretch ${floating ? 'fixed right-0 top-0 z-[60] h-16' : 'ml-1 border-l border-surface-2 pl-3'}`}>
-      <Btn title="Minimise" onClick={() => { void api.minimize(); }}>
+    <div className={`mn-no-drag flex self-stretch ${place}`}>
+      <Btn overVideo={overVideo} title="Minimise" onClick={() => { void api.minimize(); }}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" /></svg>
       </Btn>
-      <Btn title={maximized ? 'Restore' : 'Maximise'} onClick={() => { void api.maximize(); }}>
+      <Btn overVideo={overVideo} title={maximized ? 'Restore' : 'Maximise'} onClick={() => { void api.maximize(); }}>
         {maximized ? (
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M2.5 2.5V0.5h7v7h-2" fill="none" stroke="currentColor" strokeWidth="1" />
@@ -68,7 +80,7 @@ export const WindowControls = ({ floating = false }: { floating?: boolean }) => 
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1" /></svg>
         )}
       </Btn>
-      <Btn title="Close" danger onClick={() => { void api.close(); }}>
+      <Btn overVideo={overVideo} title="Close" danger onClick={() => { void api.close(); }}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" /></svg>
       </Btn>
     </div>

@@ -1,16 +1,18 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getJson, putJson } from '../api';
 import { ChannelLogo, ChevronIcon, FilterChip, LiveBadge, PauseIcon, PlayIcon, SearchIcon } from '../components/live/live-bits';
 import {
-  CHANNEL_W, episodeLabel, GRID_ROW_H, GUIDE_HEADER_H, kindLabel, minutesLeft, programAt, programsFrom, PX_PER_MIN, slotStart,
+  CHANNEL_W, episodeLabel, GRID_ROW_H, GUIDE_HEADER_H, kindLabel, minutesLeft, programAt, programsFrom, programTitle, PX_PER_MIN, slotStart,
   SLOT_MS, spanProgress, timeLabel,
 } from '../components/live/live-format';
 import { GuideGrid, IProgramInfo, ProgramPopover, programInfoAt, sourceShort } from '../components/live/LiveGuide';
 import { ILiveNow, LivePlayer } from '../components/live/LivePlayer';
+import { ConflictToast, RecordButtons, RecordingsView } from '../components/live/LiveRecord';
 import { useLiveStream } from '../components/live/useLiveStream';
 import { BLOCK_MS, BLOCKS, useProgramCache } from '../components/live/useProgramCache';
+import { looksLikeEpisode, useRecordings } from '../components/live/useRecordings';
 import { useAuth } from '../store/auth';
 import { useMusic } from '../store/music';
 import { useSpoken } from '../store/spoken';
@@ -54,9 +56,29 @@ export const LiveTvPage = () => {
   const [gutter, setGutter] = useState(0);
   const [genreFilter, setGenreFilter] = useViewState<string>('live.genre', 'all', isString);
   const [favOnly, setFavOnly] = useViewState<boolean>('live.favorites', false, isBoolean);
+  const [sourceFilter, setSourceFilter] = useViewState<string>('live.source', 'all', isString);
+  const [bigPlayer, setBigPlayer] = useViewState<boolean>('live.big', false, isBoolean);
   const [heroOpen, setHeroOpen] = useViewState<boolean>('live.hero', window.innerHeight >= 640, isBoolean);
+  const recordings = useRecordings();
+  /** The guide, or the Recordings tab (#recordings, so it survives a reload). */
+  const [view, setView] = useState<'guide' | 'recordings'>(() => (window.location.hash === '#recordings' ? 'recordings' : 'guide'));
+  const [recTab, setRecTab] = useState<'recorded' | 'scheduled'>('recorded');
+  const pickView = useCallback((next: 'guide' | 'recordings') => {
+    window.history.replaceState(window.history.state, '', next === 'recordings' ? '#recordings' : window.location.pathname + window.location.search);
+    setView(next);
+    setInfo(null);
+  }, []);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const { cache, want, blockOf } = useProgramCache(origin);
+  // Larger / smaller player: the panel beside it re-wraps at once, so it fades back in rather
+  // than jumping while the player zooms (LivePlayer).
+  const heroPanelRef = useRef<HTMLDivElement | null>(null);
+  const panelBig = useRef(bigPlayer);
+  useLayoutEffect(() => {
+    if (panelBig.current === bigPlayer) return;
+    panelBig.current = bigPlayer;
+    heroPanelRef.current?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
+  }, [bigPlayer]);
+  const { cache, want, blockOf } = useProgramCache(origin, list?.guideVersion ?? '');
 
   const loadChannels = useCallback(async () => {
     try {
@@ -80,9 +102,15 @@ export const LiveTvPage = () => {
     };
   }, [loadChannels, origin]);
 
-  // Channels shown: genre, favorites and search (every source together).
-  const allChannels = useMemo(() => list?.channels ?? [], [list]);
+  // Channels shown: source, genre, favorites and search.
   const sourceNames = useMemo(() => new Map((list?.sources ?? []).map((source) => [source.id, sourceShort(source.name)])), [list]);
+  // The dropdown lists providers as the rows name them: "Pluto TV" covers Pluto TV · Canada and · United States.
+  const sourceOptions = useMemo(() => [...new Set(sourceNames.values())], [sourceNames]);
+  const activeSource = sourceFilter !== 'all' && sourceOptions.includes(sourceFilter) ? sourceFilter : 'all';
+  const allChannels = useMemo(
+    () => (list?.channels ?? []).filter((channel) => activeSource === 'all' || sourceNames.get(channel.sourceId) === activeSource),
+    [list, sourceNames, activeSource],
+  );
   const genres = useMemo(() => {
     const counts = new Map<string, number>();
     for (const channel of allChannels) if (channel.group) counts.set(channel.group, (counts.get(channel.group) ?? 0) + 1);
@@ -93,13 +121,13 @@ export const LiveTvPage = () => {
     const needle = query.trim().toLowerCase();
     return allChannels.filter((channel) => (activeGenre === 'all' || channel.group === activeGenre)
       && (!favOnly || channel.favorite)
-      && (!needle || channel.name.toLowerCase().includes(needle) || (channel.now?.title.toLowerCase().includes(needle) ?? false)));
+      && (!needle || channel.name.toLowerCase().includes(needle) || (channel.now ? `${channel.now.title} ${channel.now.headline}`.toLowerCase().includes(needle) : false)));
   }, [allChannels, activeGenre, favOnly, query]);
 
   const channelById = useMemo(() => new Map((list?.channels ?? []).map((channel) => [channel.id, channel])), [list]);
   // The channel in the hero: the one picked, else the last watched, else the first in the guide.
   const current = (channelId ? channelById.get(channelId) : undefined) ?? channels[0] ?? list?.channels[0] ?? null;
-  const stream = useLiveStream(video, started && current ? current.id : null);
+  const stream = useLiveStream(video, started && current ? current.id : null, current?.stream ?? 'hls');
 
   const rows = useVirtualizer({
     count: channels.length,
@@ -202,15 +230,32 @@ export const LiveTvPage = () => {
     await loadChannels();
   };
 
-  // Keys: ↑ ↓ channels, Space play / pause, M mute, F full screen, Esc back.
+  // The hero's program, as far as recording goes (the guide's, else what the channel list said).
+  const heroAiring = current ? programAt(cache.sorted.get(current.id), now) : null;
+  const heroBrief = current?.now && current.now.start <= now && current.now.stop > now ? current.now : null;
+  const heroRec = useMemo(
+    () => heroAiring ?? (heroBrief ? { start: heroBrief.start, stop: heroBrief.stop, title: heroBrief.title } : null),
+    [heroAiring, heroBrief],
+  );
+  const heroMark = recordings.markOf(current?.id ?? '', heroRec);
+  const recordHero = useCallback(() => {
+    if (current && heroRec && heroRec.stop > Date.now()) void recordings.toggle(current.id, heroRec);
+  }, [current, heroRec, recordings]);
+
+  // Keys: ↑ ↓ channels, ← → back 10 s / forward 30 s, Space play / pause, R record, M mute,
+  // T larger player, F full screen, Esc back.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (typing(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'ArrowUp') { event.preventDefault(); step(-1); }
       else if (event.key === 'ArrowDown') { event.preventDefault(); step(1); }
+      else if (event.key === 'ArrowLeft' && started) { event.preventDefault(); stream.seekBy(-10); }
+      else if (event.key === 'ArrowRight' && started) { event.preventDefault(); stream.seekBy(30); }
+      else if (event.key === 'r' || event.key === 'R') recordHero();
       else if (event.key === 'Escape' && fullscreen && !info) setFullscreen(false);
       else if (event.key === 'f' || event.key === 'F') { if (current) setFullscreen((on) => !on); }
       else if (event.key === 'm' || event.key === 'M') stream.toggleMute();
+      else if ((event.key === 't' || event.key === 'T') && !fullscreen) setBigPlayer(!bigPlayer);
       else if (event.key === ' ') {
         event.preventDefault();
         if (started) stream.togglePause();
@@ -219,7 +264,7 @@ export const LiveTvPage = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [step, fullscreen, info, current, started, stream, start]);
+  }, [step, fullscreen, info, current, started, stream, start, bigPlayer, setBigPlayer, recordHero]);
 
   const onInfo = (event: MouseEvent<HTMLElement>, channel: ILiveTvChannel, program: ILiveTvProgram) => setInfo(programInfoAt(event, channel, program));
 
@@ -228,11 +273,12 @@ export const LiveTvPage = () => {
   const airing = programAt(currentList, now);
   const brief = current?.now && current.now.start <= now && current.now.stop > now ? current.now : null;
   const heroProgram: ILiveNow | null = airing
-    ? { start: airing.start, stop: airing.stop, title: airing.title, episode: episodeLabel(airing) }
-    : brief ? { ...brief, episode: null } : null;
+    ? { start: airing.start, stop: airing.stop, title: programTitle(airing), episode: episodeLabel(airing) }
+    : brief ? { start: brief.start, stop: brief.stop, title: brief.headline || brief.title, episode: null } : null;
   const upNext = programsFrom(currentList, heroProgram?.stop ?? now, 3);
   const kind = airing ? kindLabel(airing.category) : null;
   const paused = started && stream.paused;
+  const infoNow = info ? programAt(cache.sorted.get(info.channel.id), now) : null;
   const sourceName = (id: string) => list?.sources.find((source) => source.id === id)?.name ?? '';
 
   if (!list) {
@@ -269,14 +315,17 @@ export const LiveTvPage = () => {
           stream={stream}
           started={started}
           fullscreen={fullscreen}
+          big={bigPlayer}
+          onBig={() => setBigPlayer(!bigPlayer)}
           channel={current}
           program={heroProgram}
           now={now}
           onStart={start}
           onFullscreen={setFullscreen}
           onStep={step}
+          recording={heroMark.recording}
         />
-        <div className="relative min-w-0 flex-1">
+        <div ref={heroPanelRef} className="relative min-w-0 flex-1">
           <div className="absolute inset-0 flex flex-col overflow-hidden">
             <div className="flex shrink-0 items-center gap-3">
               <ChannelLogo channel={current} size="hero" />
@@ -318,6 +367,17 @@ export const LiveTvPage = () => {
             ) : (
               <p className="mb-4 mt-0 text-sm text-text-3">No guide information for this channel.</p>
             )}
+            {heroRec ? (
+              <div className="mb-4 shrink-0">
+                <RecordButtons
+                  mark={heroMark}
+                  live
+                  canSeries={heroAiring ? looksLikeEpisode(heroAiring) : false}
+                  onRecord={recordHero}
+                  onSeries={() => { void recordings.seriesToggle(current.id, heroRec); }}
+                />
+              </div>
+            ) : null}
             {/* Wraps into a hidden column what doesn't fit, so the hero never scrolls. */}
             <div className="flex min-h-0 flex-1 flex-col flex-wrap content-start overflow-hidden">
               <div className="h-0 w-full shrink-0" />
@@ -332,7 +392,7 @@ export const LiveTvPage = () => {
               {upNext.map((program) => (
                 <div key={program.start} className="flex h-8 w-full min-w-0 shrink-0 items-center gap-3.5 border-t border-surface-2">
                   <span className="w-[68px] shrink-0 font-mono text-xs text-text-2">{timeLabel(program.start)}</span>
-                  <span className="whitespace-nowrap text-sm">{program.title}</span>
+                  <span className={`whitespace-nowrap text-sm ${program.muted ? 'text-text-3' : ''}`}>{programTitle(program)}</span>
                   <span className="min-w-0 truncate text-[13px] text-text-3">{episodeLabel(program)}</span>
                 </div>
               ))}
@@ -363,8 +423,32 @@ export const LiveTvPage = () => {
         </div>
       ) : null}
 
-      {/* Filters */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2.5 py-3.5 pl-10" style={{ paddingRight: gutter }}>
+      {/* Guide / Recordings, and the guide's filters */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5 py-3.5 pl-10" style={{ paddingRight: view === 'guide' ? gutter : 40 }}>
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-surface-1 p-[3px]">
+          {(['guide', 'recordings'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-medium"
+              style={{ background: view === value ? '#F2F0EB' : 'transparent', color: view === value ? '#0B0B0D' : '#D6D3CC' }}
+              onClick={() => pickView(value)}
+            >
+              {value === 'guide' ? 'Guide' : 'Recordings'}
+              {value === 'recordings' && recordings.activeCount ? (
+                <span
+                  className="rounded-full px-1.5 font-mono text-[11px] leading-[17px]"
+                  style={{ background: recordings.hasConflicts ? '#FF6369' : view === value ? '#0B0B0D1f' : '#26262D', color: recordings.hasConflicts ? '#1A0506' : view === value ? '#0B0B0D' : '#D6D3CC' }}
+                >
+                  {recordings.activeCount}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+        {view === 'guide' ? (
+        <>
+        <div className="mx-0.5 h-5 w-px bg-line" />
         <FilterChip on={activeGenre === 'all'} onClick={() => setGenreFilter('all')}>All</FilterChip>
         {genres.map((genre) => <FilterChip key={genre} on={activeGenre === genre} onClick={() => setGenreFilter(genre)}>{genre}</FilterChip>)}
         <button
@@ -376,6 +460,20 @@ export const LiveTvPage = () => {
           <span className="text-accent">★</span>Favorites
         </button>
         <div className="ml-auto flex items-center gap-2">
+          {sourceOptions.length > 1 ? (
+            <div className="relative">
+              <select
+                className="h-8 cursor-pointer appearance-none rounded-full border border-line bg-surface-1 pl-3 pr-8 text-[13px] text-text-1 outline-none hover:border-[#4A4943] focus:border-[#4A4943]"
+                aria-label="Source"
+                value={activeSource}
+                onChange={(event) => setSourceFilter(event.target.value)}
+              >
+                <option value="all">All sources</option>
+                {sourceOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+              <span className="pointer-events-none absolute right-3 top-[9px] text-text-3"><ChevronIcon up={false} size={14} /></span>
+            </div>
+          ) : null}
           <div className="relative w-[220px]">
             <span className="absolute left-3 top-[9px]"><SearchIcon /></span>
             <input
@@ -387,10 +485,28 @@ export const LiveTvPage = () => {
             />
           </div>
         </div>
+        </>
+        ) : null}
       </div>
 
+      {view === 'recordings' ? (
+        <div className="min-h-0 flex-1 overflow-auto border-t border-surface-2 pt-6">
+          <RecordingsView
+            recordings={recordings}
+            channels={channelById}
+            now={now}
+            tab={recTab}
+            onTab={setRecTab}
+            onWatch={(id) => {
+              tune(id);
+              setHeroOpen(true);
+            }}
+          />
+        </div>
+      ) : null}
+
       {/* Guide */}
-      <div className="relative flex min-h-[240px] flex-1 flex-col">
+      <div className={view === 'guide' ? 'relative flex min-h-[240px] flex-1 flex-col' : 'hidden'}>
         {away && channels.length ? (
           <button
             type="button"
@@ -417,6 +533,7 @@ export const LiveTvPage = () => {
             onInfo={onInfo}
             onFavorite={(channel) => { void favoriteToggle(channel); }}
             visibleBlocks={visibleBlocks}
+            markOf={recordings.markOf}
           />
           {!channels.length ? (
             <div className="sticky left-0 w-[min(100vw,720px)] px-10 py-12 text-sm text-text-2">
@@ -437,11 +554,27 @@ export const LiveTvPage = () => {
         <ProgramPopover
           info={info}
           now={now}
-          nowTitle={programAt(cache.sorted.get(info.channel.id), now)?.title ?? info.channel.now?.title ?? null}
+          nowTitle={infoNow ? programTitle(infoNow) : info.channel.now?.headline ?? null}
           admin={admin}
           onClose={() => setInfo(null)}
           onWatch={() => tune(info.channel.id)}
           onHide={() => { void hide(info.channel); }}
+          mark={recordings.markOf(info.channel.id, info.program)}
+          canSeries={looksLikeEpisode(info.program)}
+          onRecord={() => { void recordings.toggle(info.channel.id, info.program); }}
+          onSeries={() => { void recordings.seriesToggle(info.channel.id, info.program); }}
+        />
+      ) : null}
+
+      {recordings.toast ? (
+        <ConflictToast
+          text={recordings.toast.text}
+          onReview={recordings.toast.conflict ? () => {
+            recordings.closeToast();
+            setRecTab('scheduled');
+            pickView('recordings');
+          } : null}
+          onClose={recordings.closeToast}
         />
       ) : null}
     </div>

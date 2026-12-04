@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { TabBar } from '@/components/TabBar';
+import { useChromeHidden } from '@/lib/chrome';
 import { ConnectivityProvider, useConnectivity } from '@/lib/connectivity';
 import { DownloadsProvider } from '@/lib/downloads';
 import { LibraryStateProvider } from '@/lib/library-state';
@@ -25,8 +26,13 @@ const Shell = () => {
   const [lastTab, setLastTab] = useState<TabKey>('home');
   if (pathTab && pathTab !== lastTab) setLastTab(pathTab);
   const inPlayer = pathname === '/play' || pathname === '/trailer';
-  const banner = offline && !inPlayer;
-  const page = { backgroundColor: colors.bg, paddingTop: banner ? 0 : insets.top, paddingBottom: TAB_BAR_HEIGHT + insets.bottom };
+  // Live TV full screen: the video fills the window from inside its tab.
+  const fullscreen = useChromeHidden();
+  const bare = inPlayer || fullscreen;
+  const banner = offline && !bare;
+  const page = fullscreen
+    ? { backgroundColor: '#000', paddingTop: 0, paddingBottom: 0 }
+    : { backgroundColor: colors.bg, paddingTop: banner ? 0 : insets.top, paddingBottom: TAB_BAR_HEIGHT + insets.bottom };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -44,7 +50,7 @@ const Shell = () => {
         <Stack.Screen name="play" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
         <Stack.Screen name="trailer" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
       </Stack>
-      {inPlayer ? null : <TabBar active={pathname === '/settings' ? null : pathTab ?? lastTab} />}
+      {bare ? null : <TabBar active={pathname === '/settings' ? null : pathTab ?? lastTab} />}
     </View>
   );
 };

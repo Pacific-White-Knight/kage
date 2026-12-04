@@ -56,6 +56,29 @@ export const relayVerify = (channelId: string, u: string, s: string) => {
   return want.length === got.length && timingSafeEqual(want, got) ? url : null;
 };
 
+/**
+ * How a channel streams: an HLS playlist (Pluto, Plex), or one endless MPEG-TS stream over HTTP
+ * (IPTV provider accounts). Guessed from the address, then learned from what the channel answers.
+ */
+export type StreamKind = 'hls' | 'ts';
+
+const learned = new Map<string, StreamKind>();
+
+/** "…/index.m3u8" is HLS; "…/1234.ts" and Xtream-style "…/user/pass/1234" are MPEG-TS. */
+export const streamKindGuess = (url: string): StreamKind => {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    return 'hls';
+  }
+  if (/\.m3u8?$/.test(pathname)) return 'hls';
+  if (/\.(ts|mts|mpegts)$/.test(pathname) || /\/\d+$/.test(pathname)) return 'ts';
+  return 'hls';
+};
+
+export const streamKindOf = (channelId: string, url: string) => learned.get(channelId) ?? streamKindGuess(url);
+
 const PLAYLIST_MAX = 8 * 1024 * 1024;
 
 /** A playlist's first line; \s covers a byte order mark too. */
@@ -129,13 +152,16 @@ export const relayServe = async (channel: IRelayChannel, url: string, req: Reque
     }
     const text = body ? body.toString() : '';
     if (body && M3U_HEAD.test(text)) {
+      if (top) learned.set(channel.id, 'hls');
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.setHeader('Cache-Control', 'no-store');
       res.send(hlsRewrite(text, finalUrl, (absolute) => relayPath(channel.id, absolute)));
       return;
     }
     if (top || !body) {
-      fail(res, 415, "This channel doesn't stream HLS, so it can't play here yet");
+      // The apps then ask for /stream.ts instead.
+      if (top) learned.set(channel.id, 'ts');
+      fail(res, 415, "This channel streams MPEG-TS, not HLS");
       return;
     }
     // Labelled a playlist but isn't one (Pluto's AES keys): pass it on as it came.
@@ -153,4 +179,81 @@ export const relayServe = async (channel: IRelayChannel, url: string, req: Reque
   const stream = Readable.fromWeb(upstream.body as import('stream/web').ReadableStream<Uint8Array>);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
+};
+
+/**
+ * Passes an MPEG-TS channel through as it comes (the apps play it with mpegts.js / Media3), for
+ * as long as the viewer stays. A channel that turns out to be HLS answers 409, and the apps ask
+ * for the playlist instead.
+ */
+export const relayRaw = async (channel: IRelayChannel, url: string, req: Request, res: Response) => {
+  const ctrl = new AbortController();
+  res.on('close', () => ctrl.abort());
+  const headerTimer = setTimeout(() => ctrl.abort(), 20_000);
+  let upstream: globalThis.Response;
+  try {
+    const headers: Record<string, string> = { 'User-Agent': channel.userAgent || BROWSER_UA, Accept: '*/*' };
+    if (channel.referrer) headers.Referer = channel.referrer;
+    upstream = await fetch(url, { headers, redirect: 'follow', signal: ctrl.signal });
+  } catch {
+    clearTimeout(headerTimer);
+    if (!req.destroyed) fail(res, 502, "Couldn't reach the channel");
+    return;
+  }
+  clearTimeout(headerTimer);
+  if (!upstream.ok || !upstream.body) {
+    void upstream.body?.cancel().catch(() => undefined);
+    fail(res, 502, `The channel's server answered ${upstream.status}`);
+    return;
+  }
+  const reader = upstream.body.getReader();
+  const stop = () => void reader.cancel().catch(() => undefined);
+  let first: Uint8Array | undefined;
+  try {
+    first = (await reader.read()).value;
+  } catch {
+    if (!req.destroyed) fail(res, 502, 'The channel stopped answering');
+    return;
+  }
+  const finalUrl = upstream.url || url;
+  if (!first || hlsLooksLikePlaylist(upstream.headers.get('content-type') || '', finalUrl)
+    || M3U_HEAD.test(Buffer.from(first.subarray(0, 64)).toString())) {
+    stop();
+    if (first) {
+      learned.set(channel.id, 'hls');
+      fail(res, 409, 'This channel streams HLS: ask for stream.m3u8');
+    } else {
+      fail(res, 502, 'The channel sent nothing');
+    }
+    return;
+  }
+  learned.set(channel.id, 'ts');
+  // Providers label these video/mp4 (or anything); the players go by the bytes and this.
+  res.status(200);
+  res.setHeader('Content-Type', 'video/mp2t');
+  res.setHeader('Cache-Control', 'no-store');
+  res.flushHeaders();
+  const drained = () => new Promise<void>((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      resolve();
+    };
+    res.on('drain', done);
+    res.on('close', done);
+  });
+  try {
+    let chunk: Uint8Array | undefined = first;
+    while (chunk && !res.destroyed) {
+      if (!res.write(chunk)) await drained();
+      const next = await reader.read();
+      chunk = next.done ? undefined : next.value;
+    }
+    res.end();
+  } catch {
+    // The viewer left (the read was aborted) or the channel dropped: either way the response ends.
+    res.destroy();
+  } finally {
+    stop();
+  }
 };
