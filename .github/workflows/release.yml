@@ -16,6 +16,9 @@
 # KAGE_ANDROID_STORE_PASSWORD, KAGE_ANDROID_KEY_ALIAS, KAGE_ANDROID_KEY_PASSWORD (repository
 # secrets with the same names work too). Without them the Android builds fail rather than ship a
 # debug-signed APK, which couldn't update an installed release build.
+# The Android apps build on Kage's own runners, two Docker containers on the home PC with the
+# label kage-android (ci/android-runner/README.md); if they're offline the job waits for them.
+# A manual run can pick GitHub's runners instead (android_runner: github).
 # No server address is built into anything: the desktop app finds the server on the network or
 # asks (desktop-electron/src/servers.js), and the server's tray icon shows its address.
 name: Release apps
@@ -45,6 +48,11 @@ on:
         type: choice
         options: [all, server, desktop, kageamp, kage-mobile]
         default: all
+      android_runner:
+        description: Where the Android apps build (github if Kage's own runners are offline)
+        type: choice
+        options: [self-hosted, github]
+        default: self-hosted
 
 permissions:
   contents: write
@@ -184,7 +192,8 @@ jobs:
   android:
     needs: plan
     if: needs.plan.outputs.android != '[]'
-    runs-on: ubuntu-latest
+    # Kage's own runners (ci/android-runner/README.md) unless a manual run asks for GitHub's.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.android_runner == 'github') && 'ubuntu-latest' || fromJSON('["self-hosted","kage-android"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -277,6 +286,11 @@ jobs:
           path: release-out/
           retention-days: 1
           compression-level: 0
+      - name: Remove the release key
+        # A self-hosted runner keeps its disk between jobs.
+        if: always()
+        working-directory: .
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/signing.properties"
 
   publish:
     needs: [plan, server, desktop, android]

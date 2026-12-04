@@ -1,0 +1,64 @@
+# Kage's Android build runners (README.md next to this file). Two, so KageAmp and Kage build at
+# the same time. Everything they write is in named volumes (Linux disk inside Docker's WSL2 VM),
+# nothing is mounted from Windows, and there's no Docker socket.
+#
+#   docker compose up -d --build     start (first time: RUNNER_TOKEN in .env)
+#   docker compose logs -f           watch
+#   docker compose down              stop (keeps the registration and the caches)
+name: kage-android-runner
+
+x-runner: &runner
+  image: kage-android-runner:latest
+  restart: unless-stopped
+  # Time to close the GitHub session on stop.
+  stop_grace_period: 30s
+  # Leave room for everything else on this PC.
+  cpus: 12
+  mem_limit: 16g
+  env_file:
+    - path: .env
+      required: false
+
+services:
+  runner-1:
+    <<: *runner
+    # Builds the image both use (built once; two builds of one image would collide).
+    build: .
+    container_name: kage-android-runner-1
+    hostname: kage-android-runner-1
+    environment:
+      RUNNER_URL: https://github.com/Pacific-White-Knight/kage
+      RUNNER_LABELS: kage-android
+      RUNNER_NAME: kage-android-runner-1
+    volumes:
+      - work-1:/work
+      - state-1:/runner-state
+      - gradle:/home/runner/.gradle
+      - npm:/home/runner/.npm
+
+  runner-2:
+    <<: *runner
+    # A local image: never look for it on Docker Hub.
+    pull_policy: never
+    depends_on: [runner-1]
+    container_name: kage-android-runner-2
+    hostname: kage-android-runner-2
+    environment:
+      RUNNER_URL: https://github.com/Pacific-White-Knight/kage
+      RUNNER_LABELS: kage-android
+      RUNNER_NAME: kage-android-runner-2
+    volumes:
+      - work-2:/work
+      - state-2:/runner-state
+      - gradle:/home/runner/.gradle
+      - npm:/home/runner/.npm
+
+volumes:
+  # Each runner's checkout, tool cache (Node, Java) and registration.
+  work-1:
+  work-2:
+  state-1:
+  state-2:
+  # Shared: Gradle's downloads and build cache, npm's download cache.
+  gradle:
+  npm:
