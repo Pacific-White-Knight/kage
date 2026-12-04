@@ -4,6 +4,8 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { UpdateBanner } from '@/components/UpdateBanner';
+import { useAppUpdate } from '@/lib/app-update';
 import { TabBar } from '@/components/TabBar';
 import { useChromeHidden } from '@/lib/chrome';
 import { ConnectivityProvider, useConnectivity } from '@/lib/connectivity';
@@ -29,14 +31,15 @@ const Shell = () => {
   // Live TV full screen: the video fills the window from inside its tab.
   const fullscreen = useChromeHidden();
   const bare = inPlayer || fullscreen;
-  const banner = offline && !bare;
+  const update = useAppUpdate();
+  const banner = !bare && (offline || update.state.status !== 'none');
   const page = fullscreen
     ? { backgroundColor: '#000', paddingTop: 0, paddingBottom: 0 }
     : { backgroundColor: colors.bg, paddingTop: banner ? 0 : insets.top, paddingBottom: TAB_BAR_HEIGHT + insets.bottom };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      {banner ? <View style={{ paddingTop: insets.top }}><OfflineBanner /></View> : null}
+      {banner ? <View style={{ paddingTop: insets.top }}>{offline ? <OfflineBanner /> : <UpdateBanner update={update} />}</View> : null}
       <Stack screenOptions={{ headerShown: false, contentStyle: page }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="movie/[id]" />

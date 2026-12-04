@@ -12,6 +12,7 @@ const { Mpv } = require('./mpv');
 const { assStyle, subtitlePos } = require('./subtitle-place');
 const { displayHdr, frameLook, isZoomed, restore, snapStyleApply, unzoomTo, videoChildSettle } = require('./win32');
 const { LOCAL_URL, serverCheck, serverDiscover, serverSave, serverSaved, serverUrlNormalize } = require('./servers');
+const { updaterCreate } = require('./updater');
 
 const root = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
 // Packed with the app (inside app.asar when installed), not next to the exe.
@@ -50,6 +51,10 @@ const APP_TITLE = 'Kage';
 let win = null;
 let mpv = null;
 let tray = null;
+let updater = null;
+// mpv playing (an update asks to restart only when not): its last time-pos, and pause.
+let mpvTimeAt = 0;
+let mpvPaused = true;
 
 // Settings > Playback (what mpv does itself). No HDR or refresh-rate switching: Windows HDR is
 // left on by the user, so the page doesn't show those. Stored in <userData>/playback.json.
@@ -277,6 +282,8 @@ const create = () => {
   const wid = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
   mpv = new Mpv({ exe: mpvExe, wid, logFile: path.join(app.getPath('userData'), 'mpv.log'), log });
   mpv.on('event', (name, value) => {
+    if (name === 'time') mpvTimeAt = Date.now();
+    else if (name === 'paused') mpvPaused = Boolean(value);
     subtitleEvent(name, value);
     if (win && !win.isDestroyed()) win.webContents.send('player-event', name, value);
   });
@@ -338,6 +345,7 @@ const serverLoad = (url) => {
   loadRetries = 0;
   log('UI', pageUrl());
   win.loadURL(pageUrl()).catch(() => { /* did-fail-load retries */ });
+  updater?.serverChanged();
 };
 
 const bigPictureSet = (on) => {
@@ -504,6 +512,7 @@ function trayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show', click: show },
+    ...(updater?.trayItem() ? [updater.trayItem()] : []),
     { label: 'Big Picture', type: 'checkbox', checked: bigPicture, click: (item) => { show(); bigPictureSet(item.checked); } },
     { label: 'Change server…', click: () => { show(); connectShow(); } },
     { label: 'Quit', click: () => app.quit() },
@@ -520,6 +529,15 @@ app.whenReady().then(() => {
   playbackLoad();
   create();
   if (bigPicture) win.once('ready-to-show', () => win.setFullScreen(true));
+  updater = updaterCreate({
+    serverUrl: () => serverTarget,
+    // Not over a playing video, Big Picture (a remote can't click a dialog) or a hidden window.
+    canAsk: () => Boolean(win && !win.isDestroyed() && win.isVisible() && win.isFocused() && !win.isMinimized()
+      && !bigPicture && (mpvPaused || Date.now() - mpvTimeAt > 5000)),
+    parent: () => win,
+    log,
+    onChange: () => trayMenu(),
+  });
   clipboardWatch();
   tray = new Tray(iconPath);
   tray.setToolTip(APP_TITLE);

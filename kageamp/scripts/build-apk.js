@@ -58,6 +58,16 @@ if (clean || staleSigning || !fs.existsSync(androidDir)) {
   run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], root);
 }
 
+// The versionCode is minutes since 1970, as the release workflow stamps it into app.json before it
+// builds: every build, local or released, is newer than the ones before. Android won't install an
+// older one over a newer one, and the in-app update (src/lib/app-update.ts) offers only newer ones.
+// A local build (app.json still has its small hand-set number) gets the current minute.
+const appCode = Number(JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.android.versionCode) || 1;
+// KAGE_VERSION_CODE sets it outright (to try the in-app update with a build that counts as old).
+const versionCode = Number(process.env.KAGE_VERSION_CODE) || (appCode > 10_000_000 ? appCode : Math.floor(Date.now() / 60_000));
+fs.writeFileSync(gradleFile, fs.readFileSync(gradleFile, 'utf8').replace(/versionCode \d+/, `versionCode ${versionCode}`));
+console.log(`versionCode ${versionCode}`);
+
 const forward = (p) => p.replace(/\\/g, '/');
 fs.writeFileSync(
   path.join(androidDir, 'local.properties'),

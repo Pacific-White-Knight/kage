@@ -129,8 +129,12 @@ jobs:
           ./scripts/pack-server.ps1 -Version $version
           $out = New-Item -ItemType Directory -Force release-out
           Copy-Item release/Kage-Server-Setup.exe (Join-Path $out 'Kage-Server-Setup.exe')
+          # sha256 and size: servers that update themselves check the download against them.
+          $exe = Get-Item (Join-Path $out 'Kage-Server-Setup.exe')
+          $sha = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
           @{ server = @{ name = 'Kage Server (Windows)'; file = 'Kage-Server-Setup.exe'; version = $version;
-                         commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+                         commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }};
+                         sha256 = $sha; size = $exe.Length } } |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'server.version.json')
       - uses: actions/upload-artifact@v7
         with:
@@ -164,8 +168,11 @@ jobs:
           ./scripts/pack.ps1 -Version $version
           $out = New-Item -ItemType Directory -Force ../release-out
           Copy-Item "dist/Kage-Setup-$version.exe" (Join-Path $out 'Kage-Setup.exe')
+          $exe = Get-Item (Join-Path $out 'Kage-Setup.exe')
+          $sha = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
           @{ desktop = @{ name = 'Kage for Windows'; file = 'Kage-Setup.exe'; version = $version;
-                          commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }} } } |
+                          commit = '${{ github.sha }}'.Substring(0, 7); run = ${{ github.run_number }};
+                          sha256 = $sha; size = $exe.Length } } |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $out 'desktop.version.json')
       - uses: actions/upload-artifact@v7
         with:
@@ -252,10 +259,17 @@ jobs:
           mkdir -p ../release-out
           cp "$apk" "../release-out/$ASSET"
           node -e '
-            const j = JSON.parse(require("fs").readFileSync("app.json", "utf8"));
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
             const [app, name, file, sha, run] = process.argv.slice(1);
-            const entry = { name, file, version: `${j.expo.version} (${j.expo.android.versionCode})`, commit: sha.slice(0, 7), run: Number(run) };
-            require("fs").writeFileSync(`../release-out/${app}.version.json`, JSON.stringify({ [app]: entry }));
+            // versionCode, sha256 and size: the apps update themselves from these (through the server).
+            const bytes = fs.readFileSync(`../release-out/${file}`);
+            const entry = {
+              name, file, version: `${j.expo.version} (${j.expo.android.versionCode})`, versionCode: j.expo.android.versionCode,
+              commit: sha.slice(0, 7), run: Number(run),
+              sha256: require("crypto").createHash("sha256").update(bytes).digest("hex"), size: bytes.length,
+            };
+            fs.writeFileSync(`../release-out/${app}.version.json`, JSON.stringify({ [app]: entry }));
           ' "$APP" "$NAME" "$ASSET" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v7
         with:

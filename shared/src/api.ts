@@ -2,7 +2,7 @@ import type {
   IAlbumCard, IAlbumDetail, IAppLoginResponse, IAudioCollectionDetail, IAudioLibrary, IMusicAlbumsPage, IMusicArtist, IMusicArtistDetail, IMusicGenre, IMusicHome,
   IMusicLyrics, IMusicPage, IMusicPlaylist, IMusicPlaylistDetail, IMusicRadio, IMusicSearchResult, IMusicStationTracks, IMusicTrack,
   ITrackRating, IUser, MusicAlbumSort, MusicRadioType, MusicStationKey,
-  IEpisodeDetail, ILiveTvChannels, ILiveTvProgram, ILiveTvRecordings, ILiveTvStorage, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
+  IAppRelease, IAppReleases, IEpisodeDetail, ILiveTvChannels, ILiveTvProgram, ILiveTvRecordings, ILiveTvStorage, IMovieBrowsePage, IMovieCard, IMovieCollection, IPersonDetail, ISearchQuickResult, ITmdbMovieDetail, ITmdbSeriesDetail, ITmdbTitleCard, ISeriesCard, ItemKind, IVideoHome, IVideoPlayback, IVideoPlaybackRequest, MovieBrowseStatus,
 } from './types';
 
 const queryString = (query: Record<string, unknown>) => {
@@ -280,9 +280,22 @@ export const createApiClient = ({ baseUrl, token, timeoutMs = 15000 }: IApiClien
     /** Record every airing of that program's title on that channel. */
     liveSeriesAdd: (channelId: string, start: number) => request<ILiveTvRecordings>('/api/livetv/series', { method: 'POST', body: { channelId, start } }),
     liveSeriesRemove: (id: string) => request<ILiveTvRecordings>(`/api/livetv/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** The newest release's apps (to update this app from the server). */
+    appReleases: () => request<IAppReleases>('/api/updates/apps'),
     /** An audio library part (audiobook chapter, radio episode), as stored. */
     audioPartUrl: (partId: string) => absolute(`/api/audio-library/parts/${encodeURIComponent(partId)}/stream`),
   };
 };
 
 export type ApiClient = ReturnType<typeof createApiClient>;
+
+/**
+ * The release of `app` newer than the installed one (Android: by versionCode), or null. `installed`
+ * is the running app's versionCode (expo-application's nativeBuildVersion).
+ */
+export const appUpdateFor = (releases: IAppReleases | null | undefined, app: IAppRelease['app'], installed: number | string | null | undefined) => {
+  const release = releases?.apps.find((r) => r.app === app);
+  const current = Number(installed);
+  if (!release || !release.versionCode || !Number.isFinite(current) || current <= 0) return null;
+  return release.versionCode > current ? release : null;
+};

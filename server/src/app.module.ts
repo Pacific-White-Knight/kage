@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import path from 'path';
 import { ActivityModule } from './activity/activity.module';
+import { UpdatesModule } from './updates/updates.module';
 import { AppController } from './app.controller';
 import { AccessModule } from './access/access.module';
 import { AudioModule } from './audio/audio.module';
@@ -58,6 +59,7 @@ import { TaskModule } from './tasks/task.module';
     DownloadModule,
     AudioModule,
     LiveTvModule,
+    UpdatesModule,
   ],
   controllers: [AppController],
 })

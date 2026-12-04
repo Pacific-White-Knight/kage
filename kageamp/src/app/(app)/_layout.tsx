@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MiniPlayer, TabBar, Toast } from '@/components/chrome';
 import { NowPlaying } from '@/components/NowPlaying';
 import { Sheets } from '@/components/sheets';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { downloadedTracks, useLibrary } from '@/lib/data';
 import { useAudioRefresh } from '@/lib/audio';
 import { useHomeRefresh, useLikeSync } from '@/lib/library';
@@ -126,6 +127,7 @@ export default function AppLayout() {
       </Stack>
       <MiniPlayer bottom={tabBarTop + 8} />
       <TabBar />
+      {nowPlaying ? null : <UpdateBanner />}
       {nowPlaying ? <NowPlaying /> : null}
       <Sheets />
       <Toast bottom={tabBarTop + 84} />
