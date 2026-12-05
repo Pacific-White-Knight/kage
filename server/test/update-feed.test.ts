@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { androidVersionCode, feedParse, versionNewer, versionTextParse } from '../src/updates/update-feed.ts';
+import { androidVersionCode, feedAppIsServer, feedParse, serverFeedApp, versionNewer, versionTextParse } from '../src/updates/update-feed.ts';
 
 test('versionNewer compares part by part', () => {
   assert.equal(versionNewer('0.1.12', '0.1.9'), true);
@@ -39,4 +39,19 @@ test('feedParse keeps well-formed entries and fills in the Android versionCode',
   assert.equal(feed.desktop?.sha256, undefined);
   assert.equal(feed['kage-mobile']?.versionCode, 29937830);
   assert.deepEqual(feedParse(null), {});
+});
+
+test('a Mac server updates from its own entry, next to the Windows one', () => {
+  const feed = feedParse({
+    server: { name: 'Kage Server (Windows)', file: 'Kage-Server-Setup.exe', version: '0.1.40' },
+    'server-mac': { name: 'Kage Server (Mac)', file: 'Kage-Server.dmg', version: '0.1.40', sha256: 'cd'.repeat(32) },
+  });
+  assert.equal(serverFeedApp('darwin'), 'server-mac');
+  assert.equal(serverFeedApp('win32'), 'server');
+  assert.equal(feed[serverFeedApp('darwin')]?.file, 'Kage-Server.dmg');
+  assert.equal(feed[serverFeedApp('win32')]?.file, 'Kage-Server-Setup.exe');
+  // Neither is handed to devices as an app.
+  assert.equal(feedAppIsServer('server'), true);
+  assert.equal(feedAppIsServer('server-mac'), true);
+  assert.equal(feedAppIsServer('desktop'), false);
 });

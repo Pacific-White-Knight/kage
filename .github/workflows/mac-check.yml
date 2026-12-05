@@ -1,18 +1,20 @@
 name: Mac check
 
 # Runs Kage Server's Mac code on the organization's Mac runner: what the machine has for building and
-# signing a Mac release, the server's tests, and scripts/mac/platform-check.cjs (Trash, keep awake,
-# Kage's own ffmpeg download, VideoToolbox). This repository is public and so are its logs: nothing prints names, paths in the
-# home folder or secret values (only whether each secret is set). Never triggered by pull requests,
-# so code from a fork can't run on the Mac.
+# signing a Mac release, the server's tests, scripts/mac/platform-check.cjs (Trash, keep awake,
+# Kage's own ffmpeg download, VideoToolbox), and Kage Server.app built, signed and notarized
+# (scripts/mac/pack-server-mac.sh), then started from its disk image. This repository is public and
+# so are its logs: nothing prints names, paths in the home folder or secret values (only whether
+# each secret is set). Never triggered by pull requests, so code from a fork can't run on the Mac.
 
 on:
   push:
-    branches: [platform-mac]
+    branches: [platform-mac, mac-app]
     paths:
       - '.github/workflows/mac-check.yml'
       - 'server/src/platform/**'
       - 'server/src/ffmpeg/**'
+      - 'server/src/updates/**'
       - 'scripts/mac/**'
   workflow_dispatch:
 
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   check:
     runs-on: [self-hosted, macOS]
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Machine and build tools
         run: |
@@ -69,13 +71,35 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install and build the server
+      - name: Install and build the server, web UI and TV UI
         run: |
-          npm ci --workspace server
-          npm run build --workspace server
+          npm ci --workspace server --workspace web --workspace kage-tv --workspace shared
+          npm run build
 
       - name: Server tests
         run: npm test --workspace server
 
       - name: Mac platform code, for real
         run: node scripts/mac/platform-check.cjs
+
+      - name: Build Kage Server.app (signed and notarized)
+        env:
+          MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_APPLICATION_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # A refused notarization (Apple's agreements, an outage) still checks the rest; releases need it.
+          KAGE_NOTARIZE_OPTIONAL: '1'
+        run: bash scripts/mac/pack-server-mac.sh "0.0.${{ github.run_number }}" --skip-build
+
+      - name: Start the server from the disk image
+        timeout-minutes: 10
+        run: bash scripts/mac/app-check.sh release/Kage-Server.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kage-Server-mac
+          path: release/Kage-Server.dmg
+          retention-days: 7
+          compression-level: 0
