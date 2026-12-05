@@ -43,6 +43,8 @@ export interface IRoute<S extends ScreenName = ScreenName> {
 export const ROOTS: ScreenName[] = ['home', 'movies', 'tv', 'live', 'music', 'audio', 'search'];
 /** The top bar's tabs, left to right ([ / ] and the bumpers cycle these). */
 export const TABS: Array<[ScreenName, string]> = [['home', 'Home'], ['movies', 'Movies'], ['tv', 'TV'], ['live', 'Live'], ['music', 'Music'], ['audio', 'Audio']];
+/** A title, person or music / audio collection: going from one to another replaces it (see go). */
+const DETAILS = new Set<ScreenName>(['movie', 'show', 'person', 'album', 'playlist', 'artist', 'audioCollection']);
 /** Screens drawn under the top bar. */
 export const WITH_NAV = new Set<ScreenName>([...ROOTS, 'recordings']);
 
@@ -77,6 +79,14 @@ export const useRouter = create<IRouterState>((set, get) => ({
     // Now playing is one screen: going there again doesn't stack it.
     const top = stack[stack.length - 1];
     if (top.screen === screen && screen === 'nowPlaying') return;
+    // Detail pages are one level (as on Netflix or Google TV): a related title, an actor or an album
+    // from a detail page takes its place, so one Back returns to the list you started from however
+    // far you wandered. The player still stacks on top of a detail page.
+    if (DETAILS.has(screen) && DETAILS.has(top.screen)) {
+      focus.forget(top.uid);
+      set({ stack: [...stack.slice(0, -1), next] });
+      return;
+    }
     set({ stack: [...stack, next] });
   },
   replace: (screen, params) => {
