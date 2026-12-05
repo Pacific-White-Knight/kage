@@ -11,10 +11,12 @@ import { ChannelTile } from '../ui/ChannelTile';
 import { F } from '../ui/Focusable';
 import { ActionRow, Sheet, useHints } from '../ui/overlays';
 import { Chip, Failed, Loading, PageHead, WideCard } from '../ui/parts';
+import { gridCell } from '../ui/layout';
 import { useRecordings } from './live-recordings';
 import { ScreenProps } from './types';
 
-const CELL = 428;
+/** 4 columns on a 16:9 stage. */
+const CELL = gridCell(4);
 const RED = '#FF6369';
 
 type Tab = 'recorded' | 'scheduled';

@@ -69,7 +69,7 @@ export const AudioScreen = (_props: ScreenProps<'audio'>) => {
   return (
     <div className="layer" data-scroll="y" data-st="112" data-pad="56" style={{ overflow: 'hidden' }}>
       <div style={{ padding: '136px 0 120px' }}>
-        {!lib.collections.length ? <div className="empty" style={{ padding: '0 96px' }}>No audiobooks or shows yet. Add an audio library in Kage’s settings on a computer.</div> : null}
+        {!lib.collections.length ? <div className="empty" style={{ padding: '0 var(--pad)' }}>No audiobooks or shows yet. Add an audio library in Kage’s settings on a computer.</div> : null}
         {cont.length ? (
           <Row title="Continue listening" first>
             {cont.map((c) => <ContinueCard key={c.id} c={c} k={`cl-${c.id}`} />)}

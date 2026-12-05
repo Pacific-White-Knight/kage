@@ -44,7 +44,7 @@ export const ArtistScreen = ({ params }: ScreenProps<'artist'>) => {
 
   return (
     <div className="layer" data-scroll="y" data-pad="72" style={{ overflow: 'hidden', background: `radial-gradient(90% 80% at 15% 15%,oklch(0.32 0.06 ${h}) 0%,#0B0B0D 70%)` }}>
-      <div style={{ padding: '120px 96px 0', display: 'flex', alignItems: 'center', gap: 56 }}>
+      <div style={{ padding: '120px var(--pad) 0', display: 'flex', alignItems: 'center', gap: 56 }}>
         <Art src={a.imageUrl} width={300} seed={a.name} round label={a.name} initialsSize={104} style={{ width: 300, height: 300 }} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <div className="kicker">Artist{a.genre ? ` · ${a.genre}` : ''}</div>
@@ -58,7 +58,7 @@ export const ArtistScreen = ({ params }: ScreenProps<'artist'>) => {
       </div>
 
       {top.length ? (
-        <section style={{ padding: '64px 72px 0' }}>
+        <section style={{ padding: '64px var(--pad-list) 0' }}>
           <h2 className="display" style={{ margin: '0 24px 16px', fontSize: 36 }}>Top tracks</h2>
           <div style={{ maxWidth: 1300, display: 'flex', flexDirection: 'column', gap: 2 }}>
             {top.map((t, i) => (

@@ -6,7 +6,7 @@ import { F } from './Focusable';
 import { CheckIcon } from './icons';
 
 /** Focus moves into a modal when it opens and back out when it closes; Back closes it. */
-const useModal = (onClose: () => void) => {
+export const useModal = (onClose: () => void) => {
   useLayoutEffect(() => {
     focus.modalChanged();
     return () => { requestAnimationFrame(() => focus.modalChanged()); };
@@ -68,8 +68,8 @@ export const SidePicker = ({ title, sections, onClose }: { title: string; sectio
 export const ActionRow = ({ k, label, note, dot, auto, onOk }: { k: string; label: string; note?: string; dot?: boolean; auto?: boolean; onOk: () => void }) => (
   <F k={k} auto={auto} onOk={onOk} className="action-row">
     {dot ? <span style={{ width: 14, height: 14, borderRadius: '50%', background: 'var(--red)', flexShrink: 0 }} /> : null}
-    <span>{label}</span>
-    {note ? <span style={{ marginLeft: 'auto', fontSize: 20, opacity: 0.7 }}>{note}</span> : null}
+    <span style={{ flexShrink: 0 }}>{label}</span>
+    {note ? <span className="ellip" style={{ marginLeft: 'auto', paddingLeft: 24, fontSize: 20, opacity: 0.7 }}>{note}</span> : null}
   </F>
 );
 

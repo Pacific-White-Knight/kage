@@ -39,10 +39,10 @@ const Hero = ({ item, movie, show }: { item?: IHistoryItem; movie?: IMovieCard; 
   return (
     <section style={{ position: 'relative', height: 720 }}>
       {/* Masked into the page (see TitleHero). */}
-      <div style={{ position: 'absolute', inset: 0, background: glow(title), ...fade(['linear-gradient(90deg,#0000 0%,#0003 30%,#000 62%)', 'linear-gradient(0deg,#0000 0%,#000 45%)']) }}>
+      <div style={{ position: 'absolute', inset: 0, background: glow(title), ...fade(['linear-gradient(90deg,#00000026 0%,#00000040 30%,#000 64%)', 'linear-gradient(0deg,#0000 0%,#000 45%)']) }}>
         {backdropUrl ? <img src={backdropUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
       </div>
-      <div style={{ position: 'absolute', left: 96, bottom: 64, width: 900, display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ position: 'absolute', left: 'var(--pad)', bottom: 64, width: 900, display: 'flex', flexDirection: 'column', gap: 20 }}>
         <div className="kicker">{kicker}</div>
         <h1 className="display clamp2" style={{ margin: 0, fontSize: 112, lineHeight: 0.95, letterSpacing: '-0.03em' }}>{title}</h1>
         {meta ? <div className="mono t2" style={{ fontSize: 22 }}>{meta}</div> : null}

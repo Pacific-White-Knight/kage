@@ -6,11 +6,13 @@ import { plural } from '../lib/format';
 import { totalLength } from '../lib/queue';
 import { useFocusedKey } from '../ui/Focusable';
 import { Chip, Failed, Loading, PageHead, SquareCard } from '../ui/parts';
+import { gridCell } from '../ui/layout';
 import { ScreenProps } from './types';
 
 type Tab = 'albums' | 'artists' | 'playlists';
 const PAGE = 120;
-const CARD_W = 281;
+/** 6 columns on a 16:9 stage. */
+const CARD_W = gridCell(6);
 
 interface IPaged<T> { items: T[]; total: number; loading: boolean; error: string }
 

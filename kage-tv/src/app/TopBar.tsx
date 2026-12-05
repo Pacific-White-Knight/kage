@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { hueOf } from '../lib/art';
 import { timeOfDay } from '../lib/format';
 import { F } from '../ui/Focusable';
+import { settingsOpen } from '../ui/SettingsPanel';
 import { GearIcon, SearchIcon } from '../ui/icons';
 import { go, TABS, useRouter } from './router';
 import { useSession } from './session';
@@ -37,9 +38,7 @@ export const TopBar = () => {
           <div data-tab={on('search')} style={{ display: 'contents' }}>
             <F k="tab-search" onOk={() => go('search')} label="Search" className={`icon-btn${tab === 'search' ? ' on' : ''}`}><SearchIcon size={28} /></F>
           </div>
-          <div data-tab={on('settings')} style={{ display: 'contents' }}>
-            <F k="tab-settings" onOk={() => go('settings')} label="Settings" className={`icon-btn${tab === 'settings' ? ' on' : ''}`}><GearIcon size={28} /></F>
-          </div>
+          <F k="nav-settings" onOk={settingsOpen} label="Settings" className="icon-btn"><GearIcon size={28} /></F>
           {user ? (
             <F k="nav-profile" onOk={() => go('profiles')} label="Switch profile" style={{ width: 64, height: 64, borderRadius: '50%', padding: 5, display: 'flex', marginLeft: 8 }}>
               <div className="display" style={{ flex: 1, borderRadius: '50%', background: profileColor(user.username), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#0B0B0D' }}>

@@ -20,7 +20,9 @@
   --gold: #E8BC5A;
   --on-gold: #1A1200;
   --red: #FF6369;
-  --pad: 96px;
+  --pad: 56px; /* PAD in ui/layout.ts */
+  --pad-card: calc(var(--pad) - 10px);
+  --pad-list: calc(var(--pad) - 24px);
   --display: 'Bricolage Grotesque', system-ui, sans-serif;
   --sans: 'Geist Sans', system-ui, sans-serif;
   --mono: 'Geist Mono', ui-monospace, monospace;
@@ -47,6 +49,8 @@ html.native-video .edge-guard { display: none; }
 
 /* Focusable things: the focus colour comes from nav/focus (one generated rule). */
 [data-f] { cursor: pointer; transition: background-color .12s ease, color .12s ease, border-color .12s ease; }
+/* Focus moves scroll these (nav/focus): their own compositor layer, so a scroll step doesn't repaint the page. */
+[data-scroll] { will-change: scroll-position; }
 
 /* Text */
 .display { font-family: var(--display); font-weight: 700; letter-spacing: -0.02em; }
@@ -89,9 +93,9 @@ html.native-video .edge-guard { display: none; }
 /* Rows: a horizontal scroller under a section title. */
 .row-section { padding-top: 40px; }
 .row-scroll { overflow: hidden; }
-.row-track { display: flex; gap: 12px; padding: 0 86px; width: max-content; }
+.row-track { display: flex; gap: 12px; padding: 0 var(--pad-card); width: max-content; }
 
-.grid { display: grid; gap: 12px; padding: 0 86px 120px; }
+.grid { display: grid; gap: 12px; padding: 0 var(--pad-card) 120px; }
 
 /* Progress */
 .pbar { height: 6px; border-radius: 3px; background: #ffffff40; overflow: hidden; }

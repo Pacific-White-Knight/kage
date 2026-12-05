@@ -44,7 +44,7 @@ export const PersonScreen = ({ params }: ScreenProps<'person'>) => {
 
   return (
     <div className="layer" data-scroll="y" data-pad="72" style={{ overflow: 'hidden', background: `radial-gradient(90% 80% at 15% 15%,oklch(0.3 0.05 ${hue}) 0%,#0B0B0D 70%)` }}>
-      <div style={{ padding: '140px 96px 0', display: 'flex', alignItems: 'center', gap: 56 }}>
+      <div style={{ padding: '140px var(--pad) 0', display: 'flex', alignItems: 'center', gap: 56 }}>
         <Art src={d?.photoUrl} width={280} seed={shownName} person label={shownName} initialsSize={96} style={{ width: 280, borderRadius: 12 }} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0, maxWidth: 1300 }}>
           <div className="kicker">{d?.knownFor || 'Person'}</div>

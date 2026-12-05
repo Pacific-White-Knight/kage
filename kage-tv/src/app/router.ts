@@ -13,7 +13,6 @@ export interface IScreens {
   music: undefined;
   audio: undefined;
   search: undefined;
-  settings: undefined;
   recordings: undefined;
   profiles: undefined;
   movie: { id: string };
@@ -41,7 +40,7 @@ export interface IRoute<S extends ScreenName = ScreenName> {
   params: IScreens[S];
 }
 
-export const ROOTS: ScreenName[] = ['home', 'movies', 'tv', 'live', 'music', 'audio', 'search', 'settings'];
+export const ROOTS: ScreenName[] = ['home', 'movies', 'tv', 'live', 'music', 'audio', 'search'];
 /** The top bar's tabs, left to right ([ / ] and the bumpers cycle these). */
 export const TABS: Array<[ScreenName, string]> = [['home', 'Home'], ['movies', 'Movies'], ['tv', 'TV'], ['live', 'Live'], ['music', 'Music'], ['audio', 'Audio']];
 /** Screens drawn under the top bar. */

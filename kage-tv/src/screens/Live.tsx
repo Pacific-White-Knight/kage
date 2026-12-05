@@ -15,6 +15,7 @@ import { F, useFocusedKey } from '../ui/Focusable';
 import { ActionRow, Sheet, useHints } from '../ui/overlays';
 import { EqLoader } from '../ui/EqLoader';
 import { Chip, Loading } from '../ui/parts';
+import { PAD } from '../ui/layout';
 import { looksLikeEpisode, useRecordings } from './live-recordings';
 import { ScreenProps } from './types';
 
@@ -81,7 +82,7 @@ const Panel = ({ cells, fallback, tuned, recordings, now }: { cells: Map<string,
   const playing = Boolean(tuned && session.channelId === tuned.id && session.ctl.state === 'playing');
   const tuning = Boolean(tuned && session.channelId === tuned.id && session.ctl.state === 'tuning');
   return (
-    <div style={{ position: 'absolute', left: 96, right: 96, top: 120, height: 340, display: 'flex', gap: 56 }}>
+    <div style={{ position: 'absolute', left: 'var(--pad)', right: 'var(--pad)', top: 120, height: 340, display: 'flex', gap: 56 }}>
       <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', paddingTop: 8 }}>
         {ch ? (
           <>
@@ -332,7 +333,7 @@ export const LiveScreen = ({ params }: ScreenProps<'live'>) => {
     <div className="layer">
       <Panel cells={cells} fallback={tunedCell} tuned={tuned} recordings={recordings} now={now} />
 
-      <div style={{ position: 'absolute', left: 96, right: 96, top: 476, height: 56, display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div style={{ position: 'absolute', left: 'var(--pad)', right: 'var(--pad)', top: 476, height: 56, display: 'flex', alignItems: 'center', gap: 12 }}>
         {filters.map(([k, label]) => <Chip key={k} k={`gf-${k}`} on={activeFilter === k} onOk={() => setFilter(k)}>{label}</Chip>)}
         <F k="open-recs" onOk={() => go('recordings')} style={{ marginLeft: 'auto', height: 52, padding: '0 20px 0 24px', borderRadius: 26, background: 'var(--s2)', display: 'flex', alignItems: 'center', gap: 12, fontSize: 22, fontWeight: 500, flexShrink: 0 }}>
           <span style={{ width: 10, height: 10, borderRadius: '50%', background: RED }} />
@@ -341,8 +342,8 @@ export const LiveScreen = ({ params }: ScreenProps<'live'>) => {
         </F>
       </div>
 
-      <div ref={gridRef} data-scroll="xy" data-sl={COL_W} data-st="48" data-pad="0" onScroll={onScroll} style={{ position: 'absolute', left: 96, right: 0, top: 548, bottom: 72, overflow: 'hidden' }}>
-        <div style={{ position: 'relative', width: COL_W + TRACK_W + 96, height: 48 + list.length * ROW_H }}>
+      <div ref={gridRef} data-scroll="xy" data-sl={COL_W} data-st="48" data-pad="0" onScroll={onScroll} style={{ position: 'absolute', left: 'var(--pad)', right: 0, top: 548, bottom: 72, overflow: 'hidden' }}>
+        <div style={{ position: 'relative', width: COL_W + TRACK_W + PAD, height: 48 + list.length * ROW_H }}>
           <div style={{ position: 'sticky', top: 0, zIndex: 4, height: 48, display: 'flex', background: 'var(--bg)' }}>
             <div className="mono" style={{ position: 'sticky', left: 0, zIndex: 5, width: COL_W, flexShrink: 0, background: 'var(--bg)', fontSize: 20, color: 'var(--gold)', display: 'flex', alignItems: 'center' }}>{dayLabel(start)}</div>
             {slots.map((t, i) => (

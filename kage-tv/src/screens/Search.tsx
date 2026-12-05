@@ -114,7 +114,7 @@ export const SearchScreen = (_props: ScreenProps<'search'>) => {
 
   return (
     <div className="under-nav" style={{ flexDirection: 'row' }}>
-      <div style={{ width: 656, flexShrink: 0, padding: '24px 0 0 96px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ width: 656, flexShrink: 0, padding: '24px 0 0 var(--pad)', display: 'flex', flexDirection: 'column', gap: 20 }}>
         <div style={{ height: 84, borderRadius: 14, background: 'var(--s1)', border: '2px solid var(--line2)', display: 'flex', alignItems: 'center', gap: 16, padding: '0 24px', minWidth: 0 }}>
           <span className="t4" style={{ display: 'flex', flexShrink: 0 }}><SearchIcon size={30} /></span>
           {q ? (

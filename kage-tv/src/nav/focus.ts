@@ -14,11 +14,99 @@
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 
-const FOCUS_CSS = 'background:#E8BC5A!important;color:#1A1200!important;border-color:#E8BC5A!important';
+/**
+ * The focused element carries `data-on`, painted by one fixed rule. Changing an attribute restyles
+ * two elements; rewriting a style rule per move restyled the whole page (thousands of nodes on a
+ * long grid, slow on TV hardware).
+ */
+const FOCUS_CSS = '[data-f][data-on]{background:#E8BC5A!important;color:#1A1200!important;border-color:#E8BC5A!important}';
+
+/**
+ * Scroll animation that can change target mid-flight: a critically damped spring on each
+ * container's scroll position, so a new move while it glides bends the motion instead of
+ * restarting it (the browser's smooth scroll restarts on every call, which stutters when moves
+ * come quickly). One requestAnimationFrame loop drives every container that is moving.
+ */
+interface IGlide { el: HTMLElement; x: number; y: number; vx: number; vy: number; tx: number; ty: number; wroteX: number; wroteY: number }
+/** Spring stiffness (rad/s): settles in about a third of a second. */
+const OMEGA = 17;
+
+class Glider {
+  private glides = new Map<HTMLElement, IGlide>();
+  private frame = 0;
+  private last = 0;
+
+  /** Glide `el` to (left, top); `instant` jumps there. */
+  to(el: HTMLElement, left: number, top: number, instant: boolean) {
+    const maxX = Math.max(0, el.scrollWidth - el.clientWidth);
+    const maxY = Math.max(0, el.scrollHeight - el.clientHeight);
+    const tx = Math.min(maxX, Math.max(0, left));
+    const ty = Math.min(maxY, Math.max(0, top));
+    if (instant) {
+      this.glides.delete(el);
+      el.scrollLeft = tx;
+      el.scrollTop = ty;
+      return;
+    }
+    const g = this.glides.get(el);
+    if (g) {
+      g.tx = tx;
+      g.ty = ty;
+    } else {
+      const x = el.scrollLeft;
+      const y = el.scrollTop;
+      if (Math.abs(tx - x) < 0.5 && Math.abs(ty - y) < 0.5) return;
+      this.glides.set(el, { el, x, y, vx: 0, vy: 0, tx, ty, wroteX: x, wroteY: y });
+    }
+    if (!this.frame) {
+      this.last = performance.now();
+      this.frame = requestAnimationFrame(this.step);
+    }
+  }
+
+  /** Where `el` is headed (its target while gliding), for working out the next target. */
+  target(el: HTMLElement) {
+    const g = this.glides.get(el);
+    return g ? { left: g.tx, top: g.ty } : { left: el.scrollLeft, top: el.scrollTop };
+  }
+
+  private step = (now: number) => {
+    // Clamped so a stalled frame (busy main thread) doesn't fling it past the target.
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
+    this.last = now;
+    this.glides.forEach((g) => {
+      // Something else scrolled it (a screen resetting its position): that wins.
+      if (Math.abs(g.el.scrollLeft - g.wroteX) > 2 || Math.abs(g.el.scrollTop - g.wroteY) > 2 || !g.el.isConnected) {
+        this.glides.delete(g.el);
+        return;
+      }
+      g.vx += (OMEGA * OMEGA * (g.tx - g.x) - 2 * OMEGA * g.vx) * dt;
+      g.vy += (OMEGA * OMEGA * (g.ty - g.y) - 2 * OMEGA * g.vy) * dt;
+      g.x += g.vx * dt;
+      g.y += g.vy * dt;
+      const done = Math.abs(g.tx - g.x) < 0.5 && Math.abs(g.ty - g.y) < 0.5 && Math.abs(g.vx) < 20 && Math.abs(g.vy) < 20;
+      if (done) {
+        g.x = g.tx;
+        g.y = g.ty;
+      }
+      g.el.scrollLeft = g.x;
+      g.el.scrollTop = g.y;
+      // What the element actually took (whole or device pixels): compared next frame.
+      g.wroteX = g.el.scrollLeft;
+      g.wroteY = g.el.scrollTop;
+      if (done) this.glides.delete(g.el);
+    });
+    this.frame = this.glides.size ? requestAnimationFrame(this.step) : 0;
+  };
+}
+
+const glider = new Glider();
 
 class FocusManager {
   private stage: HTMLElement | null = null;
   private styleEl: HTMLStyleElement | null = null;
+  /** The element carrying `data-on` (the focused key's, until React replaces it). */
+  private onEl: HTMLElement | null = null;
   private observer: MutationObserver | null = null;
   private scale = 1;
   /** The focused key. */
@@ -35,6 +123,7 @@ class FocusManager {
     this.stage = stage;
     if (!this.styleEl) {
       this.styleEl = document.createElement('style');
+      this.styleEl.textContent = FOCUS_CSS;
       document.head.appendChild(this.styleEl);
     }
     this.observer?.disconnect();
@@ -47,6 +136,7 @@ class FocusManager {
     this.observer = null;
     this.styleEl?.remove();
     this.styleEl = null;
+    this.mark(null);
     this.stage = null;
   }
 
@@ -62,7 +152,10 @@ class FocusManager {
 
   /** The router moved to another screen: land on its remembered key, or its default, once it renders. */
   enterScreen(uid: string, want?: string | null) {
-    if (this.key && this.screen && !this.inModal(this.el(this.key))) this.last.set(this.screen, this.key);
+    // Only a key that's still on the page: a modal row that went away in the same update (a menu
+    // row that opened this screen) mustn't become the old screen's remembered place.
+    const was = this.el(this.key);
+    if (was && this.screen && !this.inModal(was)) this.last.set(this.screen, this.key!);
     this.screen = uid;
     this.pending = { want: want ?? this.last.get(uid) ?? null, until: Date.now() + 2500 };
     this.schedule();
@@ -73,19 +166,36 @@ class FocusManager {
     this.last.delete(uid);
   }
 
-  /** A modal opened (focus its default) or closed (back to where focus was). Call after it rendered. */
+  /** What had focus when each open modal opened, oldest first (modals stack: Settings over the menu). */
+  private modalKeys: Array<string | null> = [];
+
+  /**
+   * A modal opened (focus its default) or closed (back to what had focus when it opened, if that's
+   * still there: the menu row under Settings, the gear; else the screen's remembered place).
+   * Call after it rendered.
+   */
   modalChanged() {
-    const open = this.root() !== this.stage;
-    this.pending = { want: open ? null : this.last.get(this.screen) ?? null, until: Date.now() + 1500 };
+    const count = this.stage?.querySelectorAll('[data-modal]').length ?? 0;
+    let before: string | null = null;
+    while (this.modalKeys.length > count) before = this.modalKeys.pop() ?? null;
+    let want: string | null = null;
+    if (count > this.modalKeys.length) {
+      while (this.modalKeys.length < count) this.modalKeys.push(this.key);
+    } else if (before && this.find(before)) {
+      want = before;
+    } else if (!count) {
+      want = this.last.get(this.screen) ?? null;
+    }
+    this.pending = { want, until: Date.now() + 1500 };
     this.schedule();
   }
 
-  /** Focus a key now (or as soon as it renders). */
-  focusKey(key: string) {
+  /** Focus a key now (or as soon as it renders); `glide` scrolls there smoothly instead of jumping. */
+  focusKey(key: string, glide = false) {
     const el = this.find(key);
     if (el) {
       this.pending = null;
-      this.set(el, true);
+      this.set(el, !glide);
     } else this.pending = { want: key, until: Date.now() + 2500 };
   }
 
@@ -120,6 +230,8 @@ class FocusManager {
     const root = this.root();
     if (!root) return;
     const current = this.el();
+    // React replaced the focused element (a re-keyed list, a reloaded row): mark the new one.
+    if (current && current !== this.onEl) this.mark(current);
     const pending = this.pending;
     if (pending) {
       const now = Date.now();
@@ -153,6 +265,14 @@ class FocusManager {
     }
   }
 
+  /** Move `data-on` (the focus colour) to `el`. */
+  private mark(el: HTMLElement | null) {
+    if (this.onEl === el) return;
+    this.onEl?.removeAttribute('data-on');
+    this.onEl = el;
+    el?.setAttribute('data-on', '');
+  }
+
   /** The first focusable outside the top bar. */
   private firstContent(root: HTMLElement) {
     return Array.from(root.querySelectorAll<HTMLElement>('[data-f]')).find((el) => !el.closest('[data-nav]')) ?? null;
@@ -167,13 +287,13 @@ class FocusManager {
     // Up into the top bar: back to the top of the page under it.
     if (el.closest('[data-nav]') && this.stage) {
       this.stage.querySelectorAll<HTMLElement>('[data-scroll*="y"]').forEach((sc) => {
-        if (!sc.closest('[data-modal]') && sc.scrollTop > 0) sc.scrollTo({ top: 0, behavior: instant ? 'auto' : 'smooth' });
+        if (!sc.closest('[data-modal]') && glider.target(sc).top > 0) glider.to(sc, glider.target(sc).left, 0, instant);
       });
     }
+    this.mark(el);
     if (this.key === key) return;
     this.key = key;
     if (!this.inModal(el)) this.last.set(this.screen, key);
-    if (this.styleEl) this.styleEl.textContent = `[data-k="${CSS.escape(key)}"]{${FOCUS_CSS}}`;
     this.listeners.forEach((cb) => cb(key));
   }
 
@@ -185,7 +305,7 @@ class FocusManager {
     if (root && !root.contains(el)) return;
     this.key = el.dataset.k;
     if (!this.inModal(el)) this.last.set(this.screen, el.dataset.k);
-    if (this.styleEl) this.styleEl.textContent = `[data-k="${CSS.escape(el.dataset.k)}"]{${FOCUS_CSS}}`;
+    this.mark(el);
     this.listeners.forEach((cb) => cb(this.key));
   }
 
@@ -284,10 +404,16 @@ class FocusManager {
         const pad = (Number(a.dataset.pad) || 0) * s;
         const sl = (Number(a.dataset.sl) || 0) * s;
         const st = (Number(a.dataset.st) || 0) * s;
-        const r = el.getBoundingClientRect();
+        // Measured where this container is headed, not where it is mid-glide: quick moves then
+        // build on each other instead of pulling the scroll back.
+        const goal = glider.target(a);
+        const now = el.getBoundingClientRect();
+        const ox = (a.scrollLeft - goal.left) * s;
+        const oy = (a.scrollTop - goal.top) * s;
+        const r = { left: now.left + ox, right: now.right + ox, top: now.top + oy, bottom: now.bottom + oy };
         const p = a.getBoundingClientRect();
-        let left = a.scrollLeft;
-        let top = a.scrollTop;
+        let left = goal.left;
+        let top = goal.top;
         if (axis.includes('x')) {
           const vl = p.left + sl + pad;
           const vr = p.right - pad;
@@ -304,11 +430,11 @@ class FocusManager {
           if (r.top - d < vt) d = r.top - vt;
           top += d / s;
           // Near the start of the page: show the page from its top (hero, headings), not a sliver.
-          const inContent = (r.bottom - p.top) / s + a.scrollTop;
+          const inContent = (r.bottom - p.top) / s + goal.top;
           if (inContent < (p.height / s) * 0.8) top = 0;
         }
-        if (Math.abs(left - a.scrollLeft) > 0.5 || Math.abs(top - a.scrollTop) > 0.5) {
-          a.scrollTo({ left: Math.max(0, left), top: Math.max(0, top), behavior: instant ? 'auto' : 'smooth' });
+        if (Math.abs(left - goal.left) > 0.5 || Math.abs(top - goal.top) > 0.5 || (instant && (Math.abs(left - a.scrollLeft) > 0.5 || Math.abs(top - a.scrollTop) > 0.5))) {
+          glider.to(a, left, top, instant);
         }
       }
       a = a.parentElement;
