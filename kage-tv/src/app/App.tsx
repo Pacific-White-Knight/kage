@@ -13,6 +13,7 @@ import { EqIcon, PauseIcon } from '../ui/icons';
 import { Btn, Loading } from '../ui/parts';
 import { Hints, Toast } from '../ui/overlays';
 import { QuickMenu, quickMenuReturn, quickMenuToggle } from '../ui/QuickMenu';
+import { SettingsPanel } from '../ui/SettingsPanel';
 import { currentRoute, go, ROOTS, TABS, useRouter, WITH_NAV } from './router';
 import { useSession } from './session';
 import { useSettings } from './settings';
@@ -238,6 +239,7 @@ export const App = () => {
     <Stage>
       {body}
       <QuickMenu />
+      <SettingsPanel />
     </Stage>
   );
 };

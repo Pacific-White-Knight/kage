@@ -6,6 +6,7 @@ import { useAction } from '../nav/input';
 import { platform } from '../platform';
 import { useAudio } from '../player/audio';
 import { ActionRow, Sheet, useHints } from './overlays';
+import { settingsOpen } from './SettingsPanel';
 
 /**
  * The quick menu (as on Steam Big Picture or a console): Start on a gamepad, the Menu key or M on
@@ -16,6 +17,7 @@ const useQuickMenu = create<{ open: boolean }>(() => ({ open: false }));
 
 export const quickMenuToggle = () => useQuickMenu.setState((s) => ({ open: !s.open }));
 const close = () => useQuickMenu.setState({ open: false });
+export const quickMenuClose = close;
 
 /**
  * A screen opened from the menu (Settings, Search…) and where you were before it: Back there goes
@@ -77,7 +79,8 @@ const QuickMenuSheet = () => {
     { key: 'resume', label: 'Resume', run: close },
     ...(user && playing && screen !== 'nowPlaying' ? [{ key: 'now', label: 'Now playing', note: playing.title, run: open('nowPlaying') }] : []),
     ...(user && screen !== 'search' ? [{ key: 'search', label: 'Search', run: open('search') }] : []),
-    ...(user && screen !== 'settings' ? [{ key: 'settings', label: 'Settings', run: open('settings') }] : []),
+    // Over the menu: Back closes Settings and you're in the menu again.
+    ...(user ? [{ key: 'settings', label: 'Settings', run: settingsOpen }] : []),
     ...(user ? [{ key: 'profile', label: 'Switch profile', note: user.username, run: open('profiles') }] : []),
     ...(platform.toggleFullscreen ? [{ key: 'fullscreen', label: 'Fullscreen', run: then(platform.toggleFullscreen) }] : []),
     ...(platform.exit ? [{ key: 'exit', label: platform.exitLabel || 'Exit', run: then(platform.exit) }] : []),

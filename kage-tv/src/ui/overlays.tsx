@@ -6,7 +6,7 @@ import { F } from './Focusable';
 import { CheckIcon } from './icons';
 
 /** Focus moves into a modal when it opens and back out when it closes; Back closes it. */
-const useModal = (onClose: () => void) => {
+export const useModal = (onClose: () => void) => {
   useLayoutEffect(() => {
     focus.modalChanged();
     return () => { requestAnimationFrame(() => focus.modalChanged()); };

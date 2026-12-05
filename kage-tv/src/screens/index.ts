@@ -14,7 +14,6 @@ import { PlayerScreen } from './Player';
 import { ProfilesScreen } from './Profiles';
 import { RecordingsScreen } from './Recordings';
 import { SearchScreen } from './Search';
-import { SettingsScreen } from './Settings';
 import { ShowDetailScreen } from './ShowDetail';
 import { ScreenProps } from './types';
 
@@ -27,7 +26,6 @@ export const SCREENS: Record<ScreenName, ComponentType<ScreenProps<never>>> = {
   music: MusicScreen,
   audio: AudioScreen,
   search: SearchScreen,
-  settings: SettingsScreen,
   recordings: RecordingsScreen,
   profiles: ProfilesScreen,
   movie: MovieScreen,

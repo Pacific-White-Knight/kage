@@ -166,10 +166,27 @@ class FocusManager {
     this.last.delete(uid);
   }
 
-  /** A modal opened (focus its default) or closed (back to where focus was). Call after it rendered. */
+  /** What had focus when each open modal opened, oldest first (modals stack: Settings over the menu). */
+  private modalKeys: Array<string | null> = [];
+
+  /**
+   * A modal opened (focus its default) or closed (back to what had focus when it opened, if that's
+   * still there: the menu row under Settings, the gear; else the screen's remembered place).
+   * Call after it rendered.
+   */
   modalChanged() {
-    const open = this.root() !== this.stage;
-    this.pending = { want: open ? null : this.last.get(this.screen) ?? null, until: Date.now() + 1500 };
+    const count = this.stage?.querySelectorAll('[data-modal]').length ?? 0;
+    let before: string | null = null;
+    while (this.modalKeys.length > count) before = this.modalKeys.pop() ?? null;
+    let want: string | null = null;
+    if (count > this.modalKeys.length) {
+      while (this.modalKeys.length < count) this.modalKeys.push(this.key);
+    } else if (before && this.find(before)) {
+      want = before;
+    } else if (!count) {
+      want = this.last.get(this.screen) ?? null;
+    }
+    this.pending = { want, until: Date.now() + 1500 };
     this.schedule();
   }
 
