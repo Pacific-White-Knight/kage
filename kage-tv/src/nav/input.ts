@@ -70,6 +70,7 @@ const KEYS: Record<string, Action> = {
   MediaPlayPause: 'playPause', MediaPlay: 'play', MediaPause: 'pause', MediaStop: 'stop',
   MediaFastForward: 'forward', MediaRewind: 'rewind', MediaTrackNext: 'next', MediaTrackPrevious: 'previous',
   r: 'record', R: 'record', '[': 'tabPrev', ']': 'tabNext', i: 'info', I: 'info',
+  ContextMenu: 'menu', m: 'menu', M: 'menu',
 };
 
 /**
@@ -124,8 +125,8 @@ const onKeyDown = (event: KeyboardEvent) => {
   else pressDispatch(action);
 };
 
-/** Gamepad: D-pad / left stick (with key-like repeat), A ok, B back, Y record, X / Start play-pause, bumpers switch tabs. */
-const BUTTONS: Array<[number, Action]> = [[0, 'ok'], [1, 'back'], [2, 'playPause'], [3, 'record'], [4, 'tabPrev'], [5, 'tabNext'], [6, 'rewind'], [7, 'forward'], [9, 'playPause']];
+/** Gamepad: D-pad / left stick (with key-like repeat), A ok, B back, X play-pause, Y record, bumpers switch tabs, Start the quick menu. */
+const BUTTONS: Array<[number, Action]> = [[0, 'ok'], [1, 'back'], [2, 'playPause'], [3, 'record'], [4, 'tabPrev'], [5, 'tabNext'], [6, 'rewind'], [7, 'forward'], [9, 'menu']];
 
 const gamepadLoop = () => {
   const prev: Record<number, boolean> = {};

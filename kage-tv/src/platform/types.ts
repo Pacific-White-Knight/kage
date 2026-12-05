@@ -4,7 +4,9 @@ export type Action =
   | 'up' | 'down' | 'left' | 'right'
   | 'ok' | 'back'
   | 'playPause' | 'play' | 'pause' | 'stop' | 'rewind' | 'forward' | 'next' | 'previous'
-  | 'record' | 'tabPrev' | 'tabNext' | 'info';
+  | 'record' | 'tabPrev' | 'tabNext' | 'info'
+  /** The quick menu (ui/QuickMenu). */
+  | 'menu';
 
 /** The desktop app's mpv (window.kage.player in desktop-electron's preload). */
 export interface INativePlayerBridge {

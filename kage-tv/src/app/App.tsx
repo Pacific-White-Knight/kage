@@ -12,6 +12,7 @@ import { F } from '../ui/Focusable';
 import { EqIcon, PauseIcon } from '../ui/icons';
 import { Btn, Loading } from '../ui/parts';
 import { Hints, Toast } from '../ui/overlays';
+import { QuickMenu, quickMenuToggle } from '../ui/QuickMenu';
 import { currentRoute, go, ROOTS, TABS, useRouter, WITH_NAV } from './router';
 import { useSession } from './session';
 import { useSettings } from './settings';
@@ -110,7 +111,8 @@ const MiniPlayer = () => {
 /**
  * Back from a root screen, as on most TV apps: from anywhere in the page, up to its tab in the top
  * bar (the page glides back to its top), so a long grid never has to be scrolled back by hand.
- * From the top bar: Home, then leave (where the platform can).
+ * From the top bar: Home, then the quick menu (where Exit Big Picture is), so a stray Back never
+ * leaves.
  */
 const back = () => {
   const router = useRouter.getState();
@@ -124,7 +126,7 @@ const back = () => {
     go('home');
     return;
   }
-  platform.exit?.();
+  quickMenuToggle();
 };
 
 const defaultAction = (action: Action) => {
@@ -138,6 +140,9 @@ const defaultAction = (action: Action) => {
       return;
     case 'ok':
       focus.activate();
+      return;
+    case 'menu':
+      quickMenuToggle();
       return;
     case 'back':
       back();
@@ -227,7 +232,12 @@ export const App = () => {
   else if (!picked) body = <Gate id="pick-profile"><ProfilesScreen params={undefined as never} screen={'profiles' as never} uid="pick-profile" /></Gate>;
   else body = <Shell />;
 
-  return <Stage>{body}</Stage>;
+  return (
+    <Stage>
+      {body}
+      <QuickMenu />
+    </Stage>
+  );
 };
 
 // Screens use this to run the same action the remote would (e.g. a Back button on screen).

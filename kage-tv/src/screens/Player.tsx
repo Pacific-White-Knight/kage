@@ -199,6 +199,7 @@ const FilePlayer = ({ params, video }: { params: FileParams; video: HTMLVideoEle
           }
           poke();
           return true;
+        case 'menu': return false;
         default: poke(); return true;
       }
     }
@@ -318,6 +319,7 @@ const LivePlayer = ({ startChannel }: { startChannel: string }) => {
         case 'left': case 'rewind': ctl.seekBy(-10); poke(); return true;
         case 'right': case 'forward': ctl.seekBy(30); poke(); return true;
         case 'playPause': case 'play': case 'pause': ctl.togglePause(); poke(); return true;
+        case 'menu': return false;
         default: poke(); return true;
       }
     }

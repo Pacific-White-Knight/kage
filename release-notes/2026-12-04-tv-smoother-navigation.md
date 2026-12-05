@@ -8,3 +8,4 @@ Moving around Big Picture with a remote, gamepad or the arrow keys is steadier.
 - Rows and pages glide to the next item, even when you press quickly
 - Holding OK or Back no longer repeats it
 - **Back** takes you up to the menu from anywhere on Movies, TV, Live, Music, Audio or Home, however far down you are. Press it again to go Home
+- A new **Menu** (Start on a gamepad, M or the Menu key on a keyboard, or Back from Home's top bar) has Search, Settings, Switch profile and **Exit Big Picture** from any screen. Back no longer leaves Big Picture by accident
