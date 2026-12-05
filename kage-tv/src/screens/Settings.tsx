@@ -25,8 +25,7 @@ interface IActionRow {
   run: () => void;
 }
 
-/** A heading, its rows, and optionally a line of text under the heading (not something to select). */
-type Section = [title: string, rows: Array<IChoiceRow | IActionRow>, note?: string];
+type Section = [title: string, rows: Array<IChoiceRow | IActionRow>];
 
 const isChoice = (row: IChoiceRow | IActionRow): row is IChoiceRow => 'values' in row;
 
@@ -57,7 +56,7 @@ export const SettingsScreen = (_props: ScreenProps<'settings'>) => {
     ['This device', [
       ...(platform.toggleFullscreen ? [{ key: 'fullscreen', label: 'Fullscreen', desc: 'Fill the screen with Kage.', run: platform.toggleFullscreen }] : []),
       ...(platform.exit ? [{ key: 'exit', label: platform.exitLabel || 'Exit', desc: 'Back to the normal Kage window.', run: platform.exit }] : []),
-    ], `${platform.label}. Arrows move, OK selects, Back goes back. Start, M or the Menu key opens the menu; [ and ] switch tabs.`],
+    ]],
   ];
 
   const choices = new Map(sections.flatMap(([, rows]) => rows.filter(isChoice).map((r) => [r.key, r] as const)));
@@ -82,10 +81,9 @@ export const SettingsScreen = (_props: ScreenProps<'settings'>) => {
       <div style={{ padding: '24px var(--pad) 8px', flexShrink: 0 }}><h1 className="page-title">Settings</h1></div>
       <div className="page-body" data-scroll="y" data-pad="40">
         <div style={{ maxWidth: 1340, padding: '0 var(--pad-list) 120px', display: 'flex', flexDirection: 'column' }}>
-          {sections.map(([title, rows, note], si) => (
+          {sections.map(([title, rows], si) => (
             <div key={title} style={{ display: 'flex', flexDirection: 'column' }}>
               <div className="mono t4" style={{ padding: '32px 24px 10px', fontSize: 20, letterSpacing: '0.08em', textTransform: 'uppercase' }}>{title}</div>
-              {note ? <div className="t3" style={{ padding: '6px 24px 14px', fontSize: 20, lineHeight: 1.45 }}>{note}</div> : null}
               {rows.map((row, ri) => (
                 <F
                   key={row.key}
