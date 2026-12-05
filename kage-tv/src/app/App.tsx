@@ -12,7 +12,7 @@ import { F } from '../ui/Focusable';
 import { EqIcon, PauseIcon } from '../ui/icons';
 import { Btn, Loading } from '../ui/parts';
 import { Hints, Toast } from '../ui/overlays';
-import { QuickMenu, quickMenuToggle } from '../ui/QuickMenu';
+import { QuickMenu, quickMenuReturn, quickMenuToggle } from '../ui/QuickMenu';
 import { currentRoute, go, ROOTS, TABS, useRouter, WITH_NAV } from './router';
 import { useSession } from './session';
 import { useSettings } from './settings';
@@ -115,6 +115,8 @@ const MiniPlayer = () => {
  * leaves.
  */
 const back = () => {
+  // A screen opened from the quick menu: back to where you were, with the menu open.
+  if (quickMenuReturn()) return;
   const router = useRouter.getState();
   if (router.pop()) return;
   const top = currentRoute();

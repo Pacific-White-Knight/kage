@@ -152,7 +152,10 @@ class FocusManager {
 
   /** The router moved to another screen: land on its remembered key, or its default, once it renders. */
   enterScreen(uid: string, want?: string | null) {
-    if (this.key && this.screen && !this.inModal(this.el(this.key))) this.last.set(this.screen, this.key);
+    // Only a key that's still on the page: a modal row that went away in the same update (a menu
+    // row that opened this screen) mustn't become the old screen's remembered place.
+    const was = this.el(this.key);
+    if (was && this.screen && !this.inModal(was)) this.last.set(this.screen, this.key!);
     this.screen = uid;
     this.pending = { want: want ?? this.last.get(uid) ?? null, until: Date.now() + 2500 };
     this.schedule();

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { currentRoute, go } from '../app/router';
+import { currentRoute, go, IRoute, ScreenName, useRouter } from '../app/router';
 import { useSession } from '../app/session';
 import { focus } from '../nav/focus';
 import { useAction } from '../nav/input';
@@ -16,6 +16,34 @@ const useQuickMenu = create<{ open: boolean }>(() => ({ open: false }));
 
 export const quickMenuToggle = () => useQuickMenu.setState((s) => ({ open: !s.open }));
 const close = () => useQuickMenu.setState({ open: false });
+
+/**
+ * A screen opened from the menu (Settings, Search…) and where you were before it: Back there goes
+ * back to that place with the menu open again. Forgotten as soon as you go anywhere else.
+ */
+let returnTo: { uid: string; stack: IRoute[]; tab: ScreenName } | null = null;
+useRouter.subscribe((s) => {
+  if (returnTo && s.stack[s.stack.length - 1]?.uid !== returnTo.uid) returnTo = null;
+});
+
+/** Back on a screen the menu opened: back where you were, menu open. False when it doesn't apply. */
+export const quickMenuReturn = () => {
+  if (!returnTo || currentRoute().uid !== returnTo.uid) return false;
+  const { stack, tab } = returnTo;
+  returnTo = null;
+  useRouter.setState({ stack, tab });
+  useQuickMenu.setState({ open: true });
+  return true;
+};
+
+/** Close the menu and open `screen`, remembering where you were for Back. */
+const open = (screen: ScreenName) => () => {
+  const before = useRouter.getState();
+  close();
+  go(screen);
+  const uid = currentRoute().uid;
+  returnTo = uid !== before.stack[before.stack.length - 1].uid ? { uid, stack: before.stack, tab: before.tab } : null;
+};
 
 export const QuickMenu = () => {
   const open = useQuickMenu((s) => s.open);
@@ -47,10 +75,10 @@ const QuickMenuSheet = () => {
   const screen = user ? currentRoute().screen : null;
   const rows: IRow[] = [
     { key: 'resume', label: 'Resume', run: close },
-    ...(user && playing && screen !== 'nowPlaying' ? [{ key: 'now', label: 'Now playing', note: playing.title, run: then(() => go('nowPlaying')) }] : []),
-    ...(user && screen !== 'search' ? [{ key: 'search', label: 'Search', run: then(() => go('search')) }] : []),
-    ...(user && screen !== 'settings' ? [{ key: 'settings', label: 'Settings', run: then(() => go('settings')) }] : []),
-    ...(user ? [{ key: 'profile', label: 'Switch profile', note: user.username, run: then(() => go('profiles')) }] : []),
+    ...(user && playing && screen !== 'nowPlaying' ? [{ key: 'now', label: 'Now playing', note: playing.title, run: open('nowPlaying') }] : []),
+    ...(user && screen !== 'search' ? [{ key: 'search', label: 'Search', run: open('search') }] : []),
+    ...(user && screen !== 'settings' ? [{ key: 'settings', label: 'Settings', run: open('settings') }] : []),
+    ...(user ? [{ key: 'profile', label: 'Switch profile', note: user.username, run: open('profiles') }] : []),
     ...(platform.toggleFullscreen ? [{ key: 'fullscreen', label: 'Fullscreen', run: then(platform.toggleFullscreen) }] : []),
     ...(platform.exit ? [{ key: 'exit', label: platform.exitLabel || 'Exit', run: then(platform.exit) }] : []),
   ];
