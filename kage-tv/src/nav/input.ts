@@ -72,6 +72,37 @@ const KEYS: Record<string, Action> = {
   r: 'record', R: 'record', '[': 'tabPrev', ']': 'tabNext', i: 'info', I: 'info',
 };
 
+/**
+ * A held key repeats about 30 times a second (keyboards, TV remotes): faster than focus and the
+ * smooth scroll can follow. While held, a move goes through at most every REPEAT_MS and only once
+ * the previous one has been drawn; held OK, Back and the rest don't repeat at all.
+ */
+/** Repeats arrive every ~33 ms, so this lands at about 7 moves a second. */
+const REPEAT_MS = 110;
+/** First repeat of a held gamepad direction (keyboards and remotes have their own delay). */
+const GAMEPAD_DELAY_MS = 380;
+const REPEATS = new Set<Action>(['up', 'down', 'left', 'right', 'rewind', 'forward']);
+let lastRepeat = 0;
+let drawing = false;
+
+/** Dispatch a held key's repeat, if it's one that repeats and it's time. */
+const repeatDispatch = (action: Action) => {
+  if (!REPEATS.has(action) || drawing) return;
+  const now = performance.now();
+  if (now - lastRepeat < REPEAT_MS) return;
+  lastRepeat = now;
+  pressDispatch(action);
+};
+
+/** Dispatch now, and hold back repeats until the result has been drawn. */
+const pressDispatch = (action: Action) => {
+  pointerMode(false);
+  drawing = true;
+  requestAnimationFrame(() => { drawing = false; });
+  lastRepeat = performance.now();
+  dispatch(action);
+};
+
 const onKeyDown = (event: KeyboardEvent) => {
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   const top = textHandlers[textHandlers.length - 1];
@@ -89,8 +120,8 @@ const onKeyDown = (event: KeyboardEvent) => {
   const action = platform.keyCodes[event.keyCode] ?? KEYS[event.key];
   if (!action) return;
   event.preventDefault();
-  pointerMode(false);
-  dispatch(action);
+  if (event.repeat) repeatDispatch(action);
+  else pressDispatch(action);
 };
 
 /** Gamepad: D-pad / left stick (with key-like repeat), A ok, B back, Y record, X / Start play-pause, bumpers switch tabs. */
@@ -114,13 +145,11 @@ const gamepadLoop = () => {
       if (dir !== held) {
         held = dir;
         if (dir) {
-          pointerMode(false);
-          dispatch(dir);
-          repeatAt = t + 380;
+          pressDispatch(dir);
+          repeatAt = t + GAMEPAD_DELAY_MS;
         }
       } else if (dir && t > repeatAt) {
-        dispatch(dir);
-        repeatAt = t + 110;
+        repeatDispatch(dir);
       }
       BUTTONS.forEach(([i, action]) => {
         const p = pressed(i);

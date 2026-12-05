@@ -88,7 +88,7 @@ export const ProfilesScreen = ({ uid }: ScreenProps<'profiles'>) => {
   const list = users.length ? users : me ? [me] : [];
   return (
     <div className="layer" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 72 }}>
-      <img src={`${import.meta.env.BASE_URL}kage-logo.png`} alt="Kage" style={{ position: 'absolute', left: 96, top: 40, height: 44, width: 'auto' }} />
+      <img src={`${import.meta.env.BASE_URL}kage-logo.png`} alt="Kage" style={{ position: 'absolute', left: 'var(--pad)', top: 40, height: 44, width: 'auto' }} />
       <h1 className="display" style={{ margin: 0, fontSize: 72, letterSpacing: '-0.025em' }}>Who’s watching?</h1>
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', justifyContent: 'center', maxWidth: 1700 }}>
         {list.map((u) => (

@@ -149,8 +149,8 @@ export const CollectionScreen = ({ params, screen }: ScreenProps<'album' | 'play
 
   return (
     <div className="layer" style={{ background: `radial-gradient(90% 80% at 20% 20%,oklch(0.34 0.06 ${h}) 0%,#0B0B0D 70%)` }}>
-      <Art src={v.cover} width={520} seed={v.title} label={v.title} style={{ position: 'absolute', left: 96, top: 96, width: 520, height: 520, borderRadius: 14, boxShadow: '0 40px 100px #00000099' }} />
-      <div style={{ position: 'absolute', left: 680, right: 96, top: 96, bottom: 72, display: 'flex', flexDirection: 'column' }}>
+      <Art src={v.cover} width={520} seed={v.title} label={v.title} style={{ position: 'absolute', left: 'var(--pad)', top: 96, width: 520, height: 520, borderRadius: 14, boxShadow: '0 40px 100px #00000099' }} />
+      <div style={{ position: 'absolute', left: 'calc(var(--pad) + 584px)', right: 'var(--pad)', top: 96, bottom: 72, display: 'flex', flexDirection: 'column' }}>
         <div className="kicker">{v.kicker}</div>
         <h1 className="display clamp2" style={{ margin: '14px 0 0', fontSize: 64, lineHeight: 1.02, letterSpacing: '-0.025em' }}>{v.title}</h1>
         {v.sub ? (

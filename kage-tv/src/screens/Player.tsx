@@ -73,7 +73,7 @@ const Chrome = ({ ov, tile, title, sub, badge, left, right, pos, buf, controls, 
     <>
       <div style={{ position: 'absolute', inset: 0, opacity: ov ? 1 : 0, transition: 'opacity .25s ease', pointerEvents: ov ? 'auto' : 'none' }}>
         <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg,#000000b3 0%,#00000000 26%,#00000000 52%,#000000e6 100%)' }} />
-        <div style={{ position: 'absolute', left: 96, right: 96, top: 64, display: 'flex', alignItems: 'center', gap: 24 }}>
+        <div style={{ position: 'absolute', left: 'var(--pad)', right: 'var(--pad)', top: 64, display: 'flex', alignItems: 'center', gap: 24 }}>
           {tile ? <ChannelTile channel={tile} width={144} height={80} fontSize={24} /> : null}
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div className="display ellip" style={{ fontSize: 52, lineHeight: 1.05 }}>{title}</div>
@@ -84,7 +84,7 @@ const Chrome = ({ ov, tile, title, sub, badge, left, right, pos, buf, controls, 
             <span className="mono t2" style={{ fontSize: 24, marginLeft: 12 }}>{timeOfDay(now)}</span>
           </div>
         </div>
-        <div style={{ position: 'absolute', left: 96, right: 96, bottom: 72, display: 'flex', flexDirection: 'column', gap: 28 }}>
+        <div style={{ position: 'absolute', left: 'var(--pad)', right: 'var(--pad)', bottom: 72, display: 'flex', flexDirection: 'column', gap: 28 }}>
           <div className="mono t2" style={{ display: 'flex', alignItems: 'center', gap: 24, fontSize: 22 }}>
             <span style={{ flexShrink: 0 }}>{left}</span>
             <div style={{ flex: 1, position: 'relative', height: 8, borderRadius: 4, background: '#ffffff2e' }}>
@@ -238,7 +238,7 @@ const FilePlayer = ({ params, video }: { params: FileParams; video: HTMLVideoEle
           </>
         )}
         extra={skip && ctl.ready ? (
-          <div style={{ position: 'absolute', right: 96, bottom: ov ? 300 : 96, transition: 'bottom .25s ease' }}>
+          <div style={{ position: 'absolute', right: 'var(--pad)', bottom: ov ? 300 : 96, transition: 'bottom .25s ease' }}>
             <Btn k="ctl-skip" onOk={skip.run}>{skip.label}</Btn>
           </div>
         ) : null}

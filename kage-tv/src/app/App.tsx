@@ -95,7 +95,7 @@ const MiniPlayer = () => {
   const pct = useAudio((s) => (s.duration ? (s.position / s.duration) * 100 : 0));
   if (!item) return null;
   return (
-    <F k="mini" onOk={() => go('nowPlaying')} style={{ position: 'absolute', left: 96, bottom: 16, zIndex: 35, width: 520, height: 80, padding: '10px 24px 10px 10px', borderRadius: 16, background: 'var(--s2)', border: '1.5px solid var(--line2)', boxShadow: '0 20px 50px #000000b3', display: 'flex', alignItems: 'center', gap: 16, overflow: 'hidden' }}>
+    <F k="mini" onOk={() => go('nowPlaying')} style={{ position: 'absolute', left: 'var(--pad)', bottom: 16, zIndex: 35, width: 520, height: 80, padding: '10px 24px 10px 10px', borderRadius: 16, background: 'var(--s2)', border: '1.5px solid var(--line2)', boxShadow: '0 20px 50px #000000b3', display: 'flex', alignItems: 'center', gap: 16, overflow: 'hidden' }}>
       <Art src={item.cover} width={58} seed={item.album || item.title} style={{ width: 58, height: 58, borderRadius: 8 }} />
       <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="ellip" style={{ fontSize: 21, fontWeight: 600 }}>{item.title}</span>
@@ -107,18 +107,24 @@ const MiniPlayer = () => {
   );
 };
 
-/** Back from a root: Home first, then the top bar, then leave (where the platform can). */
+/**
+ * Back from a root screen, as on most TV apps: from anywhere in the page, up to its tab in the top
+ * bar (the page glides back to its top), so a long grid never has to be scrolled back by hand.
+ * From the top bar: Home, then leave (where the platform can).
+ */
 const back = () => {
   const router = useRouter.getState();
   if (router.pop()) return;
   const top = currentRoute();
+  if (!focus.el()?.closest('[data-nav]')) {
+    focus.focusKey(`tab-${top.screen}`, true);
+    return;
+  }
   if (top.screen !== 'home') {
     go('home');
     return;
   }
-  const el = focus.el();
-  if (el?.closest('[data-nav]')) platform.exit?.();
-  else focus.focusKey('tab-home');
+  platform.exit?.();
 };
 
 const defaultAction = (action: Action) => {

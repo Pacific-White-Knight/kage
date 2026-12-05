@@ -117,12 +117,12 @@ export const NowPlayingScreen = (_props: ScreenProps<'nowPlaying'>) => {
 
   return (
     <div className="layer" style={{ background: `radial-gradient(80% 90% at 25% 30%,oklch(0.36 0.07 ${h}) 0%,oklch(0.16 0.03 ${h + 30}) 60%,#0B0B0D 100%)` }}>
-      <Art src={item.cover} width={520} seed={item.album || item.title} label={item.album} style={{ position: 'absolute', left: 96, top: 88, width: 520, height: 520, borderRadius: 16, boxShadow: '0 40px 120px #000000aa', background: tint(item.album || item.title, 0.5, 0.24) }} />
-      <div style={{ position: 'absolute', left: 96, top: 640, width: 780, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <Art src={item.cover} width={520} seed={item.album || item.title} label={item.album} style={{ position: 'absolute', left: 'var(--pad)', top: 88, width: 520, height: 520, borderRadius: 16, boxShadow: '0 40px 120px #000000aa', background: tint(item.album || item.title, 0.5, 0.24) }} />
+      <div style={{ position: 'absolute', left: 'var(--pad)', top: 640, width: 780, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="display ellip" style={{ fontSize: 52, lineHeight: 1.05 }}>{item.title}</div>
         <div className="t2 ellip" style={{ fontSize: 28 }}>{[item.artist, item.album !== item.artist ? item.album : ''].filter(Boolean).join(' · ')}</div>
       </div>
-      <div className="mono t2" style={{ position: 'absolute', left: 96, top: 784, width: 780, display: 'flex', alignItems: 'center', gap: 20, fontSize: 20 }}>
+      <div className="mono t2" style={{ position: 'absolute', left: 'var(--pad)', top: 784, width: 780, display: 'flex', alignItems: 'center', gap: 20, fontSize: 20 }}>
         <span>{clock(s.position)}</span>
         <div style={{ flex: 1, position: 'relative', height: 8, borderRadius: 4, background: '#ffffff2e' }}>
           <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${pct}%`, borderRadius: 4, background: 'var(--gold)' }} />
@@ -130,7 +130,7 @@ export const NowPlayingScreen = (_props: ScreenProps<'nowPlaying'>) => {
         </div>
         <span>{duration ? clock(duration) : '–:––'}</span>
       </div>
-      <div style={{ position: 'absolute', left: 72, top: 836, display: 'flex', gap: 8 }}>
+      <div style={{ position: 'absolute', left: 'var(--pad-list)', top: 836, display: 'flex', gap: 8 }}>
         {isTrack ? (
           <F k="np-shuffle" onOk={() => s.setShuffle(!s.shuffle)} style={{ ...CTRL, background: s.shuffle ? '#ffffff1f' : 'transparent' }}><ShuffleIcon size={34} />{s.shuffle ? 'Shuffle on' : 'Shuffle'}</F>
         ) : (
@@ -148,7 +148,7 @@ export const NowPlayingScreen = (_props: ScreenProps<'nowPlaying'>) => {
           <F k="np-fwd30" onOk={() => s.seekBy(30)} style={CTRL}><span className="mono" style={{ fontSize: 28, height: 34 }}>+30</span>Fwd 30s</F>
         )}
       </div>
-      <div style={{ position: 'absolute', left: 1000, right: 96, top: 96, bottom: 120, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'absolute', left: 1000, right: 'var(--pad)', top: 96, bottom: 120, display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
           <span className="kicker">{isTrack ? 'Lyrics' : s.from || 'Chapters'}</span>
           {!isTrack ? <span className="mono t4 ellip" style={{ fontSize: 18 }}>{item.album}</span> : null}

@@ -67,3 +67,7 @@ export const epCode = (season: number | null | undefined, episode: number | null
 );
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Line under a "More like this" poster: the year, then why it was picked when that says more than "Recommended". */
+export const similarSub = (x: { year?: number | null; reason?: string | null }) =>
+  [x.year ? String(x.year) : '', x.reason && x.reason !== 'Recommended' ? x.reason : ''].filter(Boolean).join(' · ');

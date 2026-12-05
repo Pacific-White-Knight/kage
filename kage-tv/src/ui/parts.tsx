@@ -1,17 +1,18 @@
 import { CSSProperties, ReactNode } from 'react';
 import { Art } from './Art';
 import { F } from './Focusable';
+import { PAD } from './layout';
 import { EqLoader } from './EqLoader';
 import { PlayIcon } from './icons';
 
 /** A titled horizontal row (scrolls sideways as focus moves along it). */
 export const Row = ({ title, extra, children, first, style }: { title: ReactNode; extra?: ReactNode; children: ReactNode; first?: boolean; style?: CSSProperties }) => (
   <section className="row-section" style={{ paddingTop: first ? 8 : undefined, ...style }}>
-    <div style={{ margin: '0 96px 20px', display: 'flex', alignItems: 'baseline', gap: 20 }}>
+    <div style={{ margin: '0 var(--pad) 20px', display: 'flex', alignItems: 'baseline', gap: 20 }}>
       <h2 className="sec-title" style={{ margin: 0 }}>{title}</h2>
       {extra ? <span className="mono t4" style={{ fontSize: 20 }}>{extra}</span> : null}
     </div>
-    <div className="row-scroll" data-scroll="x" data-pad="96">
+    <div className="row-scroll" data-scroll="x" data-pad={PAD}>
       <div className="row-track">{children}</div>
     </div>
   </section>

@@ -6,11 +6,12 @@ import { focus } from '../nav/focus';
 import { plural } from '../lib/format';
 import { useQuery } from '../lib/query';
 import { Chip, Failed, Loading, PageHead, PosterCard } from '../ui/parts';
+import { gridCell } from '../ui/layout';
 import { ScreenProps } from './types';
 
 const COLS = 7;
-/** 7 columns on a 16:9 stage (1920 − 2×86 padding − 6×12 gaps); wider stages fit more. */
-const CELL = 239;
+/** 7 columns on a 16:9 stage; wider stages fit more. */
+const CELL = gridCell(COLS);
 const PAGE = 140;
 
 type Sort = 'added' | 'title' | 'year';

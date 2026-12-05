@@ -2,12 +2,13 @@ import type { IEpisode, ISeason, ISeriesCard } from '@kage/shared';
 import { useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';
-import { epCode, minutes, plural } from '../lib/format';
+import { epCode, minutes, plural, similarSub } from '../lib/format';
 import { bestFile, playFile, progressOf, resumeAt } from '../lib/play';
 import { useQuery } from '../lib/query';
 import { PlayIcon, TrailerIcon } from '../ui/icons';
 import { toast, TrailerOverlay } from '../ui/overlays';
 import { Btn, Chip, Failed, Loading, PersonCard, PosterCard, Row, WideCard } from '../ui/parts';
+import { PAD } from '../ui/layout';
 import { Scores, TitleHero } from './Movie';
 import { ScreenProps } from './types';
 
@@ -104,13 +105,13 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
 
         {season ? (
           <section style={{ position: 'relative', paddingTop: 48 }}>
-            <div style={{ margin: '0 96px 20px', display: 'flex', alignItems: 'baseline', gap: 20 }}>
+            <div style={{ margin: '0 var(--pad) 20px', display: 'flex', alignItems: 'baseline', gap: 20 }}>
               <h2 className="display" style={{ margin: 0, fontSize: 36 }}>{season.title || (season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`)}</h2>
               <span className="mono t4" style={{ fontSize: 20 }}>{plural(season.episodes.length, 'episode')}</span>
             </div>
             {seasons.length > 1 ? (
-              <div data-scroll="x" data-pad="96" style={{ overflow: 'hidden', marginBottom: 12 }}>
-                <div style={{ display: 'flex', gap: 12, padding: '4px 96px', width: 'max-content' }}>
+              <div data-scroll="x" data-pad={PAD} style={{ overflow: 'hidden', marginBottom: 12 }}>
+                <div style={{ display: 'flex', gap: 12, padding: '4px var(--pad)', width: 'max-content' }}>
                   {seasons.map((x) => (
                     <Chip key={x.id} k={`sea-${x.seasonNumber}`} on={x.seasonNumber === season.seasonNumber} onOk={() => setPicked(x.seasonNumber)}>
                       {x.seasonNumber === 0 ? 'Specials' : `Season ${x.seasonNumber}`}
@@ -119,7 +120,7 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
                 </div>
               </div>
             ) : null}
-            <div className="row-scroll" data-scroll="x" data-pad="96">
+            <div className="row-scroll" data-scroll="x" data-pad={PAD}>
               <div className="row-track">
                 {season.episodes.map((e) => {
                   const runtime = runtimeOf(e);
@@ -154,7 +155,7 @@ export const ShowDetailScreen = ({ params }: ScreenProps<'show'>) => {
         {similar.data?.length ? (
           <Row title="More like this" style={{ position: 'relative', paddingTop: 56 }}>
             {similar.data.map((x) => (
-              <PosterCard key={x.id} k={`sim-${x.id}`} title={x.title} sub={x.reason || String(x.year ?? '')} src={x.posterUrl} onOk={() => go('show', { id: x.id })} />
+              <PosterCard key={x.id} k={`sim-${x.id}`} title={x.title} sub={similarSub(x)} src={x.posterUrl} onOk={() => go('show', { id: x.id })} />
             ))}
           </Row>
         ) : null}

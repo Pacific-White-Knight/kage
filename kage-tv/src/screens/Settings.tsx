@@ -79,9 +79,9 @@ export const SettingsScreen = (_props: ScreenProps<'settings'>) => {
 
   return (
     <div className="under-nav">
-      <div style={{ padding: '24px 96px 8px', flexShrink: 0 }}><h1 className="page-title">Settings</h1></div>
+      <div style={{ padding: '24px var(--pad) 8px', flexShrink: 0 }}><h1 className="page-title">Settings</h1></div>
       <div className="page-body" data-scroll="y" data-pad="40">
-        <div style={{ maxWidth: 1340, padding: '0 72px 120px', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ maxWidth: 1340, padding: '0 var(--pad-list) 120px', display: 'flex', flexDirection: 'column' }}>
           {sections.map(([title, rows], si) => (
             <div key={title} style={{ display: 'flex', flexDirection: 'column' }}>
               <div className="mono t4" style={{ padding: '32px 24px 10px', fontSize: 20, letterSpacing: '0.08em', textTransform: 'uppercase' }}>{title}</div>

@@ -3,7 +3,7 @@ import { ReactNode, useCallback, useState } from 'react';
 import { go } from '../app/router';
 import { api } from '../app/session';
 import { fade, glow, img } from '../lib/art';
-import { minutes } from '../lib/format';
+import { minutes, similarSub } from '../lib/format';
 import { bestFile, fileLabel, playFile, progressOf, resumeAt } from '../lib/play';
 import { invalidate, useQuery } from '../lib/query';
 import { CheckIcon, PlayIcon, PlusIcon, TrailerIcon } from '../ui/icons';
@@ -29,7 +29,7 @@ export const Scores = ({ scores }: { scores: IMovieCard['scores'] }) => (
 );
 
 /** How much of the picture shows: dark at the left and the bottom, where the text sits. */
-const HERO_FADE = ['linear-gradient(90deg,#0000 0%,#0000001a 34%,#000c 70%)', 'linear-gradient(0deg,#0000 8%,#000 55%)'];
+const HERO_FADE = ['linear-gradient(90deg,#00000026 0%,#00000040 34%,#000 72%)', 'linear-gradient(0deg,#0000 8%,#000 55%)'];
 
 /** Backdrop, kicker, big title, meta, overview, credits and buttons: the top of a title page. */
 export const TitleHero = ({ seed, backdrop, kicker, title, meta, overview, credits, buttons }: {
@@ -42,7 +42,7 @@ export const TitleHero = ({ seed, backdrop, kicker, title, meta, overview, credi
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1080, background: glow(seed), ...fade(HERO_FADE) }}>
         {url ? <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
       </div>
-      <div style={{ position: 'relative', padding: '104px 96px 0', width: 1180, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ position: 'relative', padding: '104px var(--pad) 0', width: 1180, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}><span className="kicker">{kicker}</span></div>
         <h1 className="display" style={{ margin: 0, fontSize: 76, lineHeight: 1, letterSpacing: '-0.03em', textWrap: 'balance' } as React.CSSProperties}>{title}</h1>
         <div className="mono t2" style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap', fontSize: 20 }}>{meta}</div>
@@ -137,7 +137,7 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
           )}
         />
         {progress ? (
-          <div style={{ position: 'relative', margin: '24px 96px 0', width: 560 }}>
+          <div style={{ position: 'relative', margin: '24px var(--pad) 0', width: 560 }}>
             <div className="pbar"><div style={{ width: `${progress * 100}%` }} /></div>
           </div>
         ) : null}
@@ -177,7 +177,7 @@ export const MovieScreen = ({ params }: ScreenProps<'movie'>) => {
         {similar.data?.length ? (
           <Row title="More like this" style={{ position: 'relative', paddingTop: 56 }}>
             {similar.data.map((x) => (
-              <PosterCard key={x.id} k={`sim-${x.id}`} title={x.title} sub={x.reason || String(x.year ?? '')} src={x.posterUrl} onOk={() => go('movie', { id: x.id })} />
+              <PosterCard key={x.id} k={`sim-${x.id}`} title={x.title} sub={similarSub(x)} src={x.posterUrl} onOk={() => go('movie', { id: x.id })} />
             ))}
           </Row>
         ) : null}
